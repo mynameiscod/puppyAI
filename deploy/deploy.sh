@@ -6,8 +6,8 @@ need_root; need_setup; one_at_a_time
 LIVE=$(active)
 NEXT=$(other "${LIVE:-green}")
 
-if grep -q "legalName: ''" shared/src/company.ts; then
-  echo "Note: shared/src/company.ts is empty, so the privacy and terms pages are marked as drafts."
+if grep -q "effectiveDate: ''" shared/src/company.ts; then
+  echo "Note: effectiveDate in shared/src/company.ts is empty, so the privacy and terms pages are marked as drafts."
 fi
 echo "Building into the $NEXT slot..."
 docker build -t "puppy-ads:$NEXT" .

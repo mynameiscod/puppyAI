@@ -4,8 +4,8 @@ You need a server (Ubuntu, 2 GB of memory or more), a domain name, and about an 
 
 ## 1. Before you start
 
-- **Domain:** create an `A` record for the address you want, such as `app.example.com`, pointing to the server's IP address.
-- **Company details:** fill in `shared/src/company.ts`. The privacy policy and terms pages show these, and are marked as drafts until you do. Ask a lawyer to check both pages.
+- **Domain:** create an `A` record for `ads.codebegun.com` pointing to the new server's IP address. Leave the records for the main website as they are.
+- **Policies:** ask a lawyer to check the privacy policy and terms pages, then set `effectiveDate` in `shared/src/company.ts`. Both pages are marked as drafts until you do.
 
 ## 2. Prepare the server
 
@@ -16,7 +16,7 @@ curl -fsSL https://get.docker.com | sudo sh
 sudo apt-get install -y nginx certbot python3-certbot-nginx git
 sudo git clone https://github.com/mynameiscod/puppyAI.git /opt/puppy-ads
 cd /opt/puppy-ads
-sudo ./deploy/setup.sh app.example.com you@example.com
+sudo ./deploy/setup.sh ads.codebegun.com you@example.com
 ```
 
 Skip the first line if Docker is already installed. Setup creates the secrets, starts Puppy, gets a free HTTPS certificate, and schedules a nightly backup. It does not change your other Nginx sites.

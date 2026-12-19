@@ -15,7 +15,7 @@ function Legal({ title, children }: { title: string; children: ReactNode }) {
     <div className="legal">
       <header><Link className="brand" to="/"><Puppy /><span>Puppy Ads AI</span></Link><nav><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></nav></header>
       <main>
-        {!COMPANY.legalName && <div className="alert alert-warning"><b>Draft.</b> This page is not in force yet. The company details are missing and it has not had a legal review.</div>}
+        {!COMPANY.effectiveDate && <div className="alert alert-warning"><b>Draft.</b> This page is not in force yet. It is waiting for a legal review.</div>}
         <h1>{title}</h1>
         <p className="muted">In force from {COMPANY.effectiveDate || '[date]'}</p>
         {children}
