@@ -16,10 +16,10 @@ afterEach(async () => { jest.restoreAllMocks(); (queueSync as jest.Mock).mockCle
 const owner = { company: 'CB', name: 'Asha', email: 'a@example.com', password: 'long-enough-1' };
 async function setup() {
   const agent = request.agent(app).set('X-Puppy', '1') as any;
-  await agent.post('/api/auth/setup').send(owner).expect(201);
+  await agent.post('/api/auth/signup').send(owner).expect(201);
   return agent;
 }
-/** A signed-in user of any tenant and role, without going through setup. */
+/** A signed-in user of any tenant and role, without going through sign-up. */
 async function userOf(role: 'owner' | 'viewer', tenantId = new Types.ObjectId()) {
   const user = await User.create({ tenantId, name: role, email: `${new Types.ObjectId()}@example.com`, passwordHash: 'x', role });
   let token = '';
@@ -47,18 +47,37 @@ async function connectMeta(agent: any) {
   return { id: /connections\/(\w+)\/accounts/.exec(res.headers.location)![1]!, state };
 }
 
-test('setup works once, then closes', async () => {
-  const agent = await setup();
-  expect((await agent.get('/api/auth/state')).body.user.role).toBe('owner');
-  await request(app).post('/api/auth/setup').set('X-Puppy', '1').send({ ...owner, email: 'b@example.com' }).expect(409);
-  expect(await Tenant.countDocuments()).toBe(1);
+const signup = (over: Record<string, unknown>) => request(app).post('/api/auth/signup').set('X-Puppy', '1').send({ ...owner, ...over });
+
+test('each sign-up is the owner of a separate, empty workspace', async () => {
+  const first = await setup();
+  await first.post('/api/demo').expect(201);
+  const second = request.agent(app).set('X-Puppy', '1') as any;
+  await second.post('/api/auth/signup').send({ ...owner, company: 'Other', email: 'b@example.com' }).expect(201);
+  expect((await second.get('/api/auth/state')).body.user).toMatchObject({ role: 'owner', tenantName: 'Other' });
+  expect((await second.get('/api/connections')).body).toEqual([]);
+  expect((await second.get('/api/activity')).body).toEqual([]);
+  expect((await first.get('/api/connections')).body).toHaveLength(2);
 });
 
-test('two setups at the same moment create one workspace', async () => {
-  const go = (email: string) => request(app).post('/api/auth/setup').set('X-Puppy', '1').send({ ...owner, email });
-  const codes = (await Promise.all([go('a@example.com'), go('b@example.com')])).map((r) => r.status).sort();
+test('one email gets one account, whatever its capitals or timing', async () => {
+  const codes = (await Promise.all([signup({}), signup({})])).map((r) => r.status).sort();
   expect(codes).toEqual([201, 409]);
-  expect(await User.countDocuments()).toBe(1);
+  await signup({ email: 'A@Example.com' }).expect(409);
+  expect([await User.countDocuments(), await Tenant.countDocuments()]).toEqual([1, 1]);
+  const login = await request(app).post('/api/auth/login').set('X-Puppy', '1').send({ email: 'A@example.com', password: owner.password });
+  expect(login.status).toBe(200);
+});
+
+test('sign-up explains what is wrong and ignores attempts to set a role or workspace', async () => {
+  expect((await signup({ password: 'short' }).expect(400)).body.error).toMatch(/10 characters/);
+  expect((await signup({ email: 'nope' }).expect(400)).body.error).toMatch(/email/);
+  await signup({ email: { $ne: null } }).expect(400);
+  expect(await Tenant.countDocuments()).toBe(0);
+  const victim = new Types.ObjectId();
+  await signup({ role: 'viewer', tenantId: String(victim) }).expect(201);
+  const user = (await User.findOne())!;
+  expect([user.role, user.tenantId.equals(victim)]).toEqual(['owner', false]);
 });
 
 test('rejects signed-out, viewer and cross-site requests', async () => {

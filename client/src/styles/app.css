@@ -206,6 +206,11 @@ section + section > .section-title { margin-top: 38px; }
 .wall { display: flex; flex-wrap: wrap; gap: 12px; max-width: 630px; }
 .signin-form { display: grid; place-items: center; padding: 32px 24px; background: var(--panel); }
 .signin-form form { width: min(390px, 100%); }
+.signin-form .swap { text-align: center; margin: 18px 0 0; }
+.swap a { font-weight: 600; }
+.pw { position: relative; }
+.pw input { padding-right: 50px; }
+.pw button { position: absolute; inset: 2px 2px 2px auto; width: 44px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; border-radius: 9px; }
 .signin-form h2 { font-size: 1.9rem; font-weight: 700; }
 
 .spin { animation: spin 1s linear infinite; }

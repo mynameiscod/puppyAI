@@ -5,8 +5,6 @@ const tenantId = { type: Schema.Types.ObjectId, required: true, index: true } as
 const tenantSchema = new Schema({
   name: { type: String, required: true },
   timezone: { type: String, default: 'Asia/Kolkata' },
-  // Only the first workspace can be created through setup. The unique key makes that race-safe.
-  setupKey: { type: String, unique: true, sparse: true },
 }, { timestamps: true });
 
 const userSchema = new Schema({

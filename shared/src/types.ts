@@ -6,6 +6,7 @@ export interface SessionUser { id: string; name: string; email: string; role: Ro
 export interface NetworkDto extends Network {
   /** Are the developer keys for this network present on the server? */
   configured: boolean;
+  /** Only filled in during development. Customers never see setup details. */
   missingKeys: string[];
 }
 

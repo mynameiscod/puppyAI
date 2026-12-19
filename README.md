@@ -15,7 +15,7 @@ npm run dev        # open http://localhost:5180
 
 If the browser says "connection refused", the app is not running. Run `npm run dev` and keep that terminal open.
 
-The first person to open the app creates the workspace and becomes its owner. Use "Look around with sample data" to see the dashboard before adding keys. To connect real accounts, follow [docs/CONNECT-ACCOUNTS.md](docs/CONNECT-ACCOUNTS.md).
+Anyone can create an account at `/signup`. Each one gets a separate workspace and is its owner. Use "Look around with sample data" to see the dashboard before adding keys. To connect real accounts, follow [docs/CONNECT-ACCOUNTS.md](docs/CONNECT-ACCOUNTS.md).
 
 | Command | What it does |
 |---|---|

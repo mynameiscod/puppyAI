@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { body, param, query, validationResult } from 'express-validator';
 import { isLiveNetwork, LIVE_NETWORKS, networkName, NETWORKS, type ActivityDto, type AvailableAccountsDto, type ConnectionDto, type Health, type NetworkDto } from '@puppy/shared';
-import { missingKeys } from '../env';
+import { env, missingKeys } from '../env';
 import { queueSync } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
 import { Account, Activity, Connection, logActivity, Metric, OAuthState, type ConnectionDoc, type Id, type OAuthStateDoc } from '../models';
@@ -95,7 +95,7 @@ api.use(requireUser);
 api.get('/networks', (_req, res) => {
   res.json(NETWORKS.map((n): NetworkDto => {
     const missing = isLiveNetwork(n.id) ? missingKeys(n.id) : [];
-    return { ...n, configured: isLiveNetwork(n.id) && !missing.length, missingKeys: missing };
+    return { ...n, configured: isLiveNetwork(n.id) && !missing.length, missingKeys: env.production ? [] : missing };
   }));
 });
 
@@ -114,7 +114,7 @@ api.get('/connections', async (req, res) => {
 api.post('/connections/:network/start', requireOwner, async (req, res) => {
   const { network } = req.params;
   if (!isLiveNetwork(network)) return void res.status(404).json({ error: 'This network cannot be connected yet.' });
-  if (missingKeys(network).length) return void res.status(409).json({ error: `Add the ${networkName(network)} keys to the server first.` });
+  if (missingKeys(network).length) return void res.status(409).json({ error: `${networkName(network)} sign-in is not available yet.` });
   const state = randomBytes(32).toString('base64url');
   const { tenantId, userId } = me(req);
   await OAuthState.create({ _id: state, tenantId, userId, network, expiresAt: new Date(Date.now() + 10 * 60_000) });

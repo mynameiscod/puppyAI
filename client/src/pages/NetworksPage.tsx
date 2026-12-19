@@ -11,7 +11,7 @@ const PROBLEMS: Record<string, string> = {
   cancelled: 'Sign-in was cancelled, so nothing was connected.',
   expired: 'That sign-in link was no longer valid. Start again from the network below.',
   permission: 'Puppy was not given permission to read ads. Connect again and leave the ads permission ticked.',
-  failed: 'The network did not complete the sign-in. Try again. If it keeps failing, check the keys and redirect address in the setup guide.',
+  failed: 'The network did not complete the sign-in. Try again. If it keeps failing, contact Puppy support.',
 };
 
 export function NetworksPage({ owner }: { owner: boolean }) {
@@ -159,8 +159,8 @@ export function NetworksPage({ owner }: { owner: boolean }) {
             <p><span className={`pill ${picked.india === 'strong' || picked.india === 'available' ? 'good' : 'quiet'}`}>{INDIA_LABELS[picked.india]}</span></p>
             {picked.status !== 'live' && <p className="muted mb-0">{picked.status === 'next' ? 'This connector is next in line after Meta and Google.' : 'Puppy cannot connect to this network yet.'}</p>}
             {picked.status === 'live' && !picked.configured && <>
-              <p>{picked.name} sign-in is not switched on yet.{owner ? ' It needs a one-time setup. After that, connecting only takes an email and password.' : ' Ask the workspace owner to switch it on.'}</p>
-              {owner && <details className="tech"><summary>Setup details for your developer</summary>
+              <p>{picked.name} sign-in is not available yet. When it opens, connecting will only take your {picked.name.split(' ')[0]} email and password.</p>
+              {picked.missingKeys.length > 0 && <details className="tech"><summary>Setup details for your developer</summary>
                 <p className="mt-2 mb-0">Add {picked.missingKeys.map((k, i) => <span key={k}>{i > 0 && ', '}<code>{k}</code></span>)} to the <code>.env</code> file and restart. Steps are in <code>docs/CONNECT-ACCOUNTS.md</code>.</p>
               </details>}
             </>}
