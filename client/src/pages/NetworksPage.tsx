@@ -1,0 +1,190 @@
+import { CATEGORY_LABELS, INDIA_LABELS, networkName, REGION_LABELS, type Category, type ConnectionDto, type NetworkDto, type Region } from '@puppy/shared';
+import { ArrowRight, ArrowUpRight, KeyRound, Lock, Plus, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Button, Modal } from 'react-bootstrap';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Logo } from '../components/Logo';
+import { errorText, http, useApi, usePolling } from '../lib/api';
+import { ago } from '../lib/format';
+
+const PROBLEMS: Record<string, string> = {
+  cancelled: 'Sign-in was cancelled, so nothing was connected.',
+  expired: 'That sign-in link was no longer valid. Start again from the network below.',
+  permission: 'Puppy was not given permission to read ads. Connect again and leave the ads permission ticked.',
+  failed: 'The network did not complete the sign-in. Try again. If it keeps failing, check the keys and redirect address in the setup guide.',
+};
+
+export function NetworksPage({ owner }: { owner: boolean }) {
+  const networks = useApi<NetworkDto[]>('/networks');
+  const connections = useApi<ConnectionDto[]>('/connections');
+  const [params, setParams] = useSearchParams();
+  const [text, setText] = useState('');
+  const [region, setRegion] = useState<Region | 'all'>('all');
+  const [category, setCategory] = useState<Category | 'all'>('all');
+  const [indiaOnly, setIndiaOnly] = useState(true);
+  const [picked, setPicked] = useState<NetworkDto | null>(null);
+  const [removing, setRemoving] = useState<ConnectionDto | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const links = connections.data ?? [];
+  usePolling(links.some((c) => c.accounts.some((a) => a.syncState === 'queued' || a.syncState === 'syncing')), connections.reload);
+
+  const all = networks.data ?? [];
+  // Region counts follow the other filters, so a number always matches what a click will show.
+  const matching = useMemo(() => {
+    const q = text.trim().toLowerCase();
+    return all.filter((n) => (!q || `${n.name} ${n.blurb} ${CATEGORY_LABELS[n.category]} ${REGION_LABELS[n.region]}`.toLowerCase().includes(q))
+      && (category === 'all' || n.category === category) && (!indiaOnly || n.india !== 'unavailable'));
+  }, [all, text, category, indiaOnly]);
+  const shown = matching.filter((n) => region === 'all' || n.region === region);
+  const live = shown.filter((n) => n.status === 'live');
+  const later = shown.filter((n) => n.status !== 'live');
+  const regions = (Object.keys(REGION_LABELS) as Region[]).map((r) => [r, matching.filter((n) => n.region === r).length] as const);
+
+  const connect = async (id: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      window.location.assign((await http.post<{ url: string }>(`/connections/${id}/start`)).data.url);
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+  const act = async (run: () => Promise<unknown>) => {
+    setBusy(true);
+    setError('');
+    try { await run(); setRemoving(null); await connections.reload(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  const problem = PROBLEMS[params.get('problem') ?? ''];
+  const reset = () => { setText(''); setRegion('all'); setCategory('all'); setIndiaOnly(false); };
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div><h1>Ad networks</h1><p className="muted">Connect the accounts you already advertise with. Puppy only reads; it never changes your ads or spend.</p></div>
+      </header>
+      {problem && <div className="alert alert-warning alert-dismissible" role="alert">{problem}<button className="btn-close" aria-label="Dismiss" onClick={() => setParams({}, { replace: true })} /></div>}
+      {error && !picked && !removing && <div className="alert alert-danger" role="alert">{error}</div>}
+
+      {links.length > 0 && (
+        <section aria-labelledby="yours">
+          <h2 id="yours" className="section-title">Your connections</h2>
+          <div className="conn-list">
+            {links.map((c) => (
+              <article key={c.id} className="panel conn">
+                <Logo id={c.network} name={networkName(c.network)} />
+                <div className="conn-main">
+                  <strong>{networkName(c.network)}</strong>
+                  <span className="muted">{c.isDemo ? 'Sample data, not a real account' : c.login}</span>
+                  <ul>
+                    {c.accounts.map((a) => (
+                      <li key={a.id}><span>{a.name}</span><small className={a.syncState === 'error' ? 'bad' : 'muted'}>
+                        {a.syncState === 'error' ? a.syncError : a.syncState === 'ok' ? `Updated ${ago(a.lastSyncedAt)}` : 'Reading the last 90 days…'}
+                      </small></li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="conn-side">
+                  <span className={`pill ${c.isDemo ? 'quiet' : c.status === 'connected' ? 'good' : 'warn'}`}>{c.isDemo ? 'Sample' : c.status === 'connected' ? 'Connected' : c.status === 'needs_reconnect' ? 'Reconnect needed' : 'Choose accounts'}</span>
+                  {owner && <div className="d-flex gap-2 flex-wrap justify-content-end">
+                    {!c.isDemo && c.status === 'needs_reconnect' && <Button size="sm" disabled={busy} onClick={() => connect(c.network)}><RefreshCw size={15} /> Reconnect</Button>}
+                    {!c.isDemo && c.status !== 'needs_reconnect' && <Link className="btn btn-sm btn-outline-secondary" to={`/connections/${c.id}/accounts`}>Choose accounts</Link>}
+                    {c.isDemo
+                      ? <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => act(() => http.delete('/demo'))}>Clear sample data</Button>
+                      : <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => setRemoving(c)}>Disconnect</Button>}
+                  </div>}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section aria-labelledby="directory">
+        <h2 id="directory" className="section-title">Network directory</h2>
+        <div className="finder">
+          <label className="search"><Search size={18} aria-hidden /><span className="visually-hidden">Search networks</span><input value={text} onChange={(e) => setText(e.target.value)} placeholder="Search by name or type" type="search" /></label>
+          <select className="form-select" aria-label="Type of network" value={category} onChange={(e) => setCategory(e.target.value as Category | 'all')}>
+            <option value="all">All types</option>
+            {(Object.keys(CATEGORY_LABELS) as Category[]).map((c) => <option key={c} value={c}>{CATEGORY_LABELS[c]}</option>)}
+          </select>
+          <label className="form-check form-switch m-0"><input className="form-check-input" type="checkbox" role="switch" checked={indiaOnly} onChange={(e) => { setIndiaOnly(e.target.checked); setRegion('all'); }} /><span className="form-check-label">Usable in India</span></label>
+        </div>
+        <div className="regions" role="group" aria-label="Region">
+          <button aria-pressed={region === 'all'} onClick={() => setRegion('all')}>All regions <b>{matching.length}</b></button>
+          {regions.filter(([r, n]) => n > 0 || r === region).map(([r, n]) => <button key={r} aria-pressed={region === r} onClick={() => setRegion(r)}>{REGION_LABELS[r]} <b>{n}</b></button>)}
+        </div>
+
+        {networks.error && <div className="alert alert-danger">{networks.error} <button className="btn btn-link p-0" onClick={networks.reload}>Try again</button></div>}
+        {networks.data && !shown.length && <div className="panel empty"><p>No network matches these filters.</p><Button variant="outline-secondary" onClick={reset}>Show all networks</Button></div>}
+
+        {live.length > 0 && <div className="live-grid">
+          {live.map((n) => {
+            const mine = links.filter((c) => c.network === n.id && !c.isDemo).length;
+            return (
+              <button key={n.id} className="live-card" onClick={() => { setError(''); setPicked(n); }}>
+                <Logo id={n.id} name={n.name} size={60} />
+                <span className="live-text"><strong>{n.name}</strong><span>{n.blurb}</span></span>
+                <span className="live-cta">{mine ? <><Plus size={17} /> Add another login</> : <>Connect <ArrowRight size={17} /></>}</span>
+              </button>
+            );
+          })}
+        </div>}
+
+        {later.length > 0 && <>
+          <h3 className="sub-title">Not connectable yet</h3>
+          <div className="net-grid">
+            {later.map((n) => (
+              <button key={n.id} className="net-card" onClick={() => { setError(''); setPicked(n); }}>
+                <Logo id={n.id} name={n.name} size={40} />
+                <span className="net-text"><strong>{n.name}</strong><small>{CATEGORY_LABELS[n.category]}{n.status === 'next' ? ', up next' : ''}</small></span>
+              </button>
+            ))}
+          </div>
+        </>}
+        <p className="muted small mt-4">A hand-picked directory of {all.length || '…'} networks, reviewed December 2026. It is not every network in existence. Logos belong to their owners.</p>
+      </section>
+
+      <Modal show={!!picked} onHide={() => !busy && setPicked(null)} centered aria-labelledby="net-title">
+        {picked && <>
+          <Modal.Header closeButton><div className="d-flex align-items-center gap-3"><Logo id={picked.id} name={picked.name} size={48} /><div><Modal.Title id="net-title">{picked.name}</Modal.Title><span className="muted">{CATEGORY_LABELS[picked.category]}, {REGION_LABELS[picked.region]}</span></div></div></Modal.Header>
+          <Modal.Body>
+            <p>{picked.blurb}.</p>
+            <p><span className={`pill ${picked.india === 'strong' || picked.india === 'available' ? 'good' : 'quiet'}`}>{INDIA_LABELS[picked.india]}</span></p>
+            {picked.status !== 'live' && <p className="muted mb-0">{picked.status === 'next' ? 'This connector is next in line after Meta and Google.' : 'Puppy cannot connect to this network yet.'}</p>}
+            {picked.status === 'live' && <ul className="promise">
+              <li><ShieldCheck size={19} aria-hidden /><span><b>Puppy reads</b> account names, campaigns, spend, views, clicks and results.</span></li>
+              <li><Lock size={19} aria-hidden /><span>{picked.id === 'google'
+                ? <><b>Google’s screen will say “manage”.</b> Google has one ads permission for both reading and editing. Puppy contains only read requests.</>
+                : <><b>Puppy cannot edit anything.</b> It asks Meta for read permission only.</>}</span></li>
+              <li><KeyRound size={19} aria-hidden /><span><b>Your password stays with {picked.name.split(' ')[0]}.</b> Puppy stores an encrypted access key that you can delete at any time.</span></li>
+            </ul>}
+            {picked.status === 'live' && !picked.configured && <div className="alert alert-warning mb-0"><b>Server keys needed first.</b> Add {picked.missingKeys.map((k, i) => <span key={k}>{i > 0 && ', '}<code>{k}</code></span>)} to the <code>.env</code> file, then restart. Steps are in <code>docs/CONNECT-ACCOUNTS.md</code>.</div>}
+            {error && <div className="alert alert-danger mt-3 mb-0" role="alert">{error}</div>}
+          </Modal.Body>
+          <Modal.Footer>
+            <a className="btn btn-outline-secondary" href={picked.site} target="_blank" rel="noreferrer">Visit website <ArrowUpRight size={16} /></a>
+            {picked.status === 'live' && owner && <Button disabled={busy || !picked.configured} onClick={() => connect(picked.id)}>{busy ? 'Opening…' : `Continue to ${picked.name.split(' ')[0]}`}</Button>}
+          </Modal.Footer>
+        </>}
+      </Modal>
+
+      <Modal show={!!removing} onHide={() => !busy && setRemoving(null)} centered aria-labelledby="rm-title">
+        {removing && <>
+          <Modal.Header closeButton><Modal.Title id="rm-title">Disconnect {networkName(removing.network)}?</Modal.Title></Modal.Header>
+          <Modal.Body>
+            <p>This deletes Puppy’s access key and the stored numbers for {removing.accounts.length === 1 ? 'this account' : `these ${removing.accounts.length} accounts`}. Your ads keep running.</p>
+            <p className="mb-0 muted">Puppy will still be listed under connected apps in your {removing.network === 'meta' ? 'Facebook' : 'Google'} settings. Remove it there too if no other tool of yours uses the same app.</p>
+            {error && <div className="alert alert-danger mt-3 mb-0" role="alert">{error}</div>}
+          </Modal.Body>
+          <Modal.Footer>
+            <Button variant="outline-secondary" disabled={busy} onClick={() => setRemoving(null)}>Keep it</Button>
+            <Button variant="danger" disabled={busy} onClick={() => act(() => http.delete(`/connections/${removing.id}`))}>Disconnect</Button>
+          </Modal.Footer>
+        </>}
+      </Modal>
+    </div>
+  );
+}

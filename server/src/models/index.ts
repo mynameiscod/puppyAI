@@ -1,0 +1,101 @@
+import { Schema, model, Types, type InferSchemaType, type HydratedDocument } from 'mongoose';
+
+const tenantId = { type: Schema.Types.ObjectId, required: true, index: true } as const;
+
+const tenantSchema = new Schema({
+  name: { type: String, required: true },
+  timezone: { type: String, default: 'Asia/Kolkata' },
+  // Only the first workspace can be created through setup. The unique key makes that race-safe.
+  setupKey: { type: String, unique: true, sparse: true },
+}, { timestamps: true });
+
+const userSchema = new Schema({
+  tenantId,
+  name: { type: String, required: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  passwordHash: { type: String, required: true, select: false },
+  role: { type: String, enum: ['owner', 'viewer'], required: true },
+}, { timestamps: true });
+
+const availableSchema = new Schema({
+  externalId: String, name: String, currency: String, timezone: String,
+  health: String, healthNote: String, managerId: { type: String, default: null },
+}, { _id: false });
+
+const connectionSchema = new Schema({
+  tenantId,
+  network: { type: String, enum: ['meta', 'google'], required: true },
+  externalUserId: { type: String, required: true },
+  login: { type: String, default: '' },
+  status: { type: String, enum: ['choose_accounts', 'connected', 'needs_reconnect'], required: true },
+  isDemo: { type: Boolean, default: false },
+  sealedToken: { type: String, select: false },
+  tokenExpiresAt: { type: Date, default: null },
+  available: { type: [availableSchema], default: [] },
+  warnings: { type: [String], default: [] },
+  connectedAt: { type: Date, required: true },
+}, { timestamps: true });
+connectionSchema.index({ tenantId: 1, network: 1, externalUserId: 1 }, { unique: true });
+
+const accountSchema = new Schema({
+  tenantId,
+  connectionId: { type: Schema.Types.ObjectId, required: true, index: true },
+  network: { type: String, enum: ['meta', 'google'], required: true },
+  externalId: { type: String, required: true },
+  managerId: { type: String, default: null },
+  name: { type: String, required: true },
+  currency: { type: String, required: true },
+  timezone: { type: String, required: true },
+  health: { type: String, default: 'unknown' },
+  healthNote: { type: String, default: '' },
+  isDemo: { type: Boolean, default: false },
+  syncState: { type: String, enum: ['queued', 'syncing', 'ok', 'error'], default: 'queued' },
+  syncError: { type: String, default: null },
+  lastSyncedAt: { type: Date, default: null },
+}, { timestamps: true });
+accountSchema.index({ tenantId: 1, network: 1, externalId: 1 }, { unique: true });
+
+const metricSchema = new Schema({
+  tenantId: { type: Schema.Types.ObjectId, required: true },
+  accountId: { type: Schema.Types.ObjectId, required: true },
+  campaignId: { type: String, required: true },
+  campaignName: { type: String, default: '' },
+  campaignStatus: { type: String, default: '' },
+  date: { type: String, required: true },
+  // Integer millionths of the account currency, so daily sums never pick up float error.
+  spendMicros: { type: Number, required: true },
+  impressions: { type: Number, required: true },
+  clicks: { type: Number, required: true },
+  results: { type: Number, required: true },
+  syncId: { type: String, required: true },
+});
+metricSchema.index({ accountId: 1, campaignId: 1, date: 1 }, { unique: true });
+metricSchema.index({ tenantId: 1, accountId: 1, date: 1 });
+
+const oauthStateSchema = new Schema({
+  _id: { type: String },
+  tenantId, userId: { type: Schema.Types.ObjectId, required: true },
+  network: { type: String, required: true },
+  expiresAt: { type: Date, required: true, expires: 0 },
+});
+
+const activitySchema = new Schema({
+  tenantId, actor: { type: String, required: true }, text: { type: String, required: true },
+  at: { type: Date, default: Date.now },
+});
+activitySchema.index({ tenantId: 1, at: -1 });
+
+export const Tenant = model('Tenant', tenantSchema);
+export const User = model('User', userSchema);
+export const Connection = model('Connection', connectionSchema);
+export const Account = model('AdAccount', accountSchema);
+export const Metric = model('MetricDaily', metricSchema);
+export const OAuthState = model('OAuthState', oauthStateSchema);
+export const Activity = model('Activity', activitySchema);
+
+export type ConnectionDoc = HydratedDocument<InferSchemaType<typeof connectionSchema>>;
+export type AccountDoc = HydratedDocument<InferSchemaType<typeof accountSchema>>;
+export type OAuthStateDoc = HydratedDocument<InferSchemaType<typeof oauthStateSchema>>;
+export type Id = Types.ObjectId;
+
+export const logActivity = (tenant: Id, actor: string, text: string) => Activity.create({ tenantId: tenant, actor, text });

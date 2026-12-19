@@ -1,0 +1,27 @@
+import type { LiveNetwork } from '@puppy/shared';
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Missing ${name}. Run "npm run setup" and check .env.`);
+  return value;
+}
+
+export const env = {
+  production: process.env.NODE_ENV === 'production',
+  port: Number(process.env.API_PORT ?? 4100),
+  appUrl: (process.env.APP_URL ?? 'http://localhost:5180').replace(/\/$/, ''),
+  mongoUrl: process.env.MONGO_URL ?? 'mongodb://127.0.0.1:27018/puppyads',
+  redisUrl: process.env.REDIS_URL ?? 'redis://127.0.0.1:6380',
+  jwtSecret: required('JWT_SECRET'),
+  tokenKey: required('TOKEN_KEY'),
+  metaVersion: process.env.META_API_VERSION || 'v27.0',
+  googleVersion: process.env.GOOGLE_ADS_API_VERSION || 'v26',
+  key: (name: string) => process.env[name]?.trim() ?? '',
+};
+
+const KEYS: Record<LiveNetwork, string[]> = {
+  meta: ['META_APP_ID', 'META_APP_SECRET'],
+  google: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_ADS_DEVELOPER_TOKEN'],
+};
+export const missingKeys = (network: LiveNetwork) => KEYS[network].filter((k) => !env.key(k));
+export const redirectUri = (network: LiveNetwork) => `${env.appUrl}/api/oauth/${network}/callback`;

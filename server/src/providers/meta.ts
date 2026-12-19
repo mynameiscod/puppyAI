@@ -1,0 +1,115 @@
+import { createHmac } from 'node:crypto';
+import type { Health } from '@puppy/shared';
+import { env, redirectUri } from '../env';
+import { addDays } from '../services/dates';
+import { ProviderError, request, type AdProvider, type DailyRow, type DiscoveredAccount } from './types';
+
+const graph = () => `https://graph.facebook.com/${env.metaVersion}`;
+
+const STATUS: Record<number, [Health, string]> = {
+  1: ['active', 'Active'], 2: ['problem', 'Disabled by Meta'], 3: ['problem', 'Payment is overdue'],
+  7: ['problem', 'Under risk review'], 8: ['problem', 'Payment is pending'], 9: ['problem', 'In payment grace period'],
+  100: ['problem', 'Closing soon'], 101: ['problem', 'Closed'],
+};
+
+function fail(status: number, body: any): never {
+  const code = Number(body?.error?.code);
+  if (code === 190 || code === 102) throw new ProviderError('reconnect', 'Meta access has expired or was removed. Reconnect to continue.');
+  if ([1, 2, 4, 17, 32, 341, 613].includes(code) || (code >= 80000 && code <= 80014) || status === 429) {
+    throw new ProviderError('temporary', 'Meta is busy or limiting requests right now.');
+  }
+  if (code === 10 || (code >= 200 && code <= 299)) {
+    throw new ProviderError('permission', 'This Meta login does not have permission to read that ad account.');
+  }
+  throw new ProviderError('rejected', `Meta rejected the request (code ${Number.isFinite(code) ? code : status}).`);
+}
+
+async function get(path: string, params: Record<string, string>, token: string): Promise<any> {
+  const proof = createHmac('sha256', env.key('META_APP_SECRET')).update(token).digest('hex');
+  const query = new URLSearchParams({ ...params, appsecret_proof: proof });
+  const { status, body } = await request('Meta', `${graph()}${path}?${query}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (status >= 400 || body?.error) fail(status, body);
+  return body;
+}
+
+/** Follows cursors instead of `paging.next`, because that URL carries the access token. */
+async function getAll(path: string, params: Record<string, string>, token: string): Promise<any[]> {
+  const out: any[] = [];
+  let after = '';
+  for (let page = 0; page < 500; page++) {
+    const body = await get(path, after ? { ...params, after } : params, token);
+    out.push(...(body.data ?? []));
+    const next = body.paging?.next ? body.paging?.cursors?.after : undefined;
+    if (!next || next === after) return out;
+    after = next;
+  }
+  // Stopping here silently would under-report spend.
+  throw new ProviderError('rejected', 'Meta returned more data than one sync can read.');
+}
+
+async function tokenCall(params: Record<string, string>): Promise<{ access_token: string; expires_in?: number }> {
+  const query = new URLSearchParams({ client_id: env.key('META_APP_ID'), client_secret: env.key('META_APP_SECRET'), ...params });
+  const { status, body } = await request('Meta', `${graph()}/oauth/access_token?${query}`);
+  if (status >= 400 || !body?.access_token) fail(status, body);
+  return body;
+}
+
+export const meta: AdProvider = {
+  authUrl: (state) => `https://www.facebook.com/${env.metaVersion}/dialog/oauth?${new URLSearchParams({
+    client_id: env.key('META_APP_ID'), redirect_uri: redirectUri('meta'), state, response_type: 'code', scope: 'ads_read',
+  })}`,
+
+  async exchange(code) {
+    const short = await tokenCall({ code, redirect_uri: redirectUri('meta') });
+    const long = await tokenCall({ grant_type: 'fb_exchange_token', fb_exchange_token: short.access_token });
+    const [me, permissions] = await Promise.all([
+      get('/me', { fields: 'id,name' }, long.access_token),
+      get('/me/permissions', {}, long.access_token),
+    ]);
+    if (!permissions.data?.some((p: any) => p.permission === 'ads_read' && p.status === 'granted')) {
+      throw new ProviderError('permission', 'Permission to read ads was not granted.');
+    }
+    return {
+      tokens: { accessToken: long.access_token },
+      expiresAt: long.expires_in ? new Date(Date.now() + long.expires_in * 1000) : null,
+      externalUserId: String(me.id), login: String(me.name ?? 'Meta user'),
+    };
+  },
+
+  async listAccounts({ accessToken }) {
+    const rows = await getAll('/me/adaccounts', { fields: 'account_id,name,currency,timezone_name,account_status', limit: '100' }, accessToken);
+    const accounts = rows.map((r): DiscoveredAccount => {
+      const [health, healthNote] = STATUS[Number(r.account_status)] ?? ['unknown', 'Status not reported'];
+      return {
+        externalId: String(r.account_id), name: r.name || `Account ${r.account_id}`, currency: r.currency,
+        timezone: r.timezone_name || 'Asia/Kolkata', health, healthNote, managerId: null,
+      };
+    });
+    return { accounts, warnings: [] };
+  },
+
+  async fetchDaily({ accessToken }, { externalId }, from, to) {
+    const campaigns = await getAll(`/act_${externalId}/campaigns`, { fields: 'id,effective_status', limit: '200' }, accessToken);
+    const status = new Map(campaigns.map((c) => [String(c.id), String(c.effective_status ?? '')]));
+    const out: DailyRow[] = [];
+    // Long daily ranges make Meta answer "reduce the amount of data", so read 30 days at a time.
+    for (let start = from; start <= to; start = addDays(start, 30)) {
+      const end = addDays(start, 29) < to ? addDays(start, 29) : to;
+      const rows = await getAll(`/act_${externalId}/insights`, {
+        level: 'campaign', time_increment: '1', limit: '200',
+        time_range: JSON.stringify({ since: start, until: end }),
+        fields: 'campaign_id,campaign_name,spend,impressions,clicks,actions',
+      }, accessToken);
+      for (const r of rows) {
+        out.push({
+          campaignId: String(r.campaign_id), campaignName: r.campaign_name ?? '', campaignStatus: status.get(String(r.campaign_id)) ?? '',
+          date: r.date_start, spendMicros: Math.round(Number(r.spend ?? 0) * 1e6),
+          impressions: Number(r.impressions ?? 0), clicks: Number(r.clicks ?? 0),
+          // "lead" is Meta's own total. Adding the other lead rows would count people twice.
+          results: Number(r.actions?.find((a: any) => a.action_type === 'lead')?.value ?? 0),
+        });
+      }
+    }
+    return out;
+  },
+};

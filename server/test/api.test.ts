@@ -1,0 +1,151 @@
+import { clearDb, startDb, stopDb, stubFetch } from './setup';
+import request from 'supertest';
+import { Types } from 'mongoose';
+
+jest.mock('../src/jobs/queue', () => ({ queueSync: jest.fn(async () => undefined) }));
+import { createApp } from '../src/app';
+import { queueSync } from '../src/jobs/queue';
+import { Account, Connection, Metric, OAuthState, Tenant, User } from '../src/models';
+import { signIn } from '../src/middleware/auth';
+
+const app = createApp();
+beforeAll(startDb);
+afterAll(stopDb);
+afterEach(async () => { jest.restoreAllMocks(); (queueSync as jest.Mock).mockClear(); await clearDb(); });
+
+const owner = { company: 'CB', name: 'Asha', email: 'a@example.com', password: 'long-enough-1' };
+async function setup() {
+  const agent = request.agent(app).set('X-Puppy', '1') as any;
+  await agent.post('/api/auth/setup').send(owner).expect(201);
+  return agent;
+}
+/** A signed-in user of any tenant and role, without going through setup. */
+async function userOf(role: 'owner' | 'viewer', tenantId = new Types.ObjectId()) {
+  const user = await User.create({ tenantId, name: role, email: `${new Types.ObjectId()}@example.com`, passwordHash: 'x', role });
+  let token = '';
+  signIn({ cookie: (_n: string, v: string) => { token = v; } } as any, user._id);
+  const agent = request.agent(app).set('X-Puppy', '1').set('Cookie', `puppy_session=${token}`) as any;
+  return { agent, tenantId };
+}
+const metaRoutes = (): [string, unknown, number?][] => [
+  ['/oauth/access_token', { access_token: 'SECRET-TOKEN', expires_in: 5_000_000 }],
+  ['/me/permissions', { data: [{ permission: 'ads_read', status: 'granted' }] }],
+  ['/me/adaccounts', { data: [
+    { account_id: '11', name: 'Main', currency: 'INR', timezone_name: 'Asia/Kolkata', account_status: 1 },
+    { account_id: '22', name: 'Old', currency: 'USD', timezone_name: 'America/New_York', account_status: 3 },
+  ] }],
+  ['/me?', { id: '900', name: 'Asha' }],
+];
+async function startMeta(agent: any) {
+  const { body } = await agent.post('/api/connections/meta/start').expect(200);
+  return new URL(body.url);
+}
+async function connectMeta(agent: any) {
+  stubFetch(metaRoutes());
+  const state = (await startMeta(agent)).searchParams.get('state');
+  const res = await agent.get(`/api/oauth/meta/callback?code=abc&state=${state}`).expect(303);
+  return { id: /connections\/(\w+)\/accounts/.exec(res.headers.location)![1]!, state };
+}
+
+test('setup works once, then closes', async () => {
+  const agent = await setup();
+  expect((await agent.get('/api/auth/state')).body.user.role).toBe('owner');
+  await request(app).post('/api/auth/setup').set('X-Puppy', '1').send({ ...owner, email: 'b@example.com' }).expect(409);
+  expect(await Tenant.countDocuments()).toBe(1);
+});
+
+test('two setups at the same moment create one workspace', async () => {
+  const go = (email: string) => request(app).post('/api/auth/setup').set('X-Puppy', '1').send({ ...owner, email });
+  const codes = (await Promise.all([go('a@example.com'), go('b@example.com')])).map((r) => r.status).sort();
+  expect(codes).toEqual([201, 409]);
+  expect(await User.countDocuments()).toBe(1);
+});
+
+test('rejects signed-out, viewer and cross-site requests', async () => {
+  await request(app).get('/api/connections').expect(401);
+  const { agent } = await userOf('viewer');
+  await agent.get('/api/connections').expect(200);
+  await agent.post('/api/connections/meta/start').expect(403);
+  await request(app).post('/api/auth/login').send({ email: 'a@example.com', password: 'x' }).expect(403);
+});
+
+test('asks Meta for read access only', async () => {
+  const url = await startMeta(await setup());
+  expect(url.searchParams.get('scope')).toBe('ads_read');
+  expect(url.searchParams.get('redirect_uri')).toBe('http://localhost:5180/api/oauth/meta/callback');
+});
+
+test('connects, encrypts the token, and saves only accounts Meta listed', async () => {
+  const agent = await setup();
+  const { id } = await connectMeta(agent);
+  const stored = await Connection.findById(id).select('+sealedToken');
+  expect(JSON.stringify(stored)).not.toContain('SECRET-TOKEN');
+
+  const { body } = await agent.get(`/api/connections/${id}/available`).expect(200);
+  expect(body.accounts.map((a: any) => [a.name, a.health])).toEqual([['Main', 'active'], ['Old', 'problem']]);
+  await agent.put(`/api/connections/${id}/accounts`).send({ externalIds: ['999'] }).expect(400);
+  await agent.put(`/api/connections/${id}/accounts`).send({ externalIds: ['11', '999'] }).expect(200);
+  expect((await Account.find()).map((a) => a.externalId)).toEqual(['11']);
+  expect(queueSync).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify((await agent.get('/api/connections')).body)).not.toMatch(/sealedToken|SECRET/);
+});
+
+test('an OAuth state works once and only for the person who started it', async () => {
+  const agent = await setup();
+  const { state } = await connectMeta(agent);
+  const replay = await agent.get(`/api/oauth/meta/callback?code=abc&state=${state}`);
+  expect(replay.headers.location).toBe('/networks?problem=expired');
+
+  const stolen = (await startMeta(agent)).searchParams.get('state');
+  const { agent: other } = await userOf('owner');
+  const res = await other.get(`/api/oauth/meta/callback?code=abc&state=${stolen}`);
+  expect(res.headers.location).toBe('/networks?problem=expired');
+  expect(await OAuthState.countDocuments()).toBe(0);
+  expect(await Connection.countDocuments()).toBe(1);
+});
+
+test('refuses a login where ads permission was unticked', async () => {
+  const agent = await setup();
+  stubFetch([['/me/permissions', { data: [{ permission: 'ads_read', status: 'declined' }] }], ...metaRoutes()]);
+  const state = (await startMeta(agent)).searchParams.get('state');
+  const res = await agent.get(`/api/oauth/meta/callback?code=abc&state=${state}`);
+  expect(res.headers.location).toBe('/networks?problem=permission');
+  expect(await Connection.countDocuments()).toBe(0);
+});
+
+test('one tenant cannot see, change or delete another tenant’s connection', async () => {
+  const agent = await setup();
+  const { id } = await connectMeta(agent);
+  await agent.get(`/api/connections/${id}/available`);
+  await agent.put(`/api/connections/${id}/accounts`).send({ externalIds: ['11'] }).expect(200);
+  const { agent: other } = await userOf('owner');
+  expect((await other.get('/api/connections')).body).toEqual([]);
+  expect((await other.get('/api/dashboard?days=7')).body.mode).toBe('empty');
+  await other.get(`/api/connections/${id}/available`).expect(404);
+  await other.put(`/api/connections/${id}/accounts`).send({ externalIds: ['11'] }).expect(400);
+  await other.delete(`/api/connections/${id}`).expect(404);
+  expect(await Account.countDocuments()).toBe(1);
+});
+
+test('sample data is replaced by the first real account and cannot return beside it', async () => {
+  const agent = await setup();
+  await agent.post('/api/demo').expect(201);
+  expect((await agent.get('/api/dashboard?days=7')).body.mode).toBe('demo');
+  const { id } = await connectMeta(agent);
+  await agent.get(`/api/connections/${id}/available`);
+  await agent.put(`/api/connections/${id}/accounts`).send({ externalIds: ['11'] }).expect(200);
+  expect(await Account.countDocuments({ isDemo: true })).toBe(0);
+  expect((await agent.get('/api/dashboard?days=7')).body.mode).toBe('live');
+  await agent.post('/api/demo').expect(409);
+});
+
+test('disconnect removes the login, its accounts and its numbers', async () => {
+  const agent = await setup();
+  const { id } = await connectMeta(agent);
+  await agent.get(`/api/connections/${id}/available`);
+  await agent.put(`/api/connections/${id}/accounts`).send({ externalIds: ['11'] });
+  const account = (await Account.findOne())!;
+  await Metric.create({ tenantId: account.tenantId, accountId: account._id, campaignId: '1', date: '2026-12-01', spendMicros: 1, impressions: 1, clicks: 1, results: 0, syncId: 'x' });
+  await agent.delete(`/api/connections/${id}`).expect(200);
+  expect([await Connection.countDocuments(), await Account.countDocuments(), await Metric.countDocuments()]).toEqual([0, 0, 0]);
+});

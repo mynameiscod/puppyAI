@@ -1,0 +1,43 @@
+import type { Health } from '@puppy/shared';
+
+export interface Tokens { accessToken: string; refreshToken?: string }
+export interface Grant { tokens: Tokens; expiresAt: Date | null; externalUserId: string; login: string }
+export interface DiscoveredAccount {
+  externalId: string; name: string; currency: string; timezone: string;
+  health: Health; healthNote: string; managerId: string | null;
+}
+export interface DailyRow {
+  campaignId: string; campaignName: string; campaignStatus: string; date: string;
+  spendMicros: number; impressions: number; clicks: number; results: number;
+}
+
+/** Deliberately has no method that writes. Creating or changing ads needs a separate, approved connector. */
+export interface AdProvider {
+  authUrl(state: string): string;
+  exchange(code: string): Promise<Grant>;
+  listAccounts(tokens: Tokens): Promise<{ accounts: DiscoveredAccount[]; warnings: string[] }>;
+  fetchDaily(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string): Promise<DailyRow[]>;
+}
+
+export type ProblemKind = 'reconnect' | 'permission' | 'temporary' | 'rejected';
+
+/** Message is safe to show: it never includes a URL, header or token. */
+export class ProviderError extends Error {
+  constructor(public kind: ProblemKind, message: string) { super(message); this.name = 'ProviderError'; }
+}
+
+export async function request(network: string, url: string, init: RequestInit = {}): Promise<{ status: number; body: any }> {
+  let res: Response;
+  let body: any;
+  try {
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(60_000) });
+    body = await res.json().catch(() => null);
+  } catch {
+    throw new ProviderError('temporary', `${network} could not be reached.`);
+  }
+  // Meta also answers 500 for permanent errors, so a structured error is left for the caller to read.
+  if ((res.status >= 500 && !body?.error?.code) || (res.ok && body === null)) {
+    throw new ProviderError('temporary', `${network} had a temporary problem (${res.status}).`);
+  }
+  return { status: res.status, body };
+}

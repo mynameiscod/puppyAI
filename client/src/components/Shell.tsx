@@ -1,0 +1,44 @@
+import type { SessionUser } from '@puppy/shared';
+import { History, LayoutDashboard, LogOut, Moon, Plug, Sun } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
+import { http } from '../lib/api';
+import { Puppy } from './Logo';
+
+const LINKS = [
+  { to: '/', label: 'Overview', icon: LayoutDashboard },
+  { to: '/networks', label: 'Ad networks', icon: Plug },
+  { to: '/activity', label: 'Activity', icon: History },
+];
+
+export function Shell({ user, onSignOut, children }: { user: SessionUser; onSignOut: () => void; children: ReactNode }) {
+  const [theme, setTheme] = useState(document.documentElement.getAttribute('data-bs-theme') ?? 'light');
+  const { pathname } = useLocation();
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  const toggle = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-bs-theme', next);
+    try { localStorage.setItem('puppy-theme', next); } catch { /* private window: the choice lasts for this visit */ }
+    setTheme(next);
+  };
+  const signOut = async () => { try { await http.post('/auth/logout'); } finally { onSignOut(); } };
+  return (
+    <div className="shell">
+      <a className="skip" href="#main">Skip to content</a>
+      <aside className="side">
+        <div className="brand"><Puppy /><span>Puppy Ads <b>AI</b></span></div>
+        <nav aria-label="Main">
+          {LINKS.map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} end={to === '/'} className="side-link"><Icon size={19} aria-hidden /><span>{label}</span></NavLink>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <div className="who"><strong>{user.tenantName}</strong><small>{user.name}</small></div>
+          <button className="icon-btn" onClick={toggle} aria-label={theme === 'dark' ? 'Use light theme' : 'Use dark theme'}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
+          <button className="icon-btn" onClick={signOut} aria-label="Sign out"><LogOut size={18} /></button>
+        </div>
+      </aside>
+      <main id="main" tabIndex={-1}>{children}</main>
+    </div>
+  );
+}

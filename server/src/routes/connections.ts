@@ -1,0 +1,200 @@
+import { randomBytes } from 'node:crypto';
+import { Router, type Request, type Response } from 'express';
+import { body, param, query, validationResult } from 'express-validator';
+import { isLiveNetwork, LIVE_NETWORKS, networkName, NETWORKS, type ActivityDto, type AvailableAccountsDto, type ConnectionDto, type Health, type NetworkDto } from '@puppy/shared';
+import { missingKeys } from '../env';
+import { queueSync } from '../jobs/queue';
+import { requireOwner, requireUser, type Session } from '../middleware/auth';
+import { Account, Activity, Connection, logActivity, Metric, OAuthState, type ConnectionDoc, type Id, type OAuthStateDoc } from '../models';
+import { ProviderError, providers } from '../providers';
+import { seal } from '../services/crypto';
+import { buildDashboard, toAccountDto } from '../services/dashboard';
+import { DEMO_ACCOUNTS } from '../services/demo';
+import { readTokens, removeConnection, removeDemo, tokenContext } from '../services/sync';
+
+export const api = Router();
+export const oauth = Router();
+const me = (req: Request) => req.session as Session;
+const validId = param('id').isMongoId();
+
+oauth.get('/:network/callback', async (req, res) => {
+  const back = (path: string) => res.redirect(303, path);
+  const { network } = req.params;
+  const { state, code, error } = req.query;
+  // Consumed before anything else: a state works once, and only for the person who started it.
+  const saved = typeof state === 'string' ? ((await OAuthState.findOneAndDelete({ _id: state })) as unknown as OAuthStateDoc | null) : null;
+  const session = req.session;
+  if (!session) return back('/');
+  if (!isLiveNetwork(network) || !saved || saved.network !== network || saved.expiresAt < new Date()
+    || !saved.userId.equals(session.userId) || !saved.tenantId.equals(session.tenantId) || session.role !== 'owner') {
+    return back('/networks?problem=expired');
+  }
+  if (error || typeof code !== 'string') return back('/networks?problem=cancelled');
+  const { tenantId, name } = session;
+  try {
+    const grant = await providers[network].exchange(code);
+    const existing = await Connection.findOne({ tenantId, network, externalUserId: grant.externalUserId });
+    const accounts = existing ? await Account.find({ tenantId, connectionId: existing._id }) : [];
+    const connection = await Connection.findOneAndUpdate(
+      { tenantId, network, externalUserId: grant.externalUserId },
+      {
+        login: grant.login, status: accounts.length ? 'connected' : 'choose_accounts', tokenExpiresAt: grant.expiresAt, available: [], warnings: [],
+        sealedToken: seal(JSON.stringify(grant.tokens), tokenContext({ tenantId, network })), connectedAt: new Date(),
+      },
+      { upsert: true, returnDocument: 'after' },
+    );
+    await logActivity(tenantId, name, `Signed in to ${networkName(network)} as ${grant.login}`);
+    if (accounts.length) await queueSync(accounts.map((a) => a._id));
+    back(`/connections/${connection._id}/accounts`);
+  } catch (e) {
+    if (!(e instanceof ProviderError)) throw e;
+    console.warn(`[oauth] ${network}: ${e.message}`);
+    back(`/networks?problem=${e.kind === 'permission' ? 'permission' : 'failed'}`);
+  }
+});
+
+api.use(requireUser);
+
+api.get('/networks', (_req, res) => {
+  res.json(NETWORKS.map((n): NetworkDto => {
+    const missing = isLiveNetwork(n.id) ? missingKeys(n.id) : [];
+    return { ...n, configured: isLiveNetwork(n.id) && !missing.length, missingKeys: missing };
+  }));
+});
+
+api.get('/connections', async (req, res) => {
+  const { tenantId } = me(req);
+  const [connections, accounts] = await Promise.all([
+    Connection.find({ tenantId }).sort({ connectedAt: 1 }), Account.find({ tenantId }).sort({ name: 1 }),
+  ]);
+  res.json(connections.map((c): ConnectionDto => ({
+    id: String(c._id), network: c.network, status: c.status, login: c.login, isDemo: c.isDemo,
+    tokenExpiresAt: c.tokenExpiresAt?.toISOString() ?? null, connectedAt: c.connectedAt.toISOString(),
+    accounts: accounts.filter((a) => a.connectionId.equals(c._id)).map(toAccountDto),
+  })));
+});
+
+api.post('/connections/:network/start', requireOwner, async (req, res) => {
+  const { network } = req.params;
+  if (!isLiveNetwork(network)) return void res.status(404).json({ error: 'This network cannot be connected yet.' });
+  if (missingKeys(network).length) return void res.status(409).json({ error: `Add the ${networkName(network)} keys to the server first.` });
+  const state = randomBytes(32).toString('base64url');
+  const { tenantId, userId } = me(req);
+  await OAuthState.create({ _id: state, tenantId, userId, network, expiresAt: new Date(Date.now() + 10 * 60_000) });
+  res.json({ url: providers[network].authUrl(state) });
+});
+
+async function findConnection(req: Request): Promise<ConnectionDoc | null> {
+  if (!validationResult(req).isEmpty()) return null;
+  return (await Connection.findOne({ _id: req.params.id, tenantId: me(req).tenantId, isDemo: false }).select('+sealedToken')) as ConnectionDoc | null;
+}
+const notFound = { error: 'That connection no longer exists.' };
+
+api.get('/connections/:id/available', requireOwner, validId, async (req, res) => {
+  const connection = await findConnection(req);
+  if (!connection) return void res.status(404).json(notFound);
+  if (!connection.available.length || req.query.refresh === '1') {
+    try {
+      const { accounts, warnings } = await providers[connection.network].listAccounts(readTokens(connection));
+      connection.set({ available: accounts, warnings });
+      await connection.save();
+    } catch (e) {
+      if (!(e instanceof ProviderError)) throw e;
+      if (e.kind === 'reconnect') await Connection.updateOne({ _id: connection._id }, { status: 'needs_reconnect' });
+      return void res.status(502).json({ error: e.message });
+    }
+  }
+  const selected = new Set((await Account.find({ tenantId: connection.tenantId, connectionId: connection._id })).map((a) => a.externalId));
+  const dto: AvailableAccountsDto = {
+    connectionId: String(connection._id), network: connection.network, warnings: connection.warnings,
+    accounts: connection.available.map((a) => ({
+      externalId: a.externalId!, name: a.name!, currency: a.currency!, timezone: a.timezone!, health: a.health as Health,
+      healthNote: a.healthNote!, managerId: a.managerId ?? null, selected: selected.has(a.externalId!),
+    })),
+  };
+  res.json(dto);
+});
+
+api.put('/connections/:id/accounts', requireOwner, validId,
+  body('externalIds').isArray({ min: 1, max: 500 }), body('externalIds.*').isString(),
+  async (req, res) => {
+    const connection = await findConnection(req);
+    // Only accounts the network itself listed for this login are accepted, whatever the browser sends.
+    const wanted = new Set<string>(Array.isArray(req.body.externalIds) ? req.body.externalIds : []);
+    const chosen = connection?.available.filter((a) => wanted.has(a.externalId!)) ?? [];
+    if (!connection || !chosen.length) return void res.status(400).json({ error: 'Choose at least one ad account.' });
+    const { tenantId, name } = me(req);
+
+    await removeDemo(tenantId);
+    const dropped = await Account.find({ tenantId, connectionId: connection._id, externalId: { $nin: chosen.map((a) => a.externalId!) } });
+    await Account.deleteMany({ _id: { $in: dropped.map((a) => a._id) } });
+    await Metric.deleteMany({ tenantId, accountId: { $in: dropped.map((a) => a._id) } });
+    const saved = await Promise.all(chosen.map((a) => Account.findOneAndUpdate(
+      { tenantId, network: connection.network, externalId: a.externalId! },
+      {
+        name: a.name!, currency: a.currency!, timezone: a.timezone!, health: a.health!, healthNote: a.healthNote!,
+        managerId: a.managerId ?? null, connectionId: connection._id,
+      },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+    )));
+    await Connection.updateOne({ _id: connection._id }, { status: 'connected' });
+    await queueSync(saved.map((a) => a._id));
+    await logActivity(tenantId, name, `Connected ${saved.length} ${networkName(connection.network)} ${saved.length === 1 ? 'account' : 'accounts'}`);
+    res.json({ ok: true });
+  });
+
+api.delete('/connections/:id', requireOwner, validId, async (req, res) => {
+  const connection = await findConnection(req);
+  if (!connection) return void res.status(404).json(notFound);
+  const { tenantId, name } = me(req);
+  // The grant is not revoked at the network: that would also cut off other products sharing the same developer app.
+  await removeConnection(tenantId, connection._id);
+  await logActivity(tenantId, name, `Disconnected ${networkName(connection.network)} (${connection.login})`);
+  res.json({ ok: true });
+});
+
+api.post('/sync', requireOwner, async (req, res) => {
+  const accounts = await Account.find({ tenantId: me(req).tenantId }).select('_id');
+  if (accounts.length) await queueSync(accounts.map((a) => a._id));
+  res.status(202).json({ queued: accounts.length });
+});
+
+api.post('/demo', requireOwner, async (req, res) => {
+  const { tenantId, name } = me(req);
+  if (await Account.exists({ tenantId, isDemo: false })) {
+    return void res.status(409).json({ error: 'Sample data is only available before a real account is connected.' });
+  }
+  const ids: Id[] = [];
+  for (const network of LIVE_NETWORKS) {
+    const connection = await Connection.findOneAndUpdate(
+      { tenantId, network, externalUserId: 'demo' },
+      { login: 'Sample data', status: 'connected', isDemo: true, connectedAt: new Date() }, { upsert: true, returnDocument: 'after' });
+    for (const a of DEMO_ACCOUNTS.filter((d) => d.network === network)) {
+      const account = await Account.findOneAndUpdate(
+        { tenantId, network, externalId: a.externalId },
+        { name: a.name, currency: 'INR', timezone: 'Asia/Kolkata', health: a.health, healthNote: a.healthNote, connectionId: connection._id, isDemo: true },
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true });
+      ids.push(account._id);
+    }
+  }
+  await queueSync(ids);
+  await logActivity(tenantId, name, 'Turned on sample data');
+  res.status(201).json({ ok: true });
+});
+
+api.delete('/demo', requireOwner, async (req, res) => {
+  const { tenantId, name } = me(req);
+  await removeDemo(tenantId);
+  await logActivity(tenantId, name, 'Cleared sample data');
+  res.json({ ok: true });
+});
+
+api.get('/dashboard', query('days').isIn(['7', '14', '30']), query('currency').optional().isString().isLength({ max: 3 }), async (req: Request, res: Response) => {
+  if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'Choose 7, 14 or 30 days.' });
+  res.json(await buildDashboard(me(req).tenantId, Number(req.query.days), req.query.currency as string | undefined));
+});
+
+api.get('/activity', async (req, res) => {
+  const rows = await Activity.find({ tenantId: me(req).tenantId }).sort({ at: -1 }).limit(100);
+  res.json(rows.map((r): ActivityDto => ({ id: String(r._id), at: r.at.toISOString(), actor: r.actor, text: r.text })));
+});
