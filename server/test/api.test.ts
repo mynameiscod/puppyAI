@@ -90,6 +90,27 @@ test('connects, encrypts the token, and saves only accounts Meta listed', async 
   expect(JSON.stringify((await agent.get('/api/connections')).body)).not.toMatch(/sealedToken|SECRET/);
 });
 
+test('one ad account connects without asking anything, and signing in again goes to the dashboard', async () => {
+  const agent = await setup();
+  await agent.post('/api/demo').expect(201);
+  stubFetch([['/me/adaccounts', { data: [{ account_id: '11', name: 'Main', currency: 'INR', timezone_name: 'Asia/Kolkata', account_status: 1 }] }], ...metaRoutes()]);
+  for (let i = 0; i < 2; i++) {
+    const state = (await startMeta(agent)).searchParams.get('state');
+    expect((await agent.get(`/api/oauth/meta/callback?code=abc&state=${state}`)).headers.location).toBe('/');
+  }
+  expect((await Account.find()).map((a) => [a.externalId, a.isDemo])).toEqual([['11', false]]);
+  expect((await Connection.find()).map((c) => c.status)).toEqual(['connected']);
+});
+
+test('a failed account list after sign-in still keeps the login', async () => {
+  const agent = await setup();
+  stubFetch([['/me/adaccounts', { error: { code: 17 } }, 400], ...metaRoutes()]);
+  const state = (await startMeta(agent)).searchParams.get('state');
+  const res = await agent.get(`/api/oauth/meta/callback?code=abc&state=${state}`);
+  expect(res.headers.location).toMatch(/accounts$/);
+  expect((await Connection.findOne())!.status).toBe('choose_accounts');
+});
+
 test('an OAuth state works once and only for the person who started it', async () => {
   const agent = await setup();
   const { state } = await connectMeta(agent);

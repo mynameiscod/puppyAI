@@ -1,5 +1,5 @@
 import { CATEGORY_LABELS, INDIA_LABELS, networkName, REGION_LABELS, type Category, type ConnectionDto, type NetworkDto, type Region } from '@puppy/shared';
-import { ArrowRight, ArrowUpRight, KeyRound, Lock, Plus, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Plus, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button, Modal } from 'react-bootstrap';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -25,6 +25,7 @@ export function NetworksPage({ owner }: { owner: boolean }) {
   const [picked, setPicked] = useState<NetworkDto | null>(null);
   const [removing, setRemoving] = useState<ConnectionDto | null>(null);
   const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState('');
   const [error, setError] = useState('');
 
   const links = connections.data ?? [];
@@ -44,12 +45,14 @@ export function NetworksPage({ owner }: { owner: boolean }) {
 
   const connect = async (id: string) => {
     setBusy(true);
+    setOpening(id);
     setError('');
     try {
       window.location.assign((await http.post<{ url: string }>(`/connections/${id}/start`)).data.url);
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
+      setOpening('');
     }
   };
   const act = async (run: () => Promise<unknown>) => {
@@ -124,14 +127,15 @@ export function NetworksPage({ owner }: { owner: boolean }) {
           {live.map((n) => {
             const mine = links.filter((c) => c.network === n.id && !c.isDemo).length;
             return (
-              <button key={n.id} className="live-card" onClick={() => { setError(''); setPicked(n); }}>
+              <button key={n.id} className="live-card" disabled={busy} onClick={() => { setError(''); if (owner && n.configured) void connect(n.id); else setPicked(n); }}>
                 <Logo id={n.id} name={n.name} size={60} />
                 <span className="live-text"><strong>{n.name}</strong><span>{n.blurb}</span></span>
-                <span className="live-cta">{mine ? <><Plus size={17} /> Add another login</> : <>Connect <ArrowRight size={17} /></>}</span>
+                <span className="live-cta">{opening === n.id ? `Opening ${n.name.split(' ')[0]}…` : mine ? <><Plus size={17} /> Add another login</> : <>Connect {n.name.split(' ')[0]} <ArrowRight size={17} /></>}</span>
               </button>
             );
           })}
         </div>}
+        {live.length > 0 && <p className="safe"><ShieldCheck size={19} aria-hidden /><span>You sign in with your email and password on Meta’s or Google’s own page. Puppy never sees your password and cannot change your ads. Google’s page says “manage” because it has only one ads permission.</span></p>}
 
         {later.length > 0 && <>
           <h3 className="sub-title">Not connectable yet</h3>
@@ -154,19 +158,17 @@ export function NetworksPage({ owner }: { owner: boolean }) {
             <p>{picked.blurb}.</p>
             <p><span className={`pill ${picked.india === 'strong' || picked.india === 'available' ? 'good' : 'quiet'}`}>{INDIA_LABELS[picked.india]}</span></p>
             {picked.status !== 'live' && <p className="muted mb-0">{picked.status === 'next' ? 'This connector is next in line after Meta and Google.' : 'Puppy cannot connect to this network yet.'}</p>}
-            {picked.status === 'live' && <ul className="promise">
-              <li><ShieldCheck size={19} aria-hidden /><span><b>Puppy reads</b> account names, campaigns, spend, views, clicks and results.</span></li>
-              <li><Lock size={19} aria-hidden /><span>{picked.id === 'google'
-                ? <><b>Google’s screen will say “manage”.</b> Google has one ads permission for both reading and editing. Puppy contains only read requests.</>
-                : <><b>Puppy cannot edit anything.</b> It asks Meta for read permission only.</>}</span></li>
-              <li><KeyRound size={19} aria-hidden /><span><b>Your password stays with {picked.name.split(' ')[0]}.</b> Puppy stores an encrypted access key that you can delete at any time.</span></li>
-            </ul>}
-            {picked.status === 'live' && !picked.configured && <div className="alert alert-warning mb-0"><b>Server keys needed first.</b> Add {picked.missingKeys.map((k, i) => <span key={k}>{i > 0 && ', '}<code>{k}</code></span>)} to the <code>.env</code> file, then restart. Steps are in <code>docs/CONNECT-ACCOUNTS.md</code>.</div>}
+            {picked.status === 'live' && !picked.configured && <>
+              <p>{picked.name} sign-in is not switched on yet.{owner ? ' It needs a one-time setup. After that, connecting only takes an email and password.' : ' Ask the workspace owner to switch it on.'}</p>
+              {owner && <details className="tech"><summary>Setup details for your developer</summary>
+                <p className="mt-2 mb-0">Add {picked.missingKeys.map((k, i) => <span key={k}>{i > 0 && ', '}<code>{k}</code></span>)} to the <code>.env</code> file and restart. Steps are in <code>docs/CONNECT-ACCOUNTS.md</code>.</p>
+              </details>}
+            </>}
+            {picked.status === 'live' && picked.configured && <p className="mb-0">Ask the workspace owner to connect this.</p>}
             {error && <div className="alert alert-danger mt-3 mb-0" role="alert">{error}</div>}
           </Modal.Body>
           <Modal.Footer>
             <a className="btn btn-outline-secondary" href={picked.site} target="_blank" rel="noreferrer">Visit website <ArrowUpRight size={16} /></a>
-            {picked.status === 'live' && owner && <Button disabled={busy || !picked.configured} onClick={() => connect(picked.id)}>{busy ? 'Opening…' : `Continue to ${picked.name.split(' ')[0]}`}</Button>}
           </Modal.Footer>
         </>}
       </Modal>

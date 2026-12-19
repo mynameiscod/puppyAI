@@ -18,8 +18,8 @@ export function AccountsPage() {
   useEffect(() => {
     if (!data) return;
     const before = data.accounts.filter((a) => a.selected);
-    // First visit with a single account: there is only one sensible choice.
-    setChosen(new Set((before.length ? before : data.accounts.length === 1 ? data.accounts : []).map((a) => a.externalId)));
+    // First visit: start with every working account ticked, so most people only press the button.
+    setChosen(new Set((before.length ? before : data.accounts.filter((a) => a.health === 'active')).map((a) => a.externalId)));
   }, [data]);
 
   const run = async (work: () => Promise<unknown>) => {
@@ -38,7 +38,7 @@ export function AccountsPage() {
       <header className="page-head">
         <div className="d-flex gap-3 align-items-center">
           {data && <Logo id={data.network} name={name} size={56} />}
-          <div><h1>Choose ad accounts</h1><p className="muted">{data ? `Pick the ${name} accounts to show on your dashboard.` : 'Asking the network for your accounts…'}</p></div>
+          <div><h1>Choose ad accounts</h1><p className="muted">{data ? `Untick any ${name} account you do not want on your dashboard.` : 'Asking the network for your accounts…'}</p></div>
         </div>
         {data && <Button variant="outline-secondary" disabled={busy} onClick={() => run(async () => { await http.get(`/connections/${id}/available?refresh=1`); await reload(); })}><RefreshCw size={16} /> Refresh list</Button>}
       </header>

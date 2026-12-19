@@ -178,9 +178,10 @@ section + section > .section-title { margin-top: 38px; }
 .net-text { min-width: 0; }
 .net-text strong { display: block; font-weight: 600; line-height: 1.25; }
 .net-text small { color: var(--muted); }
-.promise { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 13px; }
-.promise li { display: flex; gap: 12px; }
-.promise svg { flex: none; margin-top: 2px; color: var(--link); }
+.safe { display: flex; gap: 10px; margin: 14px 0 0; color: var(--muted); max-width: 85ch; }
+.safe svg { flex: none; margin-top: 2px; color: var(--link); }
+.tech summary { color: var(--link); font-weight: 600; }
+.live-card:disabled { opacity: 0.7; }
 
 /* Account picker and activity */
 .pick-list { border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: var(--panel); }

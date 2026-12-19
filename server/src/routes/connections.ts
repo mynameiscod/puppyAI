@@ -17,6 +17,26 @@ export const oauth = Router();
 const me = (req: Request) => req.session as Session;
 const validId = param('id').isMongoId();
 
+async function useAccounts(connection: ConnectionDoc, externalIds: string[], actor: string): Promise<void> {
+  const { tenantId } = connection;
+  const chosen = connection.available.filter((a) => externalIds.includes(a.externalId!));
+  await removeDemo(tenantId);
+  const dropped = await Account.find({ tenantId, connectionId: connection._id, externalId: { $nin: chosen.map((a) => a.externalId!) } });
+  await Account.deleteMany({ _id: { $in: dropped.map((a) => a._id) } });
+  await Metric.deleteMany({ tenantId, accountId: { $in: dropped.map((a) => a._id) } });
+  const saved = await Promise.all(chosen.map((a) => Account.findOneAndUpdate(
+    { tenantId, network: connection.network, externalId: a.externalId! },
+    {
+      name: a.name!, currency: a.currency!, timezone: a.timezone!, health: a.health!, healthNote: a.healthNote!,
+      managerId: a.managerId ?? null, connectionId: connection._id,
+    },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+  )));
+  await Connection.updateOne({ _id: connection._id }, { status: 'connected' });
+  await queueSync(saved.map((a) => a._id));
+  await logActivity(tenantId, actor, `Connected ${saved.length} ${networkName(connection.network)} ${saved.length === 1 ? 'account' : 'accounts'}`);
+}
+
 oauth.get('/:network/callback', async (req, res) => {
   const back = (path: string) => res.redirect(303, path);
   const { network } = req.params;
@@ -35,16 +55,33 @@ oauth.get('/:network/callback', async (req, res) => {
     const grant = await providers[network].exchange(code);
     const existing = await Connection.findOne({ tenantId, network, externalUserId: grant.externalUserId });
     const accounts = existing ? await Account.find({ tenantId, connectionId: existing._id }) : [];
-    const connection = await Connection.findOneAndUpdate(
+    const connection = (await Connection.findOneAndUpdate(
       { tenantId, network, externalUserId: grant.externalUserId },
       {
         login: grant.login, status: accounts.length ? 'connected' : 'choose_accounts', tokenExpiresAt: grant.expiresAt, available: [], warnings: [],
         sealedToken: seal(JSON.stringify(grant.tokens), tokenContext({ tenantId, network })), connectedAt: new Date(),
       },
       { upsert: true, returnDocument: 'after' },
-    );
+    )) as ConnectionDoc;
     await logActivity(tenantId, name, `Signed in to ${networkName(network)} as ${grant.login}`);
-    if (accounts.length) await queueSync(accounts.map((a) => a._id));
+    if (accounts.length) {
+      await queueSync(accounts.map((a) => a._id));
+      return back('/');
+    }
+    try {
+      const found = await providers[network].listAccounts(grant.tokens);
+      connection.set({ available: found.accounts, warnings: found.warnings });
+      await connection.save();
+    } catch (e) {
+      // The sign-in itself worked. The next page asks again and explains the problem.
+      if (!(e instanceof ProviderError)) throw e;
+    }
+    const only = connection.available.length === 1 && !connection.warnings.length ? connection.available[0] : undefined;
+    if (only) {
+      // Nothing to choose between, so go straight to the numbers.
+      await useAccounts(connection, [only.externalId!], name);
+      return back('/');
+    }
     back(`/connections/${connection._id}/accounts`);
   } catch (e) {
     if (!(e instanceof ProviderError)) throw e;
@@ -123,23 +160,8 @@ api.put('/connections/:id/accounts', requireOwner, validId,
     const wanted = new Set<string>(Array.isArray(req.body.externalIds) ? req.body.externalIds : []);
     const chosen = connection?.available.filter((a) => wanted.has(a.externalId!)) ?? [];
     if (!connection || !chosen.length) return void res.status(400).json({ error: 'Choose at least one ad account.' });
-    const { tenantId, name } = me(req);
-
-    await removeDemo(tenantId);
-    const dropped = await Account.find({ tenantId, connectionId: connection._id, externalId: { $nin: chosen.map((a) => a.externalId!) } });
-    await Account.deleteMany({ _id: { $in: dropped.map((a) => a._id) } });
-    await Metric.deleteMany({ tenantId, accountId: { $in: dropped.map((a) => a._id) } });
-    const saved = await Promise.all(chosen.map((a) => Account.findOneAndUpdate(
-      { tenantId, network: connection.network, externalId: a.externalId! },
-      {
-        name: a.name!, currency: a.currency!, timezone: a.timezone!, health: a.health!, healthNote: a.healthNote!,
-        managerId: a.managerId ?? null, connectionId: connection._id,
-      },
-      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
-    )));
-    await Connection.updateOne({ _id: connection._id }, { status: 'connected' });
-    await queueSync(saved.map((a) => a._id));
-    await logActivity(tenantId, name, `Connected ${saved.length} ${networkName(connection.network)} ${saved.length === 1 ? 'account' : 'accounts'}`);
+    const { name } = me(req);
+    await useAccounts(connection, chosen.map((a) => a.externalId!), name);
     res.json({ ok: true });
   });
 
