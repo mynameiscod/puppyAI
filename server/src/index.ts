@@ -2,11 +2,13 @@ import mongoose from 'mongoose';
 import { createApp } from './app';
 import { env } from './env';
 import { startWorker } from './jobs/queue';
+import { mailReady } from './services/mail';
 
 async function main() {
   mongoose.set('strictQuery', true);
   await mongoose.connect(env.mongoUrl, { serverSelectionTimeoutMS: 8000 });
   await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
+  if (env.production && !mailReady()) console.warn('[email] Not set up: people cannot reset a password. See docs/EMAIL.md.');
   const stopWorker = await startWorker();
   const ready = () => console.log(`API ready on http://localhost:${env.port}`);
   const app = createApp();

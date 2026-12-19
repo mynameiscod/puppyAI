@@ -17,6 +17,8 @@ If the browser says "connection refused", the app is not running. Run `npm run d
 
 Anyone can create an account at `/signup`. Each one gets a separate workspace and is its owner. Use "Look around with sample data" to see the dashboard before adding keys. To connect real accounts, follow [docs/CONNECT-ACCOUNTS.md](docs/CONNECT-ACCOUNTS.md).
 
+Confirmation and password emails are printed in the terminal until you set up an email service: see [docs/EMAIL.md](docs/EMAIL.md).
+
 | Command | What it does |
 |---|---|
 | `npm test` | Server tests, with an in-memory MongoDB and no calls to Meta or Google |

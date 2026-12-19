@@ -3,6 +3,7 @@ import request from 'supertest';
 import { Types } from 'mongoose';
 
 jest.mock('../src/jobs/queue', () => ({ queueSync: jest.fn(async () => undefined) }));
+jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefined) }));
 import { createApp } from '../src/app';
 import { queueSync } from '../src/jobs/queue';
 import { Account, Connection, Metric, OAuthState, Tenant, User } from '../src/models';
@@ -23,7 +24,7 @@ async function setup() {
 async function userOf(role: 'owner' | 'viewer', tenantId = new Types.ObjectId()) {
   const user = await User.create({ tenantId, name: role, email: `${new Types.ObjectId()}@example.com`, passwordHash: 'x', role });
   let token = '';
-  signIn({ cookie: (_n: string, v: string) => { token = v; } } as any, user._id);
+  signIn({ cookie: (_n: string, v: string) => { token = v; } } as any, user);
   const agent = request.agent(app).set('X-Puppy', '1').set('Cookie', `puppy_session=${token}`) as any;
   return { agent, tenantId };
 }

@@ -2,27 +2,27 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import type { Role } from '@puppy/shared';
 import { env } from '../env';
-import { User, type Id } from '../models';
+import { User, type Id, type UserDoc } from '../models';
 
-export interface Session { userId: Id; tenantId: Id; name: string; email: string; role: Role }
+export interface Session { userId: Id; tenantId: Id; name: string; email: string; role: Role; emailConfirmed: boolean }
 declare global { namespace Express { interface Request { session?: Session } } }
 
 const COOKIE = 'puppy_session';
 const WEEK = 7 * 24 * 60 * 60;
 const cookie = { httpOnly: true, sameSite: 'lax', secure: env.appUrl.startsWith('https:'), path: '/' } as const;
 
-export const signIn = (res: Response, userId: Id) =>
-  res.cookie(COOKIE, jwt.sign({}, env.jwtSecret, { subject: String(userId), expiresIn: WEEK, algorithm: 'HS256' }), { ...cookie, maxAge: WEEK * 1000 });
+export const signIn = (res: Response, user: Pick<UserDoc, '_id' | 'sessionVersion'>) =>
+  res.cookie(COOKIE, jwt.sign({ v: user.sessionVersion }, env.jwtSecret, { subject: String(user._id), expiresIn: WEEK, algorithm: 'HS256' }), { ...cookie, maxAge: WEEK * 1000 });
 export const signOut = (res: Response) => res.clearCookie(COOKIE, cookie);
 
 /** Reads the user from the database each time, so a role change takes effect at once. */
 export const loadSession = async (req: Request, _res: Response, next: NextFunction) => {
   const token = req.cookies?.[COOKIE];
   if (!token) return next();
-  let id: string | undefined;
-  try { id = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] }).sub as string; } catch { return next(); }
-  const user = await User.findById(id);
-  if (user) req.session = { userId: user._id, tenantId: user.tenantId, name: user.name, email: user.email, role: user.role as Role };
+  let claims: jwt.JwtPayload;
+  try { claims = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] }) as jwt.JwtPayload; } catch { return next(); }
+  const user = await User.findById(claims.sub);
+  if (user && user.sessionVersion === (claims.v ?? 0)) req.session = { userId: user._id, tenantId: user.tenantId, name: user.name, email: user.email, role: user.role as Role, emailConfirmed: user.emailConfirmed };
   next();
 };
 

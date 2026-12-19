@@ -1,22 +1,28 @@
 import type { SessionUser } from '@puppy/shared';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Shell } from './components/Shell';
 import { useApi } from './lib/api';
 import { AccountsPage } from './pages/AccountsPage';
 import { ActivityPage } from './pages/ActivityPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { NetworksPage } from './pages/NetworksPage';
+import { ConfirmPage, ForgotPage, ResetPage } from './pages/RecoverPages';
 import { SignInPage } from './pages/SignInPage';
 
 export function App() {
+  const { pathname } = useLocation();
   const { data, error, reload } = useApi<{ user: SessionUser | null }>('/auth/state');
   if (!data) {
     return <div className="full-page">{error ? <div className="text-center"><p>{error}</p><button className="btn btn-primary" onClick={reload}>Try again</button></div> : <div className="spinner-border text-primary" role="status"><span className="visually-hidden">Loading</span></div>}</div>;
   }
+  // Links from an email open the same way whether or not this browser is signed in.
+  if (pathname === '/reset') return <ResetPage onDone={reload} />;
+  if (pathname === '/confirm') return <ConfirmPage onDone={reload} />;
   if (!data.user) {
     return (
       <Routes>
         <Route path="/signup" element={<SignInPage key="up" signup onDone={reload} />} />
+        <Route path="/forgot" element={<ForgotPage />} />
         <Route path="*" element={<SignInPage key="in" onDone={reload} />} />
       </Routes>
     );

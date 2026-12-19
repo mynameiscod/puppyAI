@@ -1,7 +1,7 @@
 import type { LiveNetwork, Network } from './networks';
 
 export type Role = 'owner' | 'viewer';
-export interface SessionUser { id: string; name: string; email: string; role: Role; tenantName: string }
+export interface SessionUser { id: string; name: string; email: string; role: Role; tenantName: string; emailConfirmed: boolean }
 
 export interface NetworkDto extends Network {
   /** Are the developer keys for this network present on the server? */

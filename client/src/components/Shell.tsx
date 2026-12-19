@@ -2,7 +2,7 @@ import type { SessionUser } from '@puppy/shared';
 import { History, LayoutDashboard, LogOut, Moon, Plug, Sun } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { http } from '../lib/api';
+import { errorText, http } from '../lib/api';
 import { Puppy } from './Logo';
 
 const LINKS = [
@@ -10,6 +10,19 @@ const LINKS = [
   { to: '/networks', label: 'Ad networks', icon: Plug },
   { to: '/activity', label: 'Activity', icon: History },
 ];
+
+function ConfirmReminder({ email }: { email: string }) {
+  const [message, setMessage] = useState('');
+  const resend = async () => {
+    try { await http.post('/auth/confirm/resend'); setMessage('A link is on its way. Check your spam folder too.'); } catch (e) { setMessage(errorText(e)); }
+  };
+  return (
+    <div className="remind" role="status">
+      <span><b>Confirm your email.</b> We sent a link to {email}.</span>
+      {message ? <span>{message}</span> : <button className="text-btn" onClick={resend}>Send it again</button>}
+    </div>
+  );
+}
 
 export function Shell({ user, onSignOut, children }: { user: SessionUser; onSignOut: () => void; children: ReactNode }) {
   const [theme, setTheme] = useState(document.documentElement.getAttribute('data-bs-theme') ?? 'light');
@@ -38,7 +51,7 @@ export function Shell({ user, onSignOut, children }: { user: SessionUser; onSign
           <button className="icon-btn" onClick={signOut} aria-label="Sign out"><LogOut size={18} /></button>
         </div>
       </aside>
-      <main id="main" tabIndex={-1}>{children}</main>
+      <main id="main" tabIndex={-1}>{!user.emailConfirmed && <ConfirmReminder email={user.email} />}{children}</main>
     </div>
   );
 }

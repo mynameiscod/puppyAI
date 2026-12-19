@@ -205,7 +205,9 @@ section + section > .section-title { margin-top: 38px; }
 .signin-art p { color: #cfe5de; max-width: 44ch; margin: 18px 0 0; font-size: 1.08rem; }
 .wall { display: flex; flex-wrap: wrap; gap: 12px; max-width: 630px; }
 .signin-form { display: grid; place-items: center; padding: 32px 24px; background: var(--panel); }
-.signin-form form { width: min(390px, 100%); }
+.signin-form > div { width: min(390px, 100%); }
+.signin-form .forgot { margin: -4px 0 16px; }
+.remind { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 20px; padding: 10px clamp(18px, 3.4vw, 48px); background: var(--panel); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .signin-form .swap { text-align: center; margin: 18px 0 0; }
 .swap a { font-weight: 600; }
 .pw { position: relative; }

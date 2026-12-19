@@ -13,6 +13,9 @@ const userSchema = new Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true, select: false },
   role: { type: String, enum: ['owner', 'viewer'], required: true },
+  emailConfirmed: { type: Boolean, default: false },
+  // Part of every session cookie. Raising it signs the person out everywhere.
+  sessionVersion: { type: Number, default: 0 },
 }, { timestamps: true });
 
 const availableSchema = new Schema({
@@ -77,6 +80,14 @@ const oauthStateSchema = new Schema({
   expiresAt: { type: Date, required: true, expires: 0 },
 });
 
+const emailTokenSchema = new Schema({
+  _id: { type: String },
+  userId: { type: Schema.Types.ObjectId, required: true, index: true },
+  email: { type: String, required: true },
+  purpose: { type: String, enum: ['reset', 'confirm'], required: true },
+  expiresAt: { type: Date, required: true, expires: 0 },
+});
+
 const activitySchema = new Schema({
   tenantId, actor: { type: String, required: true }, text: { type: String, required: true },
   at: { type: Date, default: Date.now },
@@ -89,10 +100,13 @@ export const Connection = model('Connection', connectionSchema);
 export const Account = model('AdAccount', accountSchema);
 export const Metric = model('MetricDaily', metricSchema);
 export const OAuthState = model('OAuthState', oauthStateSchema);
+export const EmailToken = model('EmailToken', emailTokenSchema);
 export const Activity = model('Activity', activitySchema);
 
 export type ConnectionDoc = HydratedDocument<InferSchemaType<typeof connectionSchema>>;
 export type AccountDoc = HydratedDocument<InferSchemaType<typeof accountSchema>>;
+export type UserDoc = HydratedDocument<InferSchemaType<typeof userSchema>>;
+export type EmailTokenDoc = HydratedDocument<InferSchemaType<typeof emailTokenSchema>>;
 export type OAuthStateDoc = HydratedDocument<InferSchemaType<typeof oauthStateSchema>>;
 export type Id = Types.ObjectId;
 
