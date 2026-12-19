@@ -23,12 +23,15 @@ Skip the first line if Docker is already installed. Setup creates the secrets, s
 
 ## 3. Add your keys
 
-```
-sudo nano /opt/puppy-ads/.env.live
-sudo ./deploy/deploy.sh
-```
+1. Open the site and create your own account.
+2. On the server, allow that account to open the Setup page:
 
-Follow [CONNECT-ACCOUNTS.md](CONNECT-ACCOUNTS.md) for Meta and Google, and [EMAIL.md](EMAIL.md) for email. Keep the single quotes around each value.
+   ```
+   sudo ./deploy/make-admin.sh you@example.com
+   ```
+3. Reload the site and open **Setup** in the menu. It walks you through Meta, Google and email, and checks each one before saving.
+
+Customers cannot open this page. Use a strong password, because this account controls sign-in for everyone.
 
 Save a copy of `.env.live` in a password manager. Without its `TOKEN_KEY`, a restored backup cannot read the saved ad accounts, and everyone must reconnect.
 
@@ -41,6 +44,7 @@ Run these in `/opt/puppy-ads`.
 | Put a new version live | `sudo git pull && sudo ./deploy/deploy.sh` |
 | Go back to the version before | `sudo ./deploy/rollback.sh` |
 | Back up now | `sudo ./deploy/backup.sh` |
+| Let someone open Setup, or stop them | `sudo ./deploy/make-admin.sh EMAIL` or `sudo ./deploy/make-admin.sh EMAIL remove` |
 | Read the log | `sudo docker compose --env-file .env.live -f deploy/compose.yml logs --tail 100 blue green` |
 
 A deploy starts the new version beside the old one and moves visitors only when it is healthy. If it does not start, visitors keep the old version.

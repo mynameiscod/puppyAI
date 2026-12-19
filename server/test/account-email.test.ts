@@ -2,7 +2,7 @@ import { clearDb, startDb, stopDb } from './setup';
 import request from 'supertest';
 
 jest.mock('../src/jobs/queue', () => ({ queueSync: jest.fn(async () => undefined) }));
-jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefined) }));
+jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefined), mailReady: () => true }));
 import { createApp } from '../src/app';
 import { EmailToken, User } from '../src/models';
 import { sendReset } from '../src/services/account-email';

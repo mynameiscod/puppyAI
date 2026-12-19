@@ -6,6 +6,9 @@ function required(name: string): string {
   return value;
 }
 
+/** Keys entered on the Setup page. They win over the ones in the environment. Filled by services/settings. */
+export const savedKeys = new Map<string, string>();
+
 export const env = {
   production: process.env.NODE_ENV === 'production',
   port: Number(process.env.API_PORT ?? 4100),
@@ -16,7 +19,7 @@ export const env = {
   tokenKey: required('TOKEN_KEY'),
   metaVersion: process.env.META_API_VERSION || 'v27.0',
   googleVersion: process.env.GOOGLE_ADS_API_VERSION || 'v26',
-  key: (name: string) => process.env[name]?.trim() ?? '',
+  key: (name: string) => savedKeys.get(name) ?? process.env[name]?.trim() ?? '',
 };
 
 // Over plain http, passwords and session cookies could be read on the way.

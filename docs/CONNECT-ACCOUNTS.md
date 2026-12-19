@@ -1,6 +1,8 @@
 # Connect real ad accounts
 
-Put the keys in `.env` in the project root, then restart `npm run dev`. Never commit `.env`.
+On a live site, use the **Setup** page in Puppy instead of a file. See [GO-LIVE.md](GO-LIVE.md).
+
+While you develop, put the keys in `.env` in the project root, then restart `npm run dev`. Never commit `.env`.
 
 ## Meta
 

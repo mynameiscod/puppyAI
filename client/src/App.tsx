@@ -8,6 +8,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { PrivacyPage, TermsPage } from './pages/LegalPages';
 import { NetworksPage } from './pages/NetworksPage';
 import { ConfirmPage, ForgotPage, ResetPage } from './pages/RecoverPages';
+import { SetupPage } from './pages/SetupPage';
 import { SignInPage } from './pages/SignInPage';
 
 export function App() {
@@ -36,8 +37,9 @@ export function App() {
     <Shell user={data.user} onSignOut={reload}>
       <Routes>
         <Route path="/" element={<DashboardPage user={data.user} />} />
-        <Route path="/networks" element={<NetworksPage owner={owner} />} />
+        <Route path="/networks" element={<NetworksPage owner={owner} admin={data.user.platformAdmin} />} />
         <Route path="/connections/:id/accounts" element={owner ? <AccountsPage /> : <Navigate to="/networks" replace />} />
+        {data.user.platformAdmin && <Route path="/setup" element={<SetupPage />} />}
         <Route path="/activity" element={<ActivityPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

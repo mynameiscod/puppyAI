@@ -1,5 +1,5 @@
 import type { SessionUser } from '@puppy/shared';
-import { History, LayoutDashboard, LogOut, Moon, Plug, Sun } from 'lucide-react';
+import { History, LayoutDashboard, LogOut, Moon, Plug, Settings, Sun } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { errorText, http } from '../lib/api';
@@ -41,7 +41,7 @@ export function Shell({ user, onSignOut, children }: { user: SessionUser; onSign
       <aside className="side">
         <div className="brand"><Puppy /><span>Puppy Ads <b>AI</b></span></div>
         <nav aria-label="Main">
-          {LINKS.map(({ to, label, icon: Icon }) => (
+          {[...LINKS, ...(user.platformAdmin ? [{ to: '/setup', label: 'Setup', icon: Settings }] : [])].map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} end={to === '/'} className="side-link"><Icon size={19} aria-hidden /><span>{label}</span></NavLink>
           ))}
         </nav>
@@ -51,7 +51,7 @@ export function Shell({ user, onSignOut, children }: { user: SessionUser; onSign
           <button className="icon-btn" onClick={signOut} aria-label="Sign out"><LogOut size={18} /></button>
         </div>
       </aside>
-      <main id="main" tabIndex={-1}>{!user.emailConfirmed && <ConfirmReminder email={user.email} />}{children}</main>
+      <main id="main" tabIndex={-1}>{!user.emailConfirmed && user.canEmail && <ConfirmReminder email={user.email} />}{children}</main>
     </div>
   );
 }

@@ -1,7 +1,19 @@
 import type { LiveNetwork, Network } from './networks';
 
 export type Role = 'owner' | 'viewer';
-export interface SessionUser { id: string; name: string; email: string; role: Role; tenantName: string; emailConfirmed: boolean }
+export interface SessionUser { id: string; name: string; email: string; role: Role; tenantName: string; emailConfirmed: boolean;
+  /** False until the email service is set up, so nobody is told to look for an email that was never sent. */
+  canEmail: boolean;
+  /** Runs this Puppy installation. Not the same as owning a workspace. */
+  platformAdmin: boolean }
+
+export type SetupGroup = LiveNetwork | 'email';
+export interface SetupDto {
+  /** Secrets are never sent back: `true` only says that one is saved. */
+  groups: Record<SetupGroup, { ready: boolean; saved: Record<string, string | true> }>;
+  redirect: Record<LiveNetwork, string>;
+  appUrl: string;
+}
 
 export interface NetworkDto extends Network {
   /** Are the developer keys for this network present on the server? */

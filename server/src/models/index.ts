@@ -14,6 +14,8 @@ const userSchema = new Schema({
   passwordHash: { type: String, required: true, select: false },
   role: { type: String, enum: ['owner', 'viewer'], required: true },
   emailConfirmed: { type: Boolean, default: false },
+  // Set only by deploy/make-admin.sh on the server. No page or API can grant it.
+  platformAdmin: { type: Boolean, default: false },
   // Part of every session cookie. Raising it signs the person out everywhere.
   sessionVersion: { type: Number, default: 0 },
 }, { timestamps: true });
@@ -88,6 +90,11 @@ const emailTokenSchema = new Schema({
   expiresAt: { type: Date, required: true, expires: 0 },
 });
 
+const settingSchema = new Schema({
+  _id: { type: String },
+  sealed: { type: String, required: true },
+}, { timestamps: true });
+
 const activitySchema = new Schema({
   tenantId, actor: { type: String, required: true }, text: { type: String, required: true },
   at: { type: Date, default: Date.now },
@@ -101,6 +108,7 @@ export const Account = model('AdAccount', accountSchema);
 export const Metric = model('MetricDaily', metricSchema);
 export const OAuthState = model('OAuthState', oauthStateSchema);
 export const EmailToken = model('EmailToken', emailTokenSchema);
+export const Setting = model('Setting', settingSchema);
 export const Activity = model('Activity', activitySchema);
 
 export type ConnectionDoc = HydratedDocument<InferSchemaType<typeof connectionSchema>>;

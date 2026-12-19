@@ -3,7 +3,7 @@ import request from 'supertest';
 import { Types } from 'mongoose';
 
 jest.mock('../src/jobs/queue', () => ({ queueSync: jest.fn(async () => undefined) }));
-jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefined) }));
+jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefined), mailReady: () => true }));
 import { createApp } from '../src/app';
 import { queueSync } from '../src/jobs/queue';
 import { Account, Connection, Metric, OAuthState, Tenant, User } from '../src/models';

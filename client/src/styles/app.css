@@ -198,6 +198,20 @@ section + section > .section-title { margin-top: 38px; }
 .log strong, .log small { display: block; }
 .log strong { font-weight: 600; }
 
+/* Setup */
+.setup { padding: 0; }
+.setup + .setup { margin-top: 16px; }
+.setup summary { display: flex; align-items: center; gap: 16px; padding: 20px 22px; cursor: pointer; list-style: none; border-radius: 18px; }
+.setup summary::-webkit-details-marker { display: none; }
+.setup summary > div { flex: 1; min-width: 0; }
+.setup summary h2, .setup summary small { display: block; }
+.setup-body { padding: 4px 22px 24px; }
+.setup ol { padding-left: 22px; margin-bottom: 22px; }
+.setup ol > li { padding: 5px 0 5px 4px; max-width: 72ch; }
+.mail-icon { width: 48px; height: 48px; border-radius: 27%; display: grid; place-items: center; background: var(--pine); color: #fff; }
+.copy { display: flex; align-items: center; gap: 10px; margin: 8px 0; padding: 4px 4px 4px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--bg); }
+.copy code { flex: 1; min-width: 0; font-size: 0.9rem; }
+
 /* Sign in */
 .signin { min-height: 100vh; display: grid; grid-template-columns: 1.15fr 1fr; }
 .signin-art { background: var(--pine-deep); color: #fff; padding: clamp(28px, 4.5vw, 64px); display: flex; flex-direction: column; justify-content: space-between; gap: 40px; }
@@ -235,7 +249,7 @@ section + section > .section-title { margin-top: 38px; }
   .shell { display: block; padding-bottom: 66px; }
   .side { position: static; height: auto; padding: 12px 16px; flex-direction: row; align-items: center; }
   .side .brand { padding: 0; }
-  .side nav { position: fixed; inset: auto 0 0; z-index: 5; grid-template-columns: repeat(3, 1fr); background: var(--pine-deep); padding: 6px 8px; }
+  .side nav { position: fixed; inset: auto 0 0; z-index: 5; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--pine-deep); padding: 6px 8px; }
   .side-link { flex-direction: column; gap: 2px; justify-content: center; font-size: 0.8rem; min-height: 52px; padding: 0; }
   .side-foot { margin: 0 0 0 auto; }
   .who { display: none; }

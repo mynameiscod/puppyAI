@@ -14,7 +14,7 @@ const PROBLEMS: Record<string, string> = {
   failed: 'The network did not complete the sign-in. Try again. If it keeps failing, contact Puppy support.',
 };
 
-export function NetworksPage({ owner }: { owner: boolean }) {
+export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean }) {
   const networks = useApi<NetworkDto[]>('/networks');
   const connections = useApi<ConnectionDto[]>('/connections');
   const [params, setParams] = useSearchParams();
@@ -160,7 +160,8 @@ export function NetworksPage({ owner }: { owner: boolean }) {
             {picked.status !== 'live' && <p className="muted mb-0">{picked.status === 'next' ? 'This connector is next in line after Meta and Google.' : 'Puppy cannot connect to this network yet.'}</p>}
             {picked.status === 'live' && !picked.configured && <>
               <p>{picked.name} sign-in is not available yet. When it opens, connecting will only take your {picked.name.split(' ')[0]} email and password.</p>
-              {picked.missingKeys.length > 0 && <details className="tech"><summary>Setup details for your developer</summary>
+              {admin && <p><Link className="btn btn-primary" to="/setup">Set up {picked.name.split(' ')[0]} sign-in</Link></p>}
+              {!admin && picked.missingKeys.length > 0 && <details className="tech"><summary>Setup details for your developer</summary>
                 <p className="mt-2 mb-0">Add {picked.missingKeys.map((k, i) => <span key={k}>{i > 0 && ', '}<code>{k}</code></span>)} to the <code>.env</code> file and restart. Steps are in <code>docs/CONNECT-ACCOUNTS.md</code>.</p>
               </details>}
             </>}

@@ -4,7 +4,7 @@ import type { Role } from '@puppy/shared';
 import { env } from '../env';
 import { User, type Id, type UserDoc } from '../models';
 
-export interface Session { userId: Id; tenantId: Id; name: string; email: string; role: Role; emailConfirmed: boolean }
+export interface Session { userId: Id; tenantId: Id; name: string; email: string; role: Role; emailConfirmed: boolean; platformAdmin: boolean }
 declare global { namespace Express { interface Request { session?: Session } } }
 
 const COOKIE = 'puppy_session';
@@ -22,7 +22,7 @@ export const loadSession = async (req: Request, _res: Response, next: NextFuncti
   let claims: jwt.JwtPayload;
   try { claims = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] }) as jwt.JwtPayload; } catch { return next(); }
   const user = await User.findById(claims.sub);
-  if (user && user.sessionVersion === (claims.v ?? 0)) req.session = { userId: user._id, tenantId: user.tenantId, name: user.name, email: user.email, role: user.role as Role, emailConfirmed: user.emailConfirmed };
+  if (user && user.sessionVersion === (claims.v ?? 0)) req.session = { userId: user._id, tenantId: user.tenantId, name: user.name, email: user.email, role: user.role as Role, emailConfirmed: user.emailConfirmed, platformAdmin: user.platformAdmin };
   next();
 };
 
@@ -30,6 +30,10 @@ export const requireUser: RequestHandler = (req, res, next) =>
   req.session ? next() : void res.status(401).json({ error: 'Please sign in.' });
 export const requireOwner: RequestHandler = (req, res, next) =>
   req.session?.role === 'owner' ? next() : void res.status(403).json({ error: 'Only the owner can change connections.' });
+
+/** Customers get the same answer as for a page that does not exist. */
+export const requirePlatformAdmin: RequestHandler = (req, res, next) =>
+  req.session?.platformAdmin ? next() : void res.status(404).json({ error: 'Not found.' });
 
 /** Another site cannot set this header without a CORS check, which this API never allows. */
 export const blockCrossSite: RequestHandler = (req, res, next) =>

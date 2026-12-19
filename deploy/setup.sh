@@ -66,5 +66,6 @@ Give these addresses to Meta and Google:
   Terms             https://$DOMAIN/terms
   Data deletion     https://$DOMAIN/privacy#delete
 
-Next: fill in the empty values in $PWD/.env.live, then run: sudo ./deploy/deploy.sh
+Next: create your account on the site, then run: sudo ./deploy/make-admin.sh YOUR-EMAIL
+After that, enter your Meta, Google and email details on the Setup page in Puppy.
 EOF
