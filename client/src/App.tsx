@@ -5,6 +5,7 @@ import { useApi } from './lib/api';
 import { AccountsPage } from './pages/AccountsPage';
 import { ActivityPage } from './pages/ActivityPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { PrivacyPage, TermsPage } from './pages/LegalPages';
 import { NetworksPage } from './pages/NetworksPage';
 import { ConfirmPage, ForgotPage, ResetPage } from './pages/RecoverPages';
 import { SignInPage } from './pages/SignInPage';
@@ -12,6 +13,9 @@ import { SignInPage } from './pages/SignInPage';
 export function App() {
   const { pathname } = useLocation();
   const { data, error, reload } = useApi<{ user: SessionUser | null }>('/auth/state');
+  // Readable by anyone, even while the server is busy. Meta and Google check these pages.
+  if (pathname === '/privacy') return <PrivacyPage />;
+  if (pathname === '/terms') return <TermsPage />;
   if (!data) {
     return <div className="full-page">{error ? <div className="text-center"><p>{error}</p><button className="btn btn-primary" onClick={reload}>Try again</button></div> : <div className="spinner-border text-primary" role="status"><span className="visually-hidden">Loading</span></div>}</div>;
   }

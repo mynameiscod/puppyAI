@@ -19,6 +19,9 @@ export const env = {
   key: (name: string) => process.env[name]?.trim() ?? '',
 };
 
+// Over plain http, passwords and session cookies could be read on the way.
+if (env.production && !/^https:\/\/|^http:\/\/localhost(:|$)/.test(env.appUrl)) throw new Error('APP_URL must start with https:// on a live site.');
+
 const KEYS: Record<LiveNetwork, string[]> = {
   meta: ['META_APP_ID', 'META_APP_SECRET'],
   google: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_ADS_DEVELOPER_TOKEN'],

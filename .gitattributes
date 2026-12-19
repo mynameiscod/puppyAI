@@ -1,0 +1,4 @@
+# Windows line endings would break these on the server.
+*.sh text eol=lf
+Dockerfile text eol=lf
+deploy/* text eol=lf

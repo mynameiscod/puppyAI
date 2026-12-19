@@ -2,6 +2,7 @@ import { NETWORKS } from '@puppy/shared';
 import { Eye, EyeOff } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Form } from 'react-bootstrap';
+import { Link } from 'react-router-dom';
 import { errorText } from '../lib/api';
 import { Logo, Puppy } from './Logo';
 
@@ -19,7 +20,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
         </div>
         <div className="wall" aria-hidden>{WALL.map((n) => <Logo key={n.id} id={n.id} name={n.name} size={52} />)}</div>
       </section>
-      <section className="signin-form"><div>{children}</div></section>
+      <section className="signin-form"><div>{children}<p className="fine"><Link to="/privacy">Privacy policy</Link><Link to="/terms">Terms of service</Link></p></div></section>
     </div>
   );
 }

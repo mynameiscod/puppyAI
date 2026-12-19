@@ -1,0 +1,65 @@
+# Live server only. Run it through the scripts in this folder, not directly.
+name: puppy-live
+
+x-app: &app
+  env_file: ../.env.live
+  environment: &env
+    NODE_ENV: production
+    API_PORT: "4100"
+    MONGO_URL: mongodb://puppy:${MONGO_PASSWORD}@mongo:27017/puppyads?authSource=admin
+    REDIS_URL: redis://redis:6379
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 60s
+  depends_on:
+    mongo: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4100/api/health"]
+    interval: 5s
+    timeout: 5s
+    retries: 12
+    start_period: 20s
+  logging: &logs
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  blue:
+    <<: *app
+    image: puppy-ads:blue
+    ports: ["127.0.0.1:${PORT_BLUE:-4101}:4100"]
+  green:
+    <<: *app
+    image: puppy-ads:green
+    ports: ["127.0.0.1:${PORT_GREEN:-4102}:4100"]
+
+  # No published ports: only the app can reach the databases.
+  mongo:
+    image: mongo:7
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: puppy
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+    volumes: ["mongo:/data/db"]
+    restart: unless-stopped
+    logging: *logs
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      retries: 20
+      start_period: 20s
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: ["redis:/data"]
+    restart: unless-stopped
+    logging: *logs
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  mongo:
+  redis:

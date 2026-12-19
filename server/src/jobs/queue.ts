@@ -16,6 +16,12 @@ const connection: ConnectionOptions = {
 let queue: Queue | undefined;
 const getQueue = () => (queue ??= new Queue('ad-sync', { connection }));
 
+/** The client waits for Redis to come back instead of failing, so the check needs its own time limit. */
+export const queueReady = (): Promise<boolean> => Promise.race([
+  getQueue().count().then(() => true, () => false),
+  new Promise<boolean>((resolve) => { setTimeout(resolve, 2000, false).unref(); }),
+]);
+
 export async function queueSync(accountIds: Id[]): Promise<void> {
   await Account.updateMany({ _id: { $in: accountIds }, syncState: { $ne: 'syncing' } }, { syncState: 'queued' });
   // The job id makes a second click while one is waiting or running a no-op.

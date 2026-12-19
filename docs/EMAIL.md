@@ -9,14 +9,14 @@ Puppy emails people to confirm their address and to choose a new password.
 1. In the [SES console](https://console.aws.amazon.com/ses/), choose the Mumbai region (`ap-south-1`) and verify your domain.
 2. Request production access. Until AWS approves it, SES only sends to addresses you have verified.
 3. Open **SMTP settings** and create SMTP credentials. These are not your normal AWS keys.
-4. Add these lines to `.env`, then restart:
+4. Add these lines to `.env` and restart. On the live server, use `.env.live` and run `sudo ./deploy/deploy.sh`:
 
 ```
 SMTP_HOST=email-smtp.ap-south-1.amazonaws.com
 SMTP_PORT=465
-SMTP_USER=your SMTP user name
-SMTP_PASS=your SMTP password
-MAIL_FROM="Puppy Ads AI <hello@your-domain.com>"
+SMTP_USER='your SMTP user name'
+SMTP_PASS='your SMTP password'
+MAIL_FROM='Puppy Ads AI <hello@your-domain.com>'
 ```
 
 `MAIL_FROM` must use the domain you verified. Any other email service with SMTP works with the same five lines.

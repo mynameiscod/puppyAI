@@ -1,0 +1,58 @@
+# Put Puppy on a live website
+
+You need a server (Ubuntu, 2 GB of memory or more), a domain name, and about an hour. Puppy can share a server with other sites that use Nginx.
+
+## 1. Before you start
+
+- **Domain:** create an `A` record for the address you want, such as `app.example.com`, pointing to the server's IP address.
+- **Company details:** fill in `shared/src/company.ts`. The privacy policy and terms pages show these, and are marked as drafts until you do. Ask a lawyer to check both pages.
+
+## 2. Prepare the server
+
+Sign in over SSH, then:
+
+```
+curl -fsSL https://get.docker.com | sudo sh
+sudo apt-get install -y nginx certbot python3-certbot-nginx git
+sudo git clone https://github.com/mynameiscod/puppyAI.git /opt/puppy-ads
+cd /opt/puppy-ads
+sudo ./deploy/setup.sh app.example.com you@example.com
+```
+
+Skip the first line if Docker is already installed. Setup creates the secrets, starts Puppy, gets a free HTTPS certificate, and schedules a nightly backup. It does not change your other Nginx sites.
+
+## 3. Add your keys
+
+```
+sudo nano /opt/puppy-ads/.env.live
+sudo ./deploy/deploy.sh
+```
+
+Follow [CONNECT-ACCOUNTS.md](CONNECT-ACCOUNTS.md) for Meta and Google, and [EMAIL.md](EMAIL.md) for email. Keep the single quotes around each value.
+
+Save a copy of `.env.live` in a password manager. Without its `TOKEN_KEY`, a restored backup cannot read the saved ad accounts, and everyone must reconnect.
+
+## Everyday commands
+
+Run these in `/opt/puppy-ads`.
+
+| Task | Command |
+|---|---|
+| Put a new version live | `sudo git pull && sudo ./deploy/deploy.sh` |
+| Go back to the version before | `sudo ./deploy/rollback.sh` |
+| Back up now | `sudo ./deploy/backup.sh` |
+| Read the log | `sudo docker compose --env-file .env.live -f deploy/compose.yml logs --tail 100 blue green` |
+
+A deploy starts the new version beside the old one and moves visitors only when it is healthy. If it does not start, visitors keep the old version.
+
+Rollback changes the code, not the database.
+
+## Backups
+
+They are saved every night in `/var/backups/puppy-ads` and kept for 14 days. They are on the same server, so copy them somewhere else as well.
+
+To restore one, replacing what is in the database now:
+
+```
+sudo docker compose --env-file .env.live -f deploy/compose.yml exec -T mongo sh -c 'mongorestore -u puppy -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --archive --gzip --drop' < /var/backups/puppy-ads/FILE.gz
+```

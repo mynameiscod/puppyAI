@@ -25,6 +25,8 @@ Confirmation and password emails are printed in the terminal until you set up an
 | `npm run typecheck` | TypeScript across server and client |
 | `npm run build` | Builds both. With `NODE_ENV=production`, the server also serves the client |
 
+To put Puppy on a live website, follow [docs/GO-LIVE.md](docs/GO-LIVE.md).
+
 ## How it is put together
 
 - `client/`: React 18, React Router 7, Vite, Bootstrap 5, Recharts

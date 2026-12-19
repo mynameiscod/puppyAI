@@ -2,9 +2,11 @@ import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import express, { type ErrorRequestHandler, type Router } from 'express';
 import helmet from 'helmet';
+import mongoose from 'mongoose';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { env } from './env';
+import { queueReady } from './jobs/queue';
 import { blockCrossSite, loadSession } from './middleware/auth';
 import { auth } from './routes/auth';
 import { api, oauth } from './routes/connections';
@@ -29,7 +31,13 @@ export function createApp() {
   app.use(helmet({ contentSecurityPolicy: { directives: { 'style-src': ["'self'", "'unsafe-inline'"], 'upgrade-insecure-requests': env.appUrl.startsWith('https:') ? [] : null } } }));
   app.use(compression(), express.json({ limit: '100kb' }), cookieParser());
 
-  app.get('/api/health', (_req, res) => void res.json({ ok: true }));
+  // Deploys move visitors to a new version only after this says yes.
+  app.get('/api/health', (_req, res, next) => {
+    queueReady().then((queue) => {
+      const ok = queue && mongoose.connection.readyState === 1;
+      res.status(ok ? 200 : 503).json({ ok });
+    }).catch(next);
+  });
   app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, blockCrossSite,
     (req, res, next) => void loadSession(req, res, next).catch(next));
   for (const [at, router] of routers) app.use(at, router);
