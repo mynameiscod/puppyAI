@@ -91,7 +91,7 @@ test('zero denominators are null, and an unconnected network is null, not zero',
   const d = await buildDashboard(tenantId, 7);
   expect(d.totals).toMatchObject({ ctr: null, cpc: null });
   expect(d.networks[0]!.costPerResult).toBeNull();
-  expect(d.series.at(-1)).toEqual({ date: day(1), meta: 100, google: null });
+  expect(d.series.at(-1)).toEqual({ date: day(1), meta: { spend: 100, impressions: 0, clicks: 0, results: 0 }, google: null });
 });
 
 test('flags ads that stopped, but not when the data is simply old', async () => {
@@ -109,4 +109,34 @@ test('flags a spend jump as something to check', async () => {
   await metric(a, day(1), { spendMicros: 170e6 });
   const spike = (await buildDashboard(tenantId, 7)).actions.find((x) => x.id.startsWith('spike'));
   expect(spike).toMatchObject({ evidence: 'check', severity: 'warning' });
+});
+
+test('the account filter limits every number, and ignores accounts of another business', async () => {
+  const a = await account({ lastSyncedAt: new Date() });
+  const b = await account({ lastSyncedAt: new Date() });
+  await metric(a, day(1));
+  await metric(b, day(1), { spendMicros: 40e6, results: 1 });
+  const one = await buildDashboard(tenantId, 7, undefined, undefined, [String(b._id)]);
+  expect(one).toMatchObject({ totals: { spend: 40 }, selected: [String(b._id)], accounts: [{ spend: 40, results: 1 }], campaigns: [{ spend: 40 }] });
+  expect(one.choices).toHaveLength(2);
+  const unknown = await buildDashboard(tenantId, 7, undefined, undefined, [String(new Types.ObjectId())]);
+  expect(unknown).toMatchObject({ totals: { spend: 140 }, selected: [] });
+});
+
+test('insights compare campaigns with the average and stay quiet on tiny samples', async () => {
+  const a = await account({ lastSyncedAt: new Date() });
+  const add = (campaignId: string, spend: number, results: number, n = 1) => metric(a, day(n), { campaignId, campaignName: campaignId, campaignStatus: 'ACTIVE', spendMicros: spend * 1e6, results });
+  await add('cheap', 1000, 20);
+  await add('costly', 3000, 12);
+  await add('tiny', 10, 1);
+  await add('silent', 900, 0);
+  await add('cheap', 1000, 16, 8);
+  const d = await buildDashboard(tenantId, 7);
+  const byId = Object.fromEntries(d.insights.map((i) => [i.id, i]));
+  expect(byId['best-meta']!.title).toContain('cheap');
+  expect(byId['worst-meta']!.title).toContain('costly');
+  expect(byId['silent-meta']!.title).toContain('silent');
+  // 33 leads against 16, but spend rose far more than that.
+  expect(byId['volume-meta']).toMatchObject({ tone: 'watch', title: 'Leads went up 106%' });
+  expect(d.networks[0]).toMatchObject({ previousResults: 16, previousCostPerResult: 62.5 });
 });

@@ -107,8 +107,8 @@ export function SetupPage() {
           steps={<>
             <ol>
               <li><Out to="https://developers.facebook.com/apps">Open your apps on Meta</Out> and sign in with Facebook. Choose your app. If the list is empty, click <b>Create app</b> and pick the choice about ads or the Marketing API.</li>
-              <li>In the app, open <b>Facebook Login</b>, then <b>Settings</b>. Paste this address under <b>Valid OAuth Redirect URIs</b> and save:<CopyRow value={data.redirect.meta} label="Meta return address" /></li>
-              <li>Open <b>App settings</b>, then <b>Basic</b>. Paste this under <b>Privacy Policy URL</b> and save:<CopyRow value={`${data.appUrl}/privacy`} label="privacy policy address" /></li>
+              <li>In the app, open <b>Facebook Login for Business</b>, then <b>Settings</b>. If it is not in the menu, add it from the Dashboard with <b>Set up</b>. Paste this address under <b>Valid OAuth Redirect URIs</b> and save:<CopyRow value={data.redirect.meta} label="Meta return address" /></li>
+              <li>Open <b>App settings</b>, then <b>Basic</b>. Add this under <b>App domains</b>:<CopyRow value={new URL(data.appUrl).hostname} label="app domain" />Paste this under <b>Privacy Policy URL</b>, unless another tool uses this app, and save:<CopyRow value={`${data.appUrl}/privacy`} label="privacy policy address" /></li>
               <li>On the same page, copy the <b>App ID</b>. Click <b>Show</b> beside <b>App secret</b> and copy it too. Do not click Reset if another tool uses this app.</li>
             </ol>
             {data.groups.meta.ready && <p className="note mb-3">If you change to a different app, everyone must connect Meta again.</p>}

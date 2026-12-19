@@ -46,17 +46,22 @@ export interface Totals {
   /** null when the denominator is zero: "not measurable" is different from 0. */
   ctr: number | null; cpc: number | null;
 }
-export interface DayPoint { date: string; meta: number | null; google: number | null }
+export interface DaySums { spend: number; impressions: number; clicks: number; results: number }
+/** null when the network has not been read yet, which is different from a day without ads. */
+export interface DayPoint { date: string; meta: DaySums | null; google: DaySums | null }
 export interface NetworkRow extends Totals {
   network: LiveNetwork; accounts: number;
   /** As counted by the network itself. Never added together across networks. */
   results: number; resultsLabel: string; costPerResult: number | null;
+  previousResults: number; previousCostPerResult: number | null;
 }
 export interface CampaignRow {
-  key: string; name: string; network: LiveNetwork; account: string; status: string;
-  spend: number; clicks: number; ctr: number | null; results: number; costPerResult: number | null;
+  key: string; name: string; network: LiveNetwork; account: string; status: string; running: boolean;
+  spend: number; impressions: number; clicks: number; ctr: number | null; results: number; costPerResult: number | null;
 }
-export interface AccountRow extends AccountDto { spend: number; previousSpend: number; impressionsLastDay: number | null }
+export interface AccountRow extends AccountDto, Totals { previousSpend: number; impressionsLastDay: number | null; results: number; costPerResult: number | null }
+/** Worked out from the numbers with fixed rules, not by an AI model. */
+export interface Insight { id: string; tone: 'good' | 'watch' | 'info'; title: string; detail: string }
 
 export type Evidence = 'fact' | 'check' | 'missing';
 export interface ActionItem {
@@ -70,7 +75,11 @@ export interface DashboardDto {
   currency: string; currencies: string[];
   totals: Totals; previous: Totals;
   series: DayPoint[]; networks: NetworkRow[]; accounts: AccountRow[]; campaigns: CampaignRow[];
-  actions: ActionItem[];
+  actions: ActionItem[]; insights: Insight[];
+  /** Every account in this currency, for the filter. */
+  choices: { id: string; name: string; network: LiveNetwork }[];
+  /** Accounts the page is limited to. Empty means all. */
+  selected: string[];
   syncing: boolean; lastSyncedAt: string | null;
 }
 

@@ -211,9 +211,11 @@ api.delete('/demo', requireOwner, async (req, res) => {
   res.json({ ok: true });
 });
 
-api.get('/dashboard', query('days').isIn(['7', '14', '30']), query('currency').optional().isString().isLength({ max: 3 }), async (req: Request, res: Response) => {
-  if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'Choose 7, 14 or 30 days.' });
-  res.json(await buildDashboard(me(req).tenantId, Number(req.query.days), req.query.currency as string | undefined));
+api.get('/dashboard', query('days').isIn(['7', '14', '30']), query('currency').optional().isString().isLength({ max: 3 }),
+  query('accounts').optional().isString().matches(/^[a-f0-9]{24}(,[a-f0-9]{24}){0,199}$/), async (req: Request, res: Response) => {
+  if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'That period or filter is not valid.' });
+  res.json(await buildDashboard(me(req).tenantId, Number(req.query.days), req.query.currency as string | undefined, undefined,
+    (req.query.accounts as string | undefined)?.split(',')));
 });
 
 api.get('/activity', async (req, res) => {
