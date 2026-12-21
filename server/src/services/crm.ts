@@ -12,7 +12,7 @@ export class CrmError extends Error {}
 export const CRM_DAYS = 90;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_ROWS = 50_000;
-const EMPTY_MAPPING: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '' };
+const EMPTY_MAPPING: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '' };
 
 /** Campaign names match whatever the spaces or capitals. */
 export const campaignKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -109,8 +109,18 @@ export function toRows(records: Record<string, unknown>[], mapping: CrmMapping):
     return {
       id: clip(f[mapping.id], 100), created: clip(f[mapping.created], 40), campaign: clip(f[mapping.campaign], 200),
       campaignId: clip(f[mapping.campaignId], 40), adId: clip(f[mapping.adId], 40), stage: clip(f[mapping.stage], 80),
+      fee: mapping.fee ? clip(f[mapping.fee], 40) : '',
     };
   });
+}
+
+/** An amount as CRMs write it: "₹35,000", "35000.00", "Rs. 35,000/-". Null when there is none. */
+export function toAmount(value: string): number | null {
+  const m = /\d[\d,]*(?:\.\d+)?/.exec(value);
+  // A minus sign right before the number means a refund or a mistake, not a payment.
+  if (!m || value.slice(0, m.index).trim().endsWith('-')) return null;
+  const n = Number(m[0].replace(/,/g, ''));
+  return Number.isFinite(n) && n < 1e10 ? Math.round(n * 100) / 100 : null;
 }
 
 /** Keeps the leads and learns new stage names. Returns how many were kept and skipped. */
@@ -123,7 +133,7 @@ export async function saveRows(tenantId: Id, rows: CrmRow[], now = new Date()): 
     await CrmLead.bulkWrite(good.slice(i, i + 1000).map((r) => ({
       updateOne: {
         filter: { tenantId, externalId: r.id },
-        update: { $set: { created: r.created, campaign: r.campaign, campaignKey: campaignKey(r.campaign), campaignId: r.campaignId, adId: r.adId, stage: r.stage, syncedAt: now } },
+        update: { $set: { created: r.created, campaign: r.campaign, campaignKey: campaignKey(r.campaign), campaignId: r.campaignId, adId: r.adId, stage: r.stage, fee: toAmount(r.fee ?? ''), syncedAt: now } },
         upsert: true,
       },
     })), { ordered: false });

@@ -1,14 +1,15 @@
 import { Router, type Request, type Response } from 'express';
 import { body, param, validationResult } from 'express-validator';
-import { CRM_CHOICES, FUNNEL_STEPS, type CrmRow, type PerformanceDto, type PerformanceSettings } from '@puppy/shared';
+import { CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS, RATE_STEPS, type CrmRow, type PerformanceDto, type PerformanceSettings, type PlanningSettings } from '@puppy/shared';
 import { queueCrm } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
-import { Alert, Crm, CrmLead, logActivity, Tenant } from '../models';
+import { Alert, Crm, CrmLead, logActivity, Product, Tenant } from '../models';
 import { CrmError, saveRows, sealToken, testCrm, toCrmDto, tokenContext } from '../services/crm';
 import { open } from '../services/crypto';
 import { pickAccounts } from '../services/dashboard';
 import { mailReady } from '../services/mail';
 import { buildBrief, settingsOf, toAlertDto } from '../services/performance';
+import { buildPlanning, toProductDto } from '../services/planning';
 
 export const performance = Router();
 const me = (req: Request) => req.session as Session;
@@ -57,6 +58,76 @@ performance.put('/performance/settings', requireOwner,
     res.json(next);
   });
 
+performance.get('/performance/planning', async (req, res) => {
+  res.json(await buildPlanning(me(req).tenantId));
+});
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+performance.put('/performance/planning', requireOwner,
+  body('rateSource').isIn(['own', 'typed', 'estimate']),
+  ...RATE_STEPS.map((r) => body(`rates.${r.id}`).isFloat({ min: 0.1, max: 100 })),
+  body('counselorMethod').isIn(['capacity', 'crm', 'fixed']),
+  body('leadsPerCounselor').isInt({ min: 1, max: 500 }), body('fixedLeadsPerCounselor').isInt({ min: 1, max: 500 }),
+  body('workStart').matches(TIME), body('workEnd').matches(TIME),
+  body('lagDays').isInt({ min: 0, max: 120 }), body('budgetStep').isInt({ min: 5, max: 100 }), body('safetyMargin').isInt({ min: 0, max: 200 }),
+  async (req: Request, res: Response) => {
+    if (bad(req, res, 'Check the planning settings and try again.')) return;
+    if (req.body.counselorMethod === 'crm') return void res.status(400).json({ error: 'Counting from CRM call data needs a CRM that shares calls. Pick another way for now.' });
+    if (req.body.workStart >= req.body.workEnd) return void res.status(400).json({ error: 'The working day must end after it starts.' });
+    const next: PlanningSettings = {
+      rateSource: req.body.rateSource,
+      rates: Object.fromEntries(RATE_STEPS.map((r) => [r.id, Math.round(Number(req.body.rates[r.id]) * 10) / 10])) as unknown as PlanningSettings['rates'],
+      counselorMethod: req.body.counselorMethod,
+      leadsPerCounselor: Number(req.body.leadsPerCounselor), fixedLeadsPerCounselor: Number(req.body.fixedLeadsPerCounselor),
+      workStart: req.body.workStart, workEnd: req.body.workEnd,
+      lagDays: Number(req.body.lagDays), budgetStep: Number(req.body.budgetStep), safetyMargin: Number(req.body.safetyMargin),
+    };
+    const { tenantId, name } = me(req);
+    await Tenant.updateOne({ _id: tenantId }, { planning: next });
+    await logActivity(tenantId, name, 'Changed the planning settings');
+    res.json(await buildPlanning(tenantId));
+  });
+
+const MAX_PRODUCTS = 50;
+const productRules = [
+  body('name').isString().trim().isLength({ min: 1, max: 100 }),
+  body('fee').isFloat({ gt: 0, max: 1e9 }),
+  ...['deliveryCost', 'otherCost', 'profitWanted'].map((k) => body(k).isFloat({ min: 0, max: 1e9 })),
+  body('campaigns').isArray({ max: 200 }),
+  body('campaigns.*.id').isString().isLength({ min: 1, max: 40 }), body('campaigns.*.name').isString().isLength({ max: 300 }),
+];
+const productOf = (b: Request['body']) => ({
+  name: String(b.name).trim(), fee: Number(b.fee), deliveryCost: Number(b.deliveryCost), otherCost: Number(b.otherCost), profitWanted: Number(b.profitWanted),
+  campaigns: (b.campaigns as { id: string; name: string }[]).map((c) => ({ id: c.id, name: String(c.name).slice(0, 300) })),
+});
+
+performance.post('/performance/products', requireOwner, ...productRules, async (req: Request, res: Response) => {
+  if (bad(req, res, 'Give the product a name and a fee above zero; costs cannot be negative.')) return;
+  const { tenantId, name } = me(req);
+  if (await Product.countDocuments({ tenantId }) >= MAX_PRODUCTS) return void res.status(409).json({ error: `Up to ${MAX_PRODUCTS} products. Remove one first.` });
+  const product = await Product.create({ tenantId, ...productOf(req.body) });
+  await logActivity(tenantId, name, `Added the product "${product.name}"`);
+  res.json(toProductDto(product));
+});
+
+performance.put('/performance/products/:id', requireOwner, param('id').isMongoId(), ...productRules, async (req: Request, res: Response) => {
+  if (bad(req, res, 'Give the product a name and a fee above zero; costs cannot be negative.')) return;
+  const { tenantId, name } = me(req);
+  const product = await Product.findOneAndUpdate({ _id: req.params.id, tenantId }, productOf(req.body), { returnDocument: 'after' });
+  if (!product) return void res.status(404).json({ error: 'Not found.' });
+  await logActivity(tenantId, name, `Changed the product "${product.name}"`);
+  res.json(toProductDto(product));
+});
+
+performance.delete('/performance/products/:id', requireOwner, param('id').isMongoId(), async (req: Request, res: Response) => {
+  if (bad(req, res, 'Not found.')) return;
+  const { tenantId, name } = me(req);
+  const product = await Product.findOneAndDelete({ _id: req.params.id, tenantId });
+  if (!product) return void res.status(404).json({ error: 'Not found.' });
+  await logActivity(tenantId, name, `Removed the product "${product.name}"`);
+  res.json({ ok: true });
+});
+
 performance.post('/performance/alerts/:id/dismiss', param('id').isMongoId(), async (req: Request, res: Response) => {
   if (bad(req, res, 'Not found.')) return;
   const done = await Alert.updateOne({ _id: req.params.id, tenantId: me(req).tenantId }, { dismissedAt: new Date() });
@@ -72,7 +143,7 @@ const READY = CRM_CHOICES.filter((c) => c.ready).map((c) => c.id);
 const HEADER = /^[A-Za-z0-9-]{1,60}$/;
 const mappingRules = [
   body('mapping').isObject(),
-  ...['id', 'created', 'campaign', 'campaignId', 'adId', 'stage'].map((k) => body(`mapping.${k}`).optional().isString().isLength({ max: 120 })),
+  ...CRM_FIELDS.map((f) => f.id).map((k) => body(`mapping.${k}`).optional().isString().isLength({ max: 120 })),
 ];
 
 performance.post('/crm/test', requireOwner, body('url').isString().isLength({ min: 10, max: 500 }), body('authHeader').optional().isString(), body('token').optional().isString().isLength({ max: 2000 }), body('recordsPath').optional().isString().isLength({ max: 120 }),
@@ -100,7 +171,7 @@ performance.put('/crm', requireOwner, body('provider').isIn(READY), body('url').
     if (bad(req, res, 'Check the CRM settings and try again.')) return;
     const { tenantId, name } = me(req);
     const { provider } = req.body;
-    const mapping = Object.fromEntries(['id', 'created', 'campaign', 'campaignId', 'adId', 'stage'].map((k) => [k, String(req.body.mapping[k] ?? '').trim()]));
+    const mapping = Object.fromEntries(CRM_FIELDS.map((f) => f.id).map((k) => [k, String(req.body.mapping[k] ?? '').trim()]));
     if (!mapping.id || !mapping.created || !mapping.stage) return void res.status(400).json({ error: 'Pick the fields for Lead ID, Created date and Stage.' });
     if (!mapping.campaign && !mapping.campaignId && !mapping.adId) return void res.status(400).json({ error: 'Pick at least one of Campaign name, Campaign ID or Ad ID, so leads can be matched to ads.' });
     const update: Record<string, unknown> = { provider, mapping };
@@ -132,7 +203,7 @@ performance.post('/crm/import', requireOwner, body('rows').isArray({ min: 1, max
   if (crm?.provider !== 'csv') return void res.status(409).json({ error: 'Choose "Upload a CSV file" as your CRM first.' });
   const cell = (v: unknown, n: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, n) : '');
   const rows: CrmRow[] = (req.body.rows as Record<string, unknown>[]).map((r) => ({
-    id: cell(r?.id, 100), created: cell(r?.created, 40), campaign: cell(r?.campaign, 200), campaignId: cell(r?.campaignId, 40), adId: cell(r?.adId, 40), stage: cell(r?.stage, 80),
+    id: cell(r?.id, 100), created: cell(r?.created, 40), campaign: cell(r?.campaign, 200), campaignId: cell(r?.campaignId, 40), adId: cell(r?.adId, 40), stage: cell(r?.stage, 80), fee: cell(r?.fee, 40),
   }));
   const result = await saveRows(tenantId, rows);
   await Crm.updateOne({ _id: crm._id }, { lastSyncAt: new Date(), lastError: null });

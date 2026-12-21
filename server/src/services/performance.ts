@@ -1,5 +1,5 @@
 import {
-  DEFAULT_PERFORMANCE, guessStep,
+  DEFAULT_PERFORMANCE, guessStep, reached,
   type AlertDto, type AlertKind, type BriefCampaign, type BriefDto, type BriefTotals, type PerformanceSettings,
 } from '@puppy/shared';
 import { env } from '../env';
@@ -81,7 +81,7 @@ export async function buildBrief(tenantId: Id, now = new Date()): Promise<BriefD
           used.add(i);
           const step = steps.get(l.stage) ?? guessStep(l.stage);
           counts.leads++;
-          if (step === 'qualified' || step === 'won') counts.qualified++;
+          if (reached(step, 'qualified')) counts.qualified++;
           if (step === 'won') counts.won++;
           if (step === 'lost') counts.lost++;
         }

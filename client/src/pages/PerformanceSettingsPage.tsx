@@ -1,6 +1,6 @@
 import {
   ALERT_KINDS, CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS,
-  type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type PerformanceSettings,
+  type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type PerformanceSettings, type PlanningDto,
 } from '@puppy/shared';
 import { ArrowLeft, Check, FileUp, Lock, RefreshCw, Trash2, Webhook } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -8,12 +8,13 @@ import { Button } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
 import { errorText, http, useApi, usePolling } from '../lib/api';
 import { ago, count } from '../lib/format';
+import { PlanningPanel, ProductsPanel } from './PlanningSettings';
 
-const EMPTY: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '' };
+const EMPTY: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '' };
 /** Header names that usually mean each field, to fill the mapping in for the owner. */
 const LIKELY: Record<CrmField, RegExp> = {
   id: /^(_?id|lead.?id|lead.?no|record.?id)$/i, created: /creat|date|added|time/i, campaign: /campaign(?!.?id)|utm.?campaign|^source$/i,
-  campaignId: /campaign.?id/i, adId: /^ad.?id$|utm.?content|ad_id/i, stage: /stage|status/i,
+  campaignId: /campaign.?id/i, adId: /^ad.?id$|utm.?content|ad_id/i, stage: /stage|status/i, fee: /fee|paid|amount|payment|collected/i,
 };
 const guess = (names: string[]): CrmMapping =>
   Object.fromEntries(CRM_FIELDS.map((f) => [f.id, names.find((n) => LIKELY[f.id].test(n.split('.').pop()!)) ?? ''])) as CrmMapping;
@@ -275,12 +276,17 @@ function CrmSetup() {
 
 export function PerformanceSettingsPage() {
   const { data, error, reload } = useApi<PerformanceDto>('/performance');
+  const planning = useApi<PlanningDto>('/performance/planning');
   return (
     <div className="page">
       <header className="page-head">
-        <div><Link to="/performance" className="back-link"><ArrowLeft size={16} aria-hidden /> Performance</Link><h1>Performance settings</h1><p className="muted">Set the budget ceiling, choose the alerts and where they go, and connect your CRM.</p></div>
+        <div><Link to="/performance" className="back-link"><ArrowLeft size={16} aria-hidden /> Performance</Link><h1>Performance settings</h1><p className="muted">Set the budget ceiling and alerts, your products, the numbers plans start from, and your CRM.</p></div>
       </header>
       {data ? <Settings data={data} onSaved={reload} /> : <div className="panel">{error || 'Loading…'}</div>}
+      {planning.data ? <>
+        <ProductsPanel data={planning.data} reload={planning.reload} />
+        <PlanningPanel data={planning.data} onSaved={() => planning.reload()} />
+      </> : <div className="panel perf-settings">{planning.error || 'Loading…'}</div>}
       <CrmSetup />
     </div>
   );

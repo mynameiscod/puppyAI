@@ -73,7 +73,7 @@ code { color: inherit; font-weight: 600; overflow-wrap: anywhere; }
 .pill.good { background: var(--good-bg); color: var(--good); }
 .pill.warn { background: var(--warn-bg); color: var(--warn); }
 .pill.quiet { background: var(--quiet-bg); color: var(--ink); }
-.scroll { overflow: auto; }
+.scroll { overflow: auto; position: relative; }
 
 /* Dashboard */
 .demo-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 20px; background: var(--warn-bg); color: var(--warn); padding: 9px 18px; border-radius: 12px; margin-bottom: 26px; }
@@ -522,3 +522,13 @@ fieldset legend { font-size: 1rem; font-weight: 650; margin-bottom: 8px; }
   .side nav { grid-auto-columns: minmax(0, 1fr); justify-content: stretch; overflow: visible; }
 }
 @media (max-width: 820px) { .side-link { font-size: 0.68rem; padding: 0 1px; letter-spacing: -0.01em; } .side nav { gap: 3px; padding: 6px 4px; } }
+.product-form { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.afford { margin: 14px 0; padding: 10px 14px; border-radius: 10px; background: var(--good-bg); color: var(--good); }
+.afford.bad { background: var(--warn-bg); color: var(--warn); }
+.camp-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 16px; max-height: 240px; overflow: auto; padding: 4px 2px; }
+.camp-picks .check { font-weight: 400; align-items: flex-start; }
+.camp-picks .check input { margin-top: 3px; flex: none; }
+.product-table tbody th, .rate-table tbody th, .rate-table tfoot th { color: var(--ink); font-size: 0.95rem; font-weight: 500; white-space: normal; }
+.rate-table tfoot :is(th, td) { font-weight: 650; border-top: 2px solid var(--line); padding: 11px 10px; }
+.rate-table tfoot th { padding-left: 0; }
+.rate-input { width: 118px; margin-left: auto; flex-wrap: nowrap; }

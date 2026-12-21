@@ -8,6 +8,8 @@ const tenantSchema = new Schema({
   // Brief, alerts and budget ceiling. Empty means the defaults in @puppy/shared.
   performance: { type: Schema.Types.Mixed, default: null },
   lastBriefDay: { type: String, default: null },
+  // Funnel rates, counselor capacity and other planning defaults. Empty means DEFAULT_PLANNING.
+  planning: { type: Schema.Types.Mixed, default: null },
 }, { timestamps: true });
 
 const userSchema = new Schema({
@@ -224,10 +226,23 @@ const crmLeadSchema = new Schema({
   campaignId: { type: String, default: '' },
   adId: { type: String, default: '' },
   stage: { type: String, default: '' },
+  // Amount paid so far, when the client's CRM shares it. Null when unknown.
+  fee: { type: Number, default: null },
   syncedAt: { type: Date, required: true },
 });
 crmLeadSchema.index({ tenantId: 1, externalId: 1 }, { unique: true });
 crmLeadSchema.index({ tenantId: 1, created: 1 });
+
+// A course or product the client sells, with the money that decides what an admission may cost.
+const productSchema = new Schema({
+  tenantId,
+  name: { type: String, required: true },
+  fee: { type: Number, required: true },
+  deliveryCost: { type: Number, default: 0 },
+  otherCost: { type: Number, default: 0 },
+  profitWanted: { type: Number, default: 0 },
+  campaigns: { type: [{ id: String, name: String, _id: false }], default: [] },
+}, { timestamps: true });
 
 const oauthStateSchema = new Schema({
   _id: { type: String },
@@ -268,6 +283,7 @@ export const IdeaSet = model('IdeaSet', ideaSetSchema);
 export const Alert = model('Alert', alertSchema);
 export const Crm = model('CrmConnection', crmSchema);
 export const CrmLead = model('CrmLead', crmLeadSchema);
+export const Product = model('Product', productSchema);
 export const OAuthState = model('OAuthState', oauthStateSchema);
 export const EmailToken = model('EmailToken', emailTokenSchema);
 export const Setting = model('Setting', settingSchema);

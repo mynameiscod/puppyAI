@@ -8,8 +8,10 @@ jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefin
 import { createApp } from '../src/app';
 import { queueCrm } from '../src/jobs/queue';
 import { signIn } from '../src/middleware/auth';
-import { AdMetric, Account, Alert, Connection, Crm, CrmLead, Metric, Tenant, User } from '../src/models';
-import { crmHttp, CrmError, findRecords, flatten, isPrivate, syncCrm, toDay, toRows } from '../src/services/crm';
+import { AdMetric, Account, Alert, Connection, Crm, CrmLead, Metric, Product, Tenant, User } from '../src/models';
+import { guessStep, reached } from '@puppy/shared';
+import { ownRates, planningOf } from '../src/services/planning';
+import { crmHttp, CrmError, findRecords, flatten, isPrivate, syncCrm, toAmount, toDay, toRows } from '../src/services/crm';
 import { open } from '../src/services/crypto';
 import { sendMail } from '../src/services/mail';
 import { buildBrief, checkAlerts, sendBriefIfDue } from '../src/services/performance';
@@ -54,12 +56,13 @@ test('a CRM address must be public https, and a lead\'s fields are read without 
   await expect(crmHttp.get('https://localhost/leads', {})).rejects.toThrow(/private network/);
   await expect(crmHttp.get('https://user:pw@crm.example.com/', {})).rejects.toThrow(/key box/);
 
-  const body = { ok: true, data: { leads: [{ _id: 'L1', createdAt: '2026-12-01T10:00:00Z', name: 'Ravi', phone: '98480', utm: { campaign: 'DA Ad Campaign', ad: '555' }, stage: 'Demo' }] } };
+  const body = { ok: true, data: { leads: [{ _id: 'L1', createdAt: '2026-12-01T10:00:00Z', name: 'Ravi', phone: '98480', utm: { campaign: 'DA Ad Campaign', ad: '555' }, stage: 'Demo', paid: 'Rs. 35,000/-' }] } };
   expect(() => findRecords(body, 'data.items')).toThrow(CrmError);
   const records = findRecords(body, 'data.leads');
   expect(flatten(records[0]!)).toMatchObject({ 'utm.campaign': 'DA Ad Campaign', 'utm.ad': '555', stage: 'Demo' });
-  const [row] = toRows(records, { id: '_id', created: 'createdAt', campaign: 'utm.campaign', campaignId: '', adId: 'utm.ad', stage: 'stage' });
-  expect(row).toEqual({ id: 'L1', created: '2026-12-01T10:00:00Z', campaign: 'DA Ad Campaign', campaignId: '', adId: '555', stage: 'Demo' });
+  const [row] = toRows(records, { id: '_id', created: 'createdAt', campaign: 'utm.campaign', campaignId: '', adId: 'utm.ad', stage: 'stage', fee: 'paid' });
+  expect(row).toEqual({ id: 'L1', created: '2026-12-01T10:00:00Z', campaign: 'DA Ad Campaign', campaignId: '', adId: '555', stage: 'Demo', fee: 'Rs. 35,000/-' });
+  expect(['Rs. 35,000/-', '₹1,200.50', '', 'n/a', '-5'].map(toAmount)).toEqual([35000, 1200.5, null, null, null]);
   expect(JSON.stringify(row)).not.toMatch(/Ravi|98480/);
   expect(findRecords([{ a: 1 }], '')).toHaveLength(1);
   expect(findRecords({ total: 1, rows: [{ a: 1 }] }, '')).toHaveLength(1);
@@ -147,21 +150,23 @@ test('settings: owners only, checked, and WhatsApp stays off until it is offered
 test('CRM by file: only mapped fields arrive, stages are guessed and can be changed, and another workspace sees none', async () => {
   const { tenantId } = await workspace();
   const owner = await userOf(tenantId);
-  const mapping = { id: 'Lead ID', created: 'Created', campaign: 'Campaign', campaignId: '', adId: '', stage: 'Stage' };
+  const mapping = { id: 'Lead ID', created: 'Created', campaign: 'Campaign', campaignId: '', adId: '', stage: 'Stage', fee: 'Fee' };
   await owner.post('/api/crm/import').send({ rows: [{ id: 'a' }] }).expect(409);
   await owner.put('/api/crm').send({ provider: 'hubspot', mapping }).expect(400);
   await owner.put('/api/crm').send({ provider: 'csv', mapping: { ...mapping, stage: '' } }).expect(400);
   await owner.put('/api/crm').send({ provider: 'csv', mapping }).expect(200);
   const rows = [
     { id: 'L1', created: '01/12/2026', campaign: 'DA Ad Campaign', stage: 'Demo', name: 'Ravi', phone: '98480' },
-    { id: 'L2', created: '2026-12-02', campaign: 'DA Ad Campaign', stage: 'Seat Reserved' },
+    { id: 'L2', created: '2026-12-02', campaign: 'DA Ad Campaign', stage: 'Seat Reserved', fee: '₹10,000' },
     { id: 'L3', created: '2026-12-03', campaign: 'website', stage: 'Not interested' },
     { id: '', created: '2026-12-03', campaign: 'x', stage: 'Lost' },
   ];
   const res = (await owner.post('/api/crm/import').send({ rows }).expect(200)).body;
   expect([res.saved, res.skipped]).toEqual([3, 1]);
   expect(await CrmLead.findOne({ externalId: 'L1' }).lean()).not.toHaveProperty('name');
-  expect(res.crm.stages.map((s: any) => [s.name, s.step]).sort()).toEqual([['Demo', 'qualified'], ['Not interested', 'lost'], ['Seat Reserved', 'won']]);
+  expect((await CrmLead.findOne({ externalId: 'L2' }).lean())!.fee).toBe(10000);
+  expect((await CrmLead.findOne({ externalId: 'L1' }).lean())!.fee).toBeNull();
+  expect(res.crm.stages.map((s: any) => [s.name, s.step]).sort()).toEqual([['Demo', 'demo_booked'], ['Not interested', 'lost'], ['Seat Reserved', 'reserved']]);
   const changed = (await owner.put('/api/crm/stages').send({ stages: [{ name: 'Demo', step: 'contacted' }, { name: 'Seat Reserved', step: 'won' }, { name: 'X', step: 'bogus' }] }).expect(200)).body;
   expect(changed.stages.find((s: any) => s.name === 'Demo').step).toBe('contacted');
 
@@ -203,4 +208,55 @@ test('CRM by web address: tested, saved with the key sealed, read in the backgro
   // A test after saving can use the saved key without retyping it.
   await owner.post('/api/crm/test').send({ url: 'https://crm.example.com/api/leads', authHeader: 'Authorization', recordsPath: 'data' }).expect(200);
   expect(get.mock.calls.at(-1)![1]).toEqual({ Authorization: 'Bearer secret-token-1' });
+});
+
+test('funnel steps: stage names are guessed onto the longer funnel, and a lost lead counts only as a lead', () => {
+  expect(['New Lead', 'Contacting', 'Connected', 'Interested', 'Demo Scheduled', 'Demo Done', 'Attended', 'Seat Reserved', 'Token paid', 'Admitted', 'Enrolled', 'Not Interested', 'Lost']
+    .map(guessStep)).toEqual(['new', 'contacted', 'contacted', 'qualified', 'demo_booked', 'demo_attended', 'demo_attended', 'reserved', 'reserved', 'won', 'won', 'lost', 'lost']);
+  expect(reached('demo_attended', 'qualified')).toBe(true);
+  expect(reached('reserved', 'won')).toBe(false);
+  expect(reached('lost', 'new')).toBe(false);
+});
+
+test('planning: own funnel rates from old-enough ad leads, settings checked, products with what an admission may cost', async () => {
+  const { tenantId, account } = await workspace();
+  await days(tenantId, account._id, 'c1', 'FDE Leads', span(0, 80, 500, 3));
+  await Crm.create({ tenantId, provider: 'csv', stageMap: [] });
+  const lead = (i: number, back: number, stage: string, campaign = 'FDE Leads') => ({ tenantId, externalId: `L${i}`, created: addDays(DAY, -back), campaign, campaignKey: campaign.toLowerCase(), stage, syncedAt: NOW });
+  // 100 leads 30 days old: 40 qualified or further, 20 booked demos, 12 came, 3 joined; 30 lost.
+  const stages = [...Array(3).fill('Admitted'), ...Array(9).fill('Demo Done'), ...Array(8).fill('Demo Scheduled'), ...Array(20).fill('Interested'), ...Array(30).fill('Lost'), ...Array(30).fill('New Lead')];
+  await CrmLead.insertMany([
+    ...stages.map((st, i) => lead(i, 30, st)),
+    lead(500, 5, 'Admitted'), // too new to judge with the 21-day wait
+    lead(501, 30, 'Admitted', 'walk in'), // not from an ad campaign
+  ]);
+  const settings = planningOf(null);
+  const own = (await ownRates(tenantId, settings, NOW))!;
+  expect(own).toMatchObject({ leads: 100, enough: true, counts: { qualified: 40, demoBooked: 20, demoAttended: 12, joined: 3, lost: 30 }, rates: { qualified: 40, demoBooked: 50, demoAttended: 60, joined: 25 } });
+  expect((await ownRates(tenantId, { ...settings, lagDays: 60 }, NOW))!.leads).toBe(0);
+
+  const owner = await userOf(tenantId), viewer = await userOf(tenantId, 'viewer');
+  const good = { ...settings, rateSource: 'typed', rates: { qualified: 35, demoBooked: 45, demoAttended: 55, joined: 20 }, lagDays: 14 };
+  await viewer.put('/api/performance/planning').send(good).expect(403);
+  await owner.put('/api/performance/planning').send({ ...good, rates: { ...good.rates, joined: 0 } }).expect(400);
+  await owner.put('/api/performance/planning').send({ ...good, counselorMethod: 'crm' }).expect(400);
+  await owner.put('/api/performance/planning').send({ ...good, workStart: '19:00', workEnd: '09:00' }).expect(400);
+  const saved = (await owner.put('/api/performance/planning').send(good).expect(200)).body;
+  expect(saved.settings).toMatchObject({ rateSource: 'typed', lagDays: 14, rates: { joined: 20 } });
+
+  const fde = { name: 'FDE course', fee: 65000, deliveryCost: 20000, otherCost: 5000, profitWanted: 20000, campaigns: [{ id: 'c1', name: 'FDE Leads' }] };
+  await viewer.post('/api/performance/products').send(fde).expect(403);
+  await owner.post('/api/performance/products').send({ ...fde, fee: 0 }).expect(400);
+  const made = (await owner.post('/api/performance/products').send(fde).expect(200)).body;
+  expect(made).toMatchObject({ name: 'FDE course', affordable: 20000, campaigns: [{ id: 'c1' }] });
+  await owner.put(`/api/performance/products/${made.id}`).send({ ...fde, profitWanted: 10000 }).expect(200);
+  const planning = (await viewer.get('/api/performance/planning').expect(200)).body;
+  expect(planning.products[0].affordable).toBe(30000);
+  expect(planning.campaigns).toEqual([{ id: 'c1', name: 'FDE Leads', network: 'meta' }]);
+  expect(planning.own.leads).toBe(100); // the 5-day-old lead is still too new with a 14-day wait
+
+  const stranger = await userOf((await workspace()).tenantId);
+  await stranger.delete(`/api/performance/products/${made.id}`).expect(404);
+  await owner.delete(`/api/performance/products/${made.id}`).expect(200);
+  expect(await Product.countDocuments({ tenantId })).toBe(0);
 });

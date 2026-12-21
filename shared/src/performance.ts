@@ -15,21 +15,33 @@ export const CRM_CHOICES: CrmChoice[] = [
   { id: 'pipedrive', name: 'Pipedrive', ready: false, about: 'Pipedrive CRM.' },
 ];
 
-/** Every client's stage names are mapped onto these, so one brief works for every business. */
-export type FunnelStep = 'new' | 'contacted' | 'qualified' | 'won' | 'lost';
+/** Every client's stage names are mapped onto these, so one brief works for every business. In order, except lost. */
+export type FunnelStep = 'new' | 'contacted' | 'qualified' | 'demo_booked' | 'demo_attended' | 'reserved' | 'won' | 'lost';
 export const FUNNEL_STEPS: { id: FunnelStep; label: string; hint: string }[] = [
   { id: 'new', label: 'New', hint: 'Not reached yet' },
   { id: 'contacted', label: 'Contacted', hint: 'Called or messaged' },
-  { id: 'qualified', label: 'Qualified', hint: 'Serious: demo, visit or meeting' },
+  { id: 'qualified', label: 'Qualified', hint: 'Serious: fits the course, interested, talked fees' },
+  { id: 'demo_booked', label: 'Demo booked', hint: 'A demo, visit or session is booked' },
+  { id: 'demo_attended', label: 'Demo attended', hint: 'Came to the demo, visit or session' },
+  { id: 'reserved', label: 'Seat reserved', hint: 'Reserved a seat, not fully paid' },
   { id: 'won', label: 'Won', hint: 'Paid: admission or sale' },
   { id: 'lost', label: 'Lost', hint: 'Not interested or junk' },
 ];
+const RANK: Record<FunnelStep, number> = { new: 0, contacted: 1, qualified: 2, demo_booked: 3, demo_attended: 4, reserved: 5, won: 6, lost: -1 };
+/**
+ * Whether a lead now at `step` got at least as far as `target`. A CRM shows only where a lead is now,
+ * so a lost lead counts only as a lead: how far it got before it was lost is not known.
+ */
+export const reached = (step: FunnelStep, target: FunnelStep) => step !== 'lost' && RANK[step] >= RANK[target];
 /** A first guess from the stage's name. The owner checks and changes it. */
 export function guessStep(stage: string): FunnelStep {
   const s = stage.toLowerCase();
   if (/lost|dead|junk|invalid|not interested|spam|duplicate|wrong|reject|disqualif/.test(s)) return 'lost';
-  if (/admi|enrol|won|paid|seat|joined|converted|customer|booked|sale|purchase|closed/.test(s)) return 'won';
-  if (/demo|visit|qualif|interest|nurtur|counsel|meeting|trial|hot|warm/.test(s)) return 'qualified';
+  if (/seat|reserv|token|advance|block/.test(s)) return 'reserved';
+  if (/admi|enrol|won|paid|joined|converted|customer|sale|purchase|closed/.test(s)) return 'won';
+  if (/(demo|trial|visit|session|webinar).*(done|attend|complet|visited)|attended/.test(s)) return 'demo_attended';
+  if (/demo|trial|visit|session|webinar/.test(s)) return 'demo_booked';
+  if (/qualif|interest|nurtur|counsel|meeting|hot|warm/.test(s)) return 'qualified';
   if (/contact|connect|call|follow|reach|attempt|talk/.test(s)) return 'contacted';
   return 'new';
 }
@@ -42,11 +54,12 @@ export const CRM_FIELDS = [
   { id: 'campaignId', label: 'Campaign ID', need: false, hint: 'The ad network\'s campaign ID, if your CRM keeps it' },
   { id: 'adId', label: 'Ad ID', need: false, hint: 'The ad network\'s ad ID, if your CRM keeps it' },
   { id: 'stage', label: 'Stage', need: true, hint: 'Where the lead is now, like "Demo" or "Admitted"' },
+  { id: 'fee', label: 'Fee collected', need: false, hint: 'Amount the student has paid so far, if your CRM keeps it' },
 ] as const;
 export type CrmField = (typeof CRM_FIELDS)[number]['id'];
 export type CrmMapping = Record<CrmField, string>;
 /** One lead as Puppy keeps it. */
-export interface CrmRow { id: string; created: string; campaign: string; campaignId: string; adId: string; stage: string }
+export interface CrmRow { id: string; created: string; campaign: string; campaignId: string; adId: string; stage: string; fee: string }
 
 export interface CrmDto {
   provider: CrmProvider | null;
@@ -112,4 +125,76 @@ export interface PerformanceDto {
   settings: PerformanceSettings;
   crm: { provider: CrmProvider | null; leads: number; lastSyncAt: string | null; lastError: string | null };
   emailReady: boolean;
+}
+
+/** A course or product the client sells. The money side decides what a lead or an admission may cost. */
+export interface ProductInput {
+  name: string;
+  /** What one student pays, in the main currency. */
+  fee: number;
+  /** Cost to teach or deliver to one student. */
+  deliveryCost: number;
+  /** Other selling cost per student, such as counselor pay or tools. */
+  otherCost: number;
+  /** Profit wanted from each student, after the costs above and the ads. */
+  profitWanted: number;
+  /** Campaigns that sell this product, by the ad network's campaign ID. */
+  campaigns: { id: string; name: string }[];
+}
+export interface ProductDto extends ProductInput { id: string; affordable: number }
+/** The most one paid admission may cost in ads: what is left of the fee after costs and the profit wanted. */
+export const affordablePerAdmission = (p: Pick<ProductInput, 'fee' | 'deliveryCost' | 'otherCost' | 'profitWanted'>) =>
+  p.fee - p.deliveryCost - p.otherCost - p.profitWanted;
+
+/** Step-to-step rates, in percent: lead to qualified, qualified to demo booked, booked to attended, attended to joined. */
+export interface FunnelRates { qualified: number; demoBooked: number; demoAttended: number; joined: number }
+export const RATE_STEPS: { id: keyof FunnelRates; label: string }[] = [
+  { id: 'qualified', label: 'Lead to qualified' },
+  { id: 'demoBooked', label: 'Qualified to demo booked' },
+  { id: 'demoAttended', label: 'Demo booked to attended' },
+  { id: 'joined', label: 'Demo attended to joined' },
+];
+/** Starting estimates for when there is no data and nothing typed: the illustrative numbers in CodeBegun's playbook. Always shown as estimates. */
+export const ESTIMATE_RATES: FunnelRates = { qualified: 40, demoBooked: 50, demoAttended: 60, joined: 25 };
+export type RateSource = 'own' | 'typed' | 'estimate';
+export type CounselorMethod = 'capacity' | 'crm' | 'fixed';
+export interface PlanningSettings {
+  /** Where plans take funnel rates from. 'own' falls back to typed rates while the client's data is too thin. */
+  rateSource: RateSource;
+  rates: FunnelRates;
+  counselorMethod: CounselorMethod;
+  /** New leads one counselor can call within the first-call target in a working day. */
+  leadsPerCounselor: number;
+  /** The fixed rule: one counselor for this many new leads a day. */
+  fixedLeadsPerCounselor: number;
+  workStart: string; workEnd: string;
+  /** Days a lead needs before it is fair to judge whether it joined. */
+  lagDays: number;
+  /** The biggest budget increase Puppy suggests at once, in percent a week. */
+  budgetStep: number;
+  /** Extra leads planned on top of the math, in percent. */
+  safetyMargin: number;
+}
+export const DEFAULT_PLANNING: PlanningSettings = {
+  rateSource: 'own', rates: { ...ESTIMATE_RATES }, counselorMethod: 'capacity',
+  leadsPerCounselor: 40, fixedLeadsPerCounselor: 30, workStart: '09:00', workEnd: '19:00',
+  lagDays: 21, budgetStep: 20, safetyMargin: 20,
+};
+/** Below this many judged leads, the client's own rates are shown but not trusted on their own. */
+export const MIN_OWN_LEADS = 100;
+export interface OwnRates {
+  /** Leads from ad campaigns, created 90 to lagDays days ago, so they had time to move. */
+  leads: number;
+  counts: { qualified: number; demoBooked: number; demoAttended: number; joined: number; lost: number };
+  rates: Record<keyof FunnelRates, number | null>;
+  from: string; to: string;
+  enough: boolean;
+}
+export interface PlanningDto {
+  settings: PlanningSettings;
+  own: OwnRates | null;
+  products: ProductDto[];
+  /** Campaigns from the last 90 days, to link to products. */
+  campaigns: { id: string; name: string; network: 'meta' | 'google' }[];
+  currency: string;
 }
