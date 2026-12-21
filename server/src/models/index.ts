@@ -254,6 +254,15 @@ const issueNoteSchema = new Schema({
 }, { timestamps: true });
 issueNoteSchema.index({ tenantId: 1, key: 1 }, { unique: true });
 
+// A saved plan for a batch: what the owner entered, the numbers worked out when saved, and the checklist ticks.
+const planSchema = new Schema({
+  tenantId,
+  input: { type: Schema.Types.Mixed, required: true },
+  result: { type: Schema.Types.Mixed, required: true },
+  ticked: { type: [String], default: [] },
+  createdBy: { type: String, default: '' },
+}, { timestamps: true });
+
 const oauthStateSchema = new Schema({
   _id: { type: String },
   tenantId, userId: { type: Schema.Types.ObjectId, required: true },
@@ -295,6 +304,7 @@ export const Crm = model('CrmConnection', crmSchema);
 export const CrmLead = model('CrmLead', crmLeadSchema);
 export const Product = model('Product', productSchema);
 export const IssueNote = model('IssueNote', issueNoteSchema);
+export const Plan = model('Plan', planSchema);
 export const OAuthState = model('OAuthState', oauthStateSchema);
 export const EmailToken = model('EmailToken', emailTokenSchema);
 export const Setting = model('Setting', settingSchema);

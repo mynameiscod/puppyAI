@@ -1,9 +1,9 @@
 import { Router, type Request, type Response } from 'express';
 import { body, param, validationResult } from 'express-validator';
-import { CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS, RATE_STEPS, type CrmRow, type PerformanceDto, type PerformanceSettings, type PlanningSettings } from '@puppy/shared';
+import { computePlan, CRM_CHOICES, CRM_FIELDS, type PlanInput, FUNNEL_STEPS, RATE_STEPS, type CrmRow, type PerformanceDto, type PerformanceSettings, type PlanningSettings } from '@puppy/shared';
 import { queueCrm } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
-import { Alert, Crm, CrmLead, IssueNote, logActivity, Product, Tenant } from '../models';
+import { Alert, Crm, CrmLead, IssueNote, logActivity, Plan, Product, Tenant } from '../models';
 import { CrmError, saveRows, sealToken, testCrm, toCrmDto, tokenContext } from '../services/crm';
 import { open } from '../services/crypto';
 import { pickAccounts } from '../services/dashboard';
@@ -11,6 +11,7 @@ import { mailReady } from '../services/mail';
 import { buildBrief, settingsOf, toAlertDto } from '../services/performance';
 import { buildPlanning, toProductDto } from '../services/planning';
 import { buildReport } from '../services/report';
+import { buildPlanContext, toPlanDto } from '../services/plans';
 
 export const performance = Router();
 const me = (req: Request) => req.session as Session;
@@ -74,6 +75,80 @@ performance.put('/performance/report/issues/:key', requireOwner,
     if (req.body.done) await logActivity(tenantId, name, `Marked a report issue done (${req.params.key})`);
     res.json(note);
   });
+
+const MAX_PLANS = 100;
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const planRules = [
+  body('name').isString().trim().isLength({ min: 1, max: 100 }),
+  body('productId').custom((v) => v === null || (typeof v === 'string' && /^[a-f\d]{24}$/i.test(v))),
+  body('product.name').isString().isLength({ max: 100 }),
+  ...['fee', 'deliveryCost', 'otherCost', 'profitWanted'].map((k) => body(`product.${k}`).isFloat({ min: 0, max: 1e9 })),
+  body('startDate').matches(DAY_RE), body('startTime').custom((v) => v === '' || (typeof v === 'string' && TIME.test(v))),
+  body('seats').isInt({ min: 1, max: 5000 }), body('mode').isIn(['online', 'offline', 'hybrid']),
+  body('city').isString().isLength({ max: 100 }), body('language').isIn(['en', 'te', 'hi', 'mixed']),
+  body('channels').isArray({ min: 1, max: 2 }), body('channels.*').isIn(['meta', 'google']),
+  body('maxBudget').custom((v) => v === null || (typeof v === 'number' && v > 0 && v <= 1e10)),
+  body('rateSource').isIn(['own', 'typed', 'estimate']),
+  body('cplOverride').custom((v) => v === null || (typeof v === 'number' && v > 0 && v <= 1e6)),
+];
+const planInputOf = (b: Request['body']): PlanInput => ({
+  name: String(b.name).trim(), productId: b.productId,
+  product: { name: String(b.product.name).trim(), fee: Number(b.product.fee), deliveryCost: Number(b.product.deliveryCost), otherCost: Number(b.product.otherCost), profitWanted: Number(b.product.profitWanted) },
+  startDate: b.startDate, startTime: b.startTime, seats: Number(b.seats), mode: b.mode, city: String(b.city).trim(), language: b.language,
+  channels: [...new Set(b.channels as PlanInput['channels'])], maxBudget: b.maxBudget, rateSource: b.rateSource, cplOverride: b.cplOverride,
+});
+/** Checks that need the context: a real product, and a date after today. */
+async function workOut(req: Request, res: Response) {
+  if (bad(req, res, 'Check the plan: a name, a start date, seats, and at least one channel.')) return null;
+  const { tenantId } = me(req);
+  const input = planInputOf(req.body);
+  const ctx = await buildPlanContext(tenantId);
+  if (input.productId && !ctx.products.some((p) => p.id === input.productId)) return void res.status(400).json({ error: 'That product is no longer saved. Pick another or type the fee.' }), null;
+  if (input.startDate <= ctx.today) return void res.status(400).json({ error: 'The batch must start after today.' }), null;
+  return { input, result: computePlan(input, ctx) };
+}
+
+performance.get('/performance/plans', async (req, res) => {
+  const { tenantId } = me(req);
+  const [plans, context] = await Promise.all([Plan.find({ tenantId }).sort({ updatedAt: -1 }).lean(), buildPlanContext(tenantId)]);
+  res.json({ plans: plans.map(toPlanDto), context });
+});
+
+performance.post('/performance/plans', requireOwner, ...planRules, async (req: Request, res: Response) => {
+  const done = await workOut(req, res);
+  if (!done) return;
+  const { tenantId, name } = me(req);
+  if (await Plan.countDocuments({ tenantId }) >= MAX_PLANS) return void res.status(409).json({ error: `Up to ${MAX_PLANS} plans. Remove an old one first.` });
+  const plan = await Plan.create({ tenantId, ...done, createdBy: name });
+  await logActivity(tenantId, name, `Made the plan "${done.input.name}"`);
+  res.json(toPlanDto(plan));
+});
+
+performance.put('/performance/plans/:id', requireOwner, param('id').isMongoId(), ...planRules, async (req: Request, res: Response) => {
+  const done = await workOut(req, res);
+  if (!done) return;
+  const { tenantId, name } = me(req);
+  const plan = await Plan.findOneAndUpdate({ _id: req.params.id, tenantId }, done, { returnDocument: 'after' });
+  if (!plan) return void res.status(404).json({ error: 'Not found.' });
+  await logActivity(tenantId, name, `Changed the plan "${done.input.name}"`);
+  res.json(toPlanDto(plan));
+});
+
+performance.put('/performance/plans/:id/ticks', requireOwner, param('id').isMongoId(), body('ticked').isArray({ max: 50 }), body('ticked.*').isString().isLength({ max: 40 }), async (req: Request, res: Response) => {
+  if (bad(req, res, 'Not found.')) return;
+  const plan = await Plan.findOneAndUpdate({ _id: req.params.id, tenantId: me(req).tenantId }, { ticked: [...new Set(req.body.ticked as string[])] }, { returnDocument: 'after' });
+  if (!plan) return void res.status(404).json({ error: 'Not found.' });
+  res.json(toPlanDto(plan));
+});
+
+performance.delete('/performance/plans/:id', requireOwner, param('id').isMongoId(), async (req: Request, res: Response) => {
+  if (bad(req, res, 'Not found.')) return;
+  const { tenantId, name } = me(req);
+  const plan = await Plan.findOneAndDelete({ _id: req.params.id, tenantId });
+  if (!plan) return void res.status(404).json({ error: 'Not found.' });
+  await logActivity(tenantId, name, `Removed the plan "${(plan.input as PlanInput).name}"`);
+  res.json({ ok: true });
+});
 
 performance.get('/performance/planning', async (req, res) => {
   res.json(await buildPlanning(me(req).tenantId));
