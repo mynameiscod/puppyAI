@@ -95,7 +95,10 @@ test('the owner asks for ideas; one at a time, owners only, and a daily limit', 
   savedKeys.set('ANTHROPIC_API_KEY', 'sk-ant-test-key-0123456789abcdef');
   await agent.post('/api/ideas').send({ ...brief, product: 'x' }).expect(400);
   await agent.post('/api/ideas').send({ ...brief, language: 'fr' }).expect(400);
-  const made = (await agent.post('/api/ideas').send(brief).expect(202)).body;
+  await agent.post('/api/ideas').send({ ...brief, notes: 'x'.repeat(3001) }).expect(400);
+  // A long brief, like a full strategy note, is kept whole.
+  const made = (await agent.post('/api/ideas').send({ ...brief, offer: 'o'.repeat(1400), notes: `${'n'.repeat(2900)} END` }).expect(202)).body;
+  expect([made.brief.offer.length, made.brief.notes.endsWith(' END')]).toEqual([1400, true]);
   expect(made).toMatchObject({ state: 'writing', brief: { product: 'Full Stack Java course', city: 'Hyderabad' } });
   expect(queueIdeas).toHaveBeenCalledTimes(1);
   expect((await agent.post('/api/ideas').send(brief).expect(409)).body.error).toMatch(/still writing/);

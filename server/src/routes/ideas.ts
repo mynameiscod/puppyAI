@@ -37,13 +37,13 @@ ideas.get('/', async (req, res) => {
 });
 
 ideas.post('/', requireOwner,
-  body('product').isString().trim().isLength({ min: 2, max: 120 }),
-  body('offer').optional().isString().trim().isLength({ max: 300 }),
-  body('city').optional().isString().trim().isLength({ max: 60 }),
+  body('product').isString().trim().isLength({ min: 2, max: 200 }),
+  body('offer').optional().isString().trim().isLength({ max: 1500 }),
+  body('city').optional().isString().trim().isLength({ max: 150 }),
   body('language').isIn(['en', 'te', 'hi', 'mixed']),
-  body('notes').optional().isString().trim().isLength({ max: 500 }),
+  body('notes').optional().isString().trim().isLength({ max: 3000 }),
   async (req: Request, res: Response) => {
-    if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'Say what you want to promote, in 2 to 120 letters.' });
+    if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'Check the brief: say what you are promoting, and keep each box within its letter limit.' });
     const { tenantId, name } = me(req);
     if (!env.key('ANTHROPIC_API_KEY')) return void res.status(409).json({ error: 'AI ideas are not set up yet. Add the Anthropic key on the Setup page.' });
     if (await IdeaSet.exists({ tenantId, state: 'writing' })) return void res.status(409).json({ error: 'Claude is still writing the last ideas. Wait for them first.' });

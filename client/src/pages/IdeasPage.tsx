@@ -6,6 +6,12 @@ import { Link } from 'react-router-dom';
 import { errorText, http, usePolling } from '../lib/api';
 import { ago, count } from '../lib/format';
 
+/** The same limits as the server. A box shows its count near the limit, so nothing is cut without the owner seeing it. */
+const LIMIT = { product: 200, offer: 1500, city: 150, notes: 3000 } as const;
+function Left({ text, max }: { text: string; max: number }) {
+  return text.length > max * 0.8 ? <small className={text.length >= max ? 'text-danger' : 'muted'}>{text.length} / {max} letters{text.length >= max ? ': the rest is cut' : ''}</small> : null;
+}
+
 const LANGS: [IdeaLanguage, string][] = [['en', 'English'], ['te', 'Telugu'], ['hi', 'Hindi'], ['mixed', 'English with Telugu or Hindi words']];
 const LANG_NAME = Object.fromEntries(LANGS) as Record<IdeaLanguage, string>;
 const FORMAT_NAME: Record<AdIdea['format'], string> = { image: 'Picture', carousel: 'Carousel', video: 'Video' };
@@ -30,16 +36,16 @@ function Brief({ data, onSent }: { data: IdeasDto; onSent: () => void }) {
     <form className="panel idea-brief" onSubmit={send}>
       <h2>What should Claude write ads for?</h2>
       <div className="idea-fields">
-        <label className="wide">What are you promoting?<input className="form-control" required maxLength={120} value={brief.product} onChange={set('product')} placeholder="For example: Full Stack Java course, offline and online" /></label>
-        <label className="wide"><span>Fees, offer and facts Claude may use <small className="muted">(optional)</small></span><input className="form-control" maxLength={300} value={brief.offer} onChange={set('offer')} placeholder="For example: ₹35,000, EMI available, 4 months, new batch on 5 January" /></label>
-        <label><span>City or area <small className="muted">(optional)</small></span><input className="form-control" maxLength={60} value={brief.city} onChange={set('city')} placeholder="For example: Hyderabad, Ameerpet" /></label>
+        <label className="wide">What are you promoting?<input className="form-control" required maxLength={LIMIT.product} value={brief.product} onChange={set('product')} placeholder="For example: Full Stack Java course, offline and online" /><Left text={brief.product} max={LIMIT.product} /></label>
+        <label className="wide"><span>Fees, offer and facts Claude may use <small className="muted">(optional)</small></span><input className="form-control" maxLength={LIMIT.offer} value={brief.offer} onChange={set('offer')} placeholder="For example: ₹35,000, EMI available, 4 months, new batch on 5 January" /><Left text={brief.offer} max={LIMIT.offer} /></label>
+        <label><span>City or area <small className="muted">(optional)</small></span><input className="form-control" maxLength={LIMIT.city} value={brief.city} onChange={set('city')} placeholder="For example: Hyderabad, Ameerpet" /></label>
         <label>Language of the ads<select className="form-select" value={brief.language} onChange={set('language')}>{LANGS.map(([id, l]) => <option key={id} value={id}>{l}</option>)}</select></label>
-        <label className="wide"><span>Anything else <small className="muted">(optional)</small></span><textarea className="form-control" rows={2} maxLength={500} value={brief.notes} onChange={set('notes')} placeholder="For example: aim at final-year students; do not mention fees" /></label>
+        <label className="wide"><span>Anything else <small className="muted">(optional)</small></span><textarea className="form-control" rows={4} maxLength={LIMIT.notes} value={brief.notes} onChange={set('notes')} placeholder="For example: who the ads are for, what to stress, what to avoid" /><Left text={brief.notes} max={LIMIT.notes} /></label>
       </div>
       <p className="note">
         Claude only uses facts you give here. Where a fact would help, it leaves a gap like [batch date] for you to fill in.
         {b && <> It reads {count(b.winners)} winning competitor ads out of {count(b.competitorAds)}, and {b.ownAds ? `your ${b.ownAds} Facebook ads with the cheapest leads` : 'none of your own ads (none had 3 or more leads in the last 90 days)'}.</>}
-        {' '}It takes 1 to 3 minutes and costs about ₹10 to ₹20 on your Anthropic account.
+        {' '}It takes 1 to 3 minutes and costs about ₹15 to ₹30 on your Anthropic account.
       </p>
       {b && !b.winners && !b.ownAds && <p className="alert alert-warning mt-3 mb-0">Claude has no winning ads to learn from yet, so the ideas will be general. <Link to="/competitors">Follow competitors</Link> first for better ideas.</p>}
       {error && <p className="text-danger small mt-3 mb-0" role="alert">{error}</p>}

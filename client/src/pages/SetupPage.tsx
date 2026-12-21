@@ -155,10 +155,10 @@ export function SetupPage() {
           steps={<>
             <ol>
               <li><Out to="https://console.anthropic.com/">Open the Anthropic Console</Out> and sign in or create an account. This is separate from a claude.ai account.</li>
-              <li>Open <b>Billing</b> and add credit. $10 is enough for many sets of ideas.</li>
-              <li>Open <b>API keys</b>, click <b>Create key</b>, name it "Puppy", and copy it. It starts with sk-ant-.</li>
+              <li>Click <b>Add funds</b> at the top and add credit. $10 is enough for about 40 sets of ideas.</li>
+              <li>Open <b>Keys</b> in the menu, click <b>Create key</b>, choose <b>Somewhere else</b> if asked, name it "Puppy", and copy it. It starts with sk-ant- and is shown only once.</li>
             </ol>
-            <p className="note mb-3">Checking the key is free. Each set of 4 ideas costs about 10 to 20 rupees, and owners can ask for up to 10 sets a day.</p>
+            <p className="note mb-3">Checking the key is free. Each set of 4 ideas costs about 15 to 30 rupees, and owners can ask for up to 10 sets a day.</p>
           </>}>
           <Field name="ANTHROPIC_API_KEY" label="Anthropic API key" saved={data.groups.ai.saved} secret />
         </Group>
