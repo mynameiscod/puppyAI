@@ -11,7 +11,7 @@ import { signIn } from '../src/middleware/auth';
 import { AdMetric, Account, Alert, Connection, Crm, CrmLead, Metric, Product, Tenant, User } from '../src/models';
 import { guessStep, reached } from '@puppy/shared';
 import { ownRates, planningOf } from '../src/services/planning';
-import { crmHttp, CrmError, findRecords, flatten, isPrivate, syncCrm, toAmount, toDay, toRows } from '../src/services/crm';
+import { crmHttp, CrmError, findRecords, flatten, isPrivate, saveRows, syncCrm, toAmount, toCrmDto, toDay, toRows } from '../src/services/crm';
 import { open } from '../src/services/crypto';
 import { sendMail } from '../src/services/mail';
 import { buildBrief, checkAlerts, sendBriefIfDue } from '../src/services/performance';
@@ -314,4 +314,20 @@ test('report: verdicts from old-enough leads against a product or the average, t
   expect(again.issues.find((i: any) => i.key === 'cut')).toMatchObject({ owner: 'Ravi', due: '2026-12-24', done: true, role: 'Performance marketer' });
   const stranger = await userOf((await workspace()).tenantId);
   expect((await stranger.get('/api/performance/report').expect(200)).body.report.campaigns).toEqual([]);
+});
+
+test('a CRM lead with only an ad ID is linked to that ad\'s campaign', async () => {
+  const { tenantId, account } = await workspace();
+  await Crm.create({ tenantId, provider: 'custom_api', mapping: {}, stageMap: [] });
+  await days(tenantId, account._id, 'c9', 'Java Leads', span(0, 5, 500, 5));
+  const ad = { tenantId, accountId: account._id, campaignId: 'c9', campaignName: 'Java Leads', adsetId: 's1', date: DAY, spendMicros: 1e6, impressions: 1, clicks: 1, results: 1, syncId: 's' };
+  await AdMetric.insertMany([{ ...ad, adId: '555' }, { ...ad, adId: '556', date: addDays(DAY, -1) }]);
+  const row = (id: string, adId: string) => ({ id, created: DAY, campaign: 'meta_form', campaignId: '', adId, stage: 'New', fee: '' });
+  await saveRows(tenantId, [row('L1', '555'), row('L2', '556'), row('L3', '999'), row('L4', '')], NOW);
+  const leads = await CrmLead.find({ tenantId }).sort({ externalId: 1 }).lean();
+  expect(leads.map((l) => l.campaignId)).toEqual(['c9', 'c9', '', '']);
+  expect((await toCrmDto(tenantId)).matched).toBe(2);
+  // Read again: the campaign comes back even though the CRM row has none.
+  await saveRows(tenantId, [row('L1', '555')], NOW);
+  expect((await CrmLead.findOne({ tenantId, externalId: 'L1' }).lean())!.campaignId).toBe('c9');
 });

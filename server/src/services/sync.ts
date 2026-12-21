@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Account, AdMetric, Connection, Creative, Metric, type AccountDoc, type ConnectionDoc, type Id } from '../models';
 import { ProviderError, providers, type Tokens } from '../providers';
+import { linkAdCampaigns } from './crm';
 import { open } from './crypto';
 import { addDays, todayIn } from './dates';
 import { demoAds, demoRows, type DemoCreative } from './demo';
@@ -71,6 +72,7 @@ async function syncAds(account: AccountDoc, connection: ConnectionDoc, campaignF
       })), { ordered: false });
     }
     await AdMetric.deleteMany({ accountId: account._id, date: { $gte: from, $lte: today }, syncId: { $ne: syncId } });
+    if (data.rows.length) await linkAdCampaigns(account.tenantId);
     if (data.creatives.length) {
       await Creative.bulkWrite(data.creatives.map(({ creativeId, imageUrl, svg, ...rest }: DemoCreative) => ({
         updateOne: {

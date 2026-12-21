@@ -2,7 +2,7 @@ import dns from 'node:dns';
 import https from 'node:https';
 import net from 'node:net';
 import { guessStep, type CrmDto, type CrmMapping, type CrmRow, type CrmTestDto, type FunnelStep } from '@puppy/shared';
-import { Crm, CrmLead, Metric, type Id } from '../models';
+import { AdMetric, Crm, CrmLead, Metric, type Id } from '../models';
 import { open, seal } from './crypto';
 import { addDays, todayIn } from './dates';
 
@@ -139,7 +139,25 @@ export async function saveRows(tenantId: Id, rows: CrmRow[], now = new Date()): 
     })), { ordered: false });
   }
   await learnStages(tenantId);
+  await linkAdCampaigns(tenantId);
   return { saved: good.length, skipped: rows.length - good.length };
+}
+
+/**
+ * Many CRMs keep only the ad ID, or a source like "meta_form" in place of the campaign. A lead with an ad ID and no
+ * campaign ID gets the campaign that ad belongs to, from the ads Puppy reads. Runs after each CRM read and each ad sync,
+ * because an ad's numbers can arrive after its leads.
+ */
+export async function linkAdCampaigns(tenantId: Id): Promise<number> {
+  const adIds = (await CrmLead.distinct('adId', { tenantId, campaignId: '', adId: { $nin: ['', null] } })) as string[];
+  if (!adIds.length) return 0;
+  const pairs = await AdMetric.aggregate<{ _id: string; c: string }>([
+    { $match: { tenantId, adId: { $in: adIds } } },
+    { $group: { _id: '$adId', c: { $first: '$campaignId' } } },
+  ]);
+  if (!pairs.length) return 0;
+  const done = await CrmLead.bulkWrite(pairs.map((p) => ({ updateMany: { filter: { tenantId, adId: p._id, campaignId: '' }, update: { $set: { campaignId: p.c } } } })), { ordered: false });
+  return done.modifiedCount;
 }
 
 type StageMap = { name: string; step: FunnelStep }[];
