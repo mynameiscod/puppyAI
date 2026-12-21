@@ -56,7 +56,8 @@ async function syncAds(account: AccountDoc, connection: ConnectionDoc, from: str
   try {
     const data = account.isDemo
       ? demoAds(account.externalId, from, today, addDays(today, -1))
-      : await providers[account.network].fetchAds(readTokens(connection), account, from, today);
+      : await providers[account.network].fetchAds(readTokens(connection), account, from, today,
+        new Set(await Creative.distinct('creativeId', { accountId: account._id, imageType: { $ne: null } })));
     const syncId = randomUUID();
     if (data.rows.length) {
       await AdMetric.bulkWrite(data.rows.map(({ adId, date, ...rest }) => ({

@@ -27,8 +27,8 @@ export interface AdProvider {
   exchange(code: string): Promise<Grant>;
   listAccounts(tokens: Tokens): Promise<{ accounts: DiscoveredAccount[]; warnings: string[] }>;
   fetchDaily(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string): Promise<DailyRow[]>;
-  /** Ad sets (Google: ad groups) and ads, day by day, with what each ad looks like. */
-  fetchAds(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string): Promise<AdsData>;
+  /** Ad sets (Google: ad groups) and ads, day by day, with what each ad looks like. `have` lists creatives already saved, which need no new read. */
+  fetchAds(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string, have?: Set<string>): Promise<AdsData>;
 }
 
 export type ProblemKind = 'reconnect' | 'permission' | 'temporary' | 'rejected';

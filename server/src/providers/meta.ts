@@ -55,6 +55,7 @@ function months(from: string, to: string): [string, string][] {
 }
 
 // "lead" is Meta's own total. Adding the other lead rows would count people twice.
+const CREATIVES_PER_SYNC = 150;
 const leads = (r: any) => Number(r.actions?.find((a: any) => a.action_type === 'lead')?.value ?? 0);
 
 async function tokenCall(params: Record<string, string>): Promise<{ access_token: string; expires_in?: number }> {
@@ -119,7 +120,7 @@ export const meta: AdProvider = {
     return out;
   },
 
-  async fetchAds({ accessToken }, { externalId }, from, to) {
+  async fetchAds({ accessToken }, { externalId }, from, to, have = new Set<string>()) {
     const [ads, adsets] = await Promise.all([
       getAll(`/act_${externalId}/ads`, { fields: 'id,effective_status,creative{id}', limit: '200' }, accessToken),
       getAll(`/act_${externalId}/adsets`, { fields: 'id,effective_status', limit: '200' }, accessToken),
@@ -145,29 +146,33 @@ export const meta: AdProvider = {
         });
       }
     }
-    // Only ads that ran in this period, 50 to a request, which is Meta's limit.
-    const ids = [...new Set(rows.map((r) => r.creativeId).filter(Boolean))];
+    // A creative never changes, so each is read once: only ads that ran, and only those without a saved picture.
+    // Meta no longer accepts several ids in one request, so they go one at a time, a few at once, with a cap per sync.
+    const ids = [...new Set(rows.map((r) => r.creativeId).filter((id) => id && !have.has(id)))].slice(0, CREATIVES_PER_SYNC);
     const creatives: CreativeInfo[] = [];
-    for (let i = 0; i < ids.length; i += 50) {
-      let found: Record<string, any>;
-      try {
-        found = await get('/', {
-          ids: ids.slice(i, i + 50).join(','), fields: 'id,object_type,title,body,call_to_action_type,thumbnail_url,image_url',
-          thumbnail_width: '480', thumbnail_height: '480',
-        }, accessToken);
-      } catch (e) {
-        // A picture from a Page this login cannot see should not hide the numbers.
-        if (e instanceof ProviderError && e.kind === 'permission') continue;
-        throw e;
-      }
-      for (const c of Object.values(found)) {
+    let next = 0;
+    let refused: ProviderError | undefined;
+    const worker = async () => {
+      while (next < ids.length) {
+        const id = ids[next++]!;
+        let c: any;
+        try {
+          c = await get(`/${id}`, { fields: 'id,object_type,title,body,call_to_action_type,thumbnail_url,image_url', thumbnail_width: '480', thumbnail_height: '480' }, accessToken);
+        } catch (e) {
+          // A picture from a Page this login cannot see should not hide the numbers.
+          if (e instanceof ProviderError && (e.kind === 'permission' || e.kind === 'rejected')) { refused ??= e; continue; }
+          throw e;
+        }
         const image = c.thumbnail_url || c.image_url || null;
         creatives.push({
-          creativeId: String(c.id), kind: c.object_type === 'VIDEO' ? 'video' : image ? 'image' : 'text',
+          creativeId: String(c.id ?? id), kind: c.object_type === 'VIDEO' ? 'video' : image ? 'image' : 'text',
           title: c.title ?? '', body: c.body ?? '', cta: c.call_to_action_type ?? '', imageUrl: image,
         });
       }
-    }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    // One odd creative is skipped. Meta refusing every one means something changed, and that should be seen.
+    if (refused && !creatives.length) throw refused;
     return { rows, creatives };
   },
 };

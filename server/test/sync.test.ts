@@ -150,15 +150,17 @@ const jpeg = () => new Response(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), 
 
 test('reads ad sets and ads, keeps each picture, and adds up to the same totals', async () => {
   const a = await account({ lastSyncedAt: new Date() });
-  stubFetch([
+  const routes: [string, unknown][] = [
     ['/campaigns', { data: [{ id: 'c1', effective_status: 'ACTIVE' }] }],
     ['level=campaign', { data: [insight(day(1), '150')] }],
     ['/ads?', { data: [{ id: 'a1', effective_status: 'ACTIVE', creative: { id: 'k1' } }, { id: 'a2', effective_status: 'PAUSED', creative: { id: 'k2' } }] }],
     ['/adsets?', { data: [{ id: 's1', effective_status: 'ACTIVE' }] }],
     ['level=ad&', { data: [adInsight(day(1), 'a1', 's1', '100', '2'), adInsight(day(1), 'a2', 's1', '50', '1')] }],
-    ['ids=k1,k2', { k1: { id: 'k1', object_type: 'PHOTO', thumbnail_url: 'https://scontent.xx.fbcdn.net/k1.jpg', title: 'Join now' }, k2: { id: 'k2', object_type: 'VIDEO', thumbnail_url: 'https://evil.example.com/k2.jpg' } }],
+    ['/k1?', { id: 'k1', object_type: 'PHOTO', thumbnail_url: 'https://scontent.xx.fbcdn.net/k1.jpg', title: 'Join now' }],
+    ['/k2?', { id: 'k2', object_type: 'VIDEO', thumbnail_url: 'https://evil.example.com/k2.jpg' }],
     ['fbcdn.net/k1.jpg', jpeg()],
-  ]);
+  ];
+  stubFetch(routes);
   await syncAccount(String(a._id));
   expect((await Account.findById(a._id))!.adsError).toBeNull();
   expect(await AdMetric.countDocuments()).toBe(2);
@@ -172,6 +174,12 @@ test('reads ad sets and ads, keeps each picture, and adds up to the same totals'
   expect(d.adsets).toMatchObject([{ name: 'Set s1', ads: 2, spend: 150, results: 3, running: true, images: [`/api/ad-images/${saved!._id}`] }]);
   expect(d.ads.map((x) => [x.name, x.running, x.kind, x.costPerResult, x.title])).toEqual([['Ad a1', true, 'image', 50, 'Join now'], ['Ad a2', false, 'video', 50, '']]);
   expect(d.ads[0]!.campaignKey).toBe((await buildDashboard(tenantId, 7)).campaigns[0]!.key);
+  // The next sync asks only for the creative that still has no picture.
+  jest.restoreAllMocks();
+  const asked = stubFetch(routes);
+  await syncAccount(String(a._id));
+  const urls = asked.mock.calls.map(([u]) => decodeURIComponent(String(u)));
+  expect([urls.some((u) => u.includes('/k1?')), urls.some((u) => u.includes('/k2?'))]).toEqual([false, true]);
 });
 
 test('when ad details fail, campaign numbers still update and the reason is shown', async () => {
