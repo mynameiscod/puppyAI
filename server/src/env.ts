@@ -19,6 +19,8 @@ export const env = {
   tokenKey: required('TOKEN_KEY'),
   metaVersion: process.env.META_API_VERSION || 'v27.0',
   googleVersion: process.env.GOOGLE_ADS_API_VERSION || 'v26',
+  /** Copies of competitor pictures and videos. On the live server this is a volume that survives updates. */
+  mediaDir: process.env.MEDIA_DIR || (process.env.NODE_ENV === 'production' ? '/app/media' : '../media'),
   key: (name: string) => savedKeys.get(name) ?? process.env[name]?.trim() ?? '',
 };
 

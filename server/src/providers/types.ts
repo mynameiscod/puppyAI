@@ -40,11 +40,11 @@ export class ProviderError extends Error {
   constructor(public kind: ProblemKind, message: string) { super(message); this.name = 'ProviderError'; }
 }
 
-export async function request(network: string, url: string, init: RequestInit = {}): Promise<{ status: number; body: any }> {
+export async function request(network: string, url: string, init: RequestInit = {}, timeoutMs = 60_000): Promise<{ status: number; body: any }> {
   let res: Response;
   let body: any;
   try {
-    res = await fetch(url, { ...init, signal: AbortSignal.timeout(60_000) });
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     body = await res.json().catch(() => null);
   } catch {
     throw new ProviderError('temporary', `${network} could not be reached.`);

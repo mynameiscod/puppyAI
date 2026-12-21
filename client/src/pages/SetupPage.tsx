@@ -1,5 +1,5 @@
 import type { SetupDto, SetupGroup } from '@puppy/shared';
-import { Check, Copy, Eye, EyeOff, Mail } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Mail, Telescope } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Button, Form } from 'react-bootstrap';
 import { Logo } from '../components/Logo';
@@ -138,6 +138,17 @@ export function SetupPage() {
           done="It works. We sent a test email to you. Check your spam folder if you do not see it." button="Send a test and save"
           steps={<p className="muted">Choose the mailbox that Puppy sends from. We send you a test email, and save only if it goes through.</p>}>
           <EmailFields saved={data.groups.email.saved} />
+        </Group>
+        <Group id="research" title="Competitor search" purpose="Finds competitor ads on Facebook, Instagram and Google" icon={<span className="mail-icon"><Telescope size={24} aria-hidden /></span>} ready={data.groups.research.ready} onSaved={reload}
+          done="SearchAPI.io accepted the key. Open Competitors to follow keywords and competitors."
+          steps={<>
+            <ol>
+              <li><Out to="https://www.searchapi.io/">Open SearchAPI.io</Out> and create an account. It includes 100 free searches. The Developer plan costs $40 a month for 10,000 searches.</li>
+              <li>Open your <b>Dashboard</b> there and copy your <b>API key</b>.</li>
+            </ol>
+            <p className="note mb-3">Checking the key uses one search. Each competitor or keyword uses up to 3 searches a night.</p>
+          </>}>
+          <Field name="SEARCHAPI_KEY" label="SearchAPI.io key" saved={data.groups.research.saved} secret />
         </Group>
         <p className="muted small mt-4">Keys are stored encrypted. Saved secrets are never shown again, not even to you.</p>
       </>}

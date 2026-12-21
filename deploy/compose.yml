@@ -8,6 +8,8 @@ x-app: &app
     API_PORT: "4100"
     MONGO_URL: mongodb://puppy:${MONGO_PASSWORD}@mongo:27017/puppyads?authSource=admin
     REDIS_URL: redis://redis:6379
+  # Both slots share it, so copies survive a switch from blue to green.
+  volumes: ["media:/app/media"]
   init: true
   restart: unless-stopped
   stop_grace_period: 60s
@@ -63,3 +65,4 @@ services:
 volumes:
   mongo:
   redis:
+  media:

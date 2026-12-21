@@ -115,6 +115,50 @@ const creativeSchema = new Schema({
 }, { timestamps: true });
 creativeSchema.index({ accountId: 1, creativeId: 1 }, { unique: true });
 
+const watchSchema = new Schema({
+  tenantId,
+  kind: { type: String, enum: ['keyword', 'meta_page', 'google_advertiser'], required: true },
+  value: { type: String, required: true },
+  label: { type: String, default: '' },
+  mediaType: { type: String, enum: ['all', 'video', 'image'], default: 'all' },
+  languages: { type: [String], default: [] },
+  lastRunAt: { type: Date, default: null },
+  lastError: { type: String, default: null },
+  adsFound: { type: Number, default: 0 },
+}, { timestamps: true });
+watchSchema.index({ tenantId: 1, kind: 1, value: 1, mediaType: 1 }, { unique: true });
+
+const mediaSchema = new Schema({ kind: { type: String, enum: ['image', 'video'] }, file: String, type: String, size: Number }, { _id: false });
+const competitorAdSchema = new Schema({
+  tenantId,
+  source: { type: String, enum: ['meta', 'google'], required: true },
+  externalId: { type: String, required: true },
+  advertiser: { type: String, default: '' },
+  advertiserId: { type: String, default: '' },
+  format: { type: String, enum: ['video', 'image', 'carousel', 'text'], default: 'text' },
+  body: { type: String, default: '' },
+  title: { type: String, default: '' },
+  cta: { type: String, default: '' },
+  link: { type: String, default: '' },
+  startDate: { type: Date, default: null },
+  endDate: { type: Date, default: null },
+  active: { type: Boolean, default: false },
+  versions: { type: Number, default: 1 },
+  platforms: { type: [String], default: [] },
+  language: { type: String, default: 'en' },
+  cities: { type: [String], default: [] },
+  sourceLink: { type: String, default: null },
+  // Links from the network expire within days, so the files are copied once and kept.
+  mediaUrls: { type: [{ kind: String, url: String, _id: false }], default: [] },
+  media: { type: [mediaSchema], default: [] },
+  mediaTriedAt: { type: Date, default: null },
+  watchIds: { type: [Schema.Types.ObjectId], default: [] },
+  firstSeenAt: { type: Date, required: true },
+  lastSeenAt: { type: Date, required: true },
+});
+competitorAdSchema.index({ tenantId: 1, source: 1, externalId: 1 }, { unique: true });
+competitorAdSchema.index({ tenantId: 1, lastSeenAt: -1 });
+
 const oauthStateSchema = new Schema({
   _id: { type: String },
   tenantId, userId: { type: Schema.Types.ObjectId, required: true },
@@ -148,6 +192,8 @@ export const Account = model('AdAccount', accountSchema);
 export const Metric = model('MetricDaily', metricSchema);
 export const AdMetric = model('AdMetricDaily', adMetricSchema);
 export const Creative = model('Creative', creativeSchema);
+export const Watch = model('CompetitorWatch', watchSchema);
+export const CompetitorAd = model('CompetitorAd', competitorAdSchema);
 export const OAuthState = model('OAuthState', oauthStateSchema);
 export const EmailToken = model('EmailToken', emailTokenSchema);
 export const Setting = model('Setting', settingSchema);
@@ -159,5 +205,7 @@ export type UserDoc = HydratedDocument<InferSchemaType<typeof userSchema>>;
 export type EmailTokenDoc = HydratedDocument<InferSchemaType<typeof emailTokenSchema>>;
 export type OAuthStateDoc = HydratedDocument<InferSchemaType<typeof oauthStateSchema>>;
 export type Id = Types.ObjectId;
+export type WatchDoc = HydratedDocument<InferSchemaType<typeof watchSchema>>;
+export type CompetitorAdDoc = HydratedDocument<InferSchemaType<typeof competitorAdSchema>>;
 
 export const logActivity = (tenant: Id, actor: string, text: string) => Activity.create({ tenantId: tenant, actor, text });

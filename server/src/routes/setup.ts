@@ -73,6 +73,19 @@ const GROUPS: Record<SetupGroup, Group> = {
       }
     },
   },
+  research: {
+    name: 'Competitor search',
+    fields: { SEARCHAPI_KEY: { label: 'SearchAPI.io key', secret: true, shape: /^[\w-]{16,100}$/, hint: 'Copy it from your SearchAPI.io dashboard.' } },
+    ready: () => !!env.key('SEARCHAPI_KEY'),
+    async check(key) {
+      // One small search, which uses one of the plan's searches.
+      const { status } = await request('SearchAPI.io', `https://www.searchapi.io/api/v1/search?${new URLSearchParams({ engine: 'meta_ad_library_page_search', q: 'coding course', country: 'IN' })}`,
+        { headers: { Authorization: `Bearer ${key('SEARCHAPI_KEY')}` } }, 100_000);
+      if (status === 401 || status === 403) throw new NotAccepted('SearchAPI.io did not accept this key. Copy it again from your SearchAPI.io dashboard.');
+      if (status === 429) throw new NotAccepted('The key works, but its searches for this hour are used up. Try saving again in an hour.');
+      if (status >= 400) throw new NotAccepted('SearchAPI.io did not answer as expected. Try again in a minute.');
+    },
+  },
 };
 
 /** The page works with a plain address. Emails carry the product name in front of it. */

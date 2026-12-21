@@ -9,6 +9,7 @@ process.env.META_APP_SECRET = 'meta-secret';
 process.env.GOOGLE_CLIENT_ID = 'google-client';
 process.env.GOOGLE_CLIENT_SECRET = 'google-secret';
 process.env.GOOGLE_ADS_DEVELOPER_TOKEN = 'dev-token';
+process.env.MEDIA_DIR = os.tmpdir() + `/puppy-test-media-${process.pid}`;
 
 let mongo: MongoMemoryServer;
 export async function startDb() {

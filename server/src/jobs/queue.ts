@@ -1,7 +1,9 @@
 import { Queue, UnrecoverableError, Worker, type ConnectionOptions } from 'bullmq';
+import { Types } from 'mongoose';
 import { env } from '../env';
-import { Account, type Id } from '../models';
+import { Account, Watch, type Id } from '../models';
 import { ProviderError } from '../providers';
+import { runCompetitors } from '../services/competitors';
 import { syncAccount } from '../services/sync';
 
 const url = new URL(env.redisUrl);
@@ -31,10 +33,23 @@ export async function queueSync(accountIds: Id[]): Promise<void> {
   })));
 }
 
+export async function queueCompetitors(tenantId: Id): Promise<void> {
+  // One run per workspace at a time. A second request while it waits is a no-op.
+  await getQueue().add('competitors', { tenantId: String(tenantId) }, { jobId: `competitors-${tenantId}`, attempts: 2, backoff: { type: 'fixed', delay: 600_000 }, removeOnComplete: true, removeOnFail: true });
+}
+
 export async function startWorker(): Promise<() => Promise<void>> {
   const worker = new Worker('ad-sync', async (job) => {
     if (job.name === 'hourly') {
       await queueSync((await Account.find({}).select('_id')).map((a) => a._id));
+      return;
+    }
+    if (job.name === 'daily-competitors') {
+      for (const tenantId of await Watch.distinct('tenantId')) await queueCompetitors(tenantId);
+      return;
+    }
+    if (job.name === 'competitors') {
+      await runCompetitors(new Types.ObjectId(String(job.data.tenantId)));
       return;
     }
     try {
@@ -46,6 +61,8 @@ export async function startWorker(): Promise<() => Promise<void>> {
   }, { connection, concurrency: 3 });
   worker.on('failed', (job, e) => console.warn(`[sync] ${job?.id} failed: ${e.message}`));
   worker.on('error', (e) => console.error(`[sync] worker: ${e.message}`));
+  // 02:15 in India, when nobody is looking and the hourly sync is quiet.
+  await getQueue().upsertJobScheduler('daily-competitors', { pattern: '45 20 * * *' }, { name: 'daily-competitors', opts: { removeOnComplete: true, removeOnFail: true } });
   await getQueue().upsertJobScheduler('hourly-sync', { pattern: '7 * * * *' }, { name: 'hourly', opts: { removeOnComplete: true, removeOnFail: true } });
   return async () => { await worker.close(); await queue?.close(); };
 }

@@ -21,6 +21,8 @@ WORKDIR /app
 COPY --from=deps /app ./
 COPY --from=build /app/server/dist server/dist
 COPY --from=build /app/client/dist client/dist
+# Owned by the app user, so the volume mounted here is writable.
+RUN mkdir -p /app/media && chown node:node /app/media
 WORKDIR /app/server
 USER node
 EXPOSE 4100

@@ -7,7 +7,7 @@ export interface SessionUser { id: string; name: string; email: string; role: Ro
   /** Runs this Puppy installation. Not the same as owning a workspace. */
   platformAdmin: boolean }
 
-export type SetupGroup = LiveNetwork | 'email';
+export type SetupGroup = LiveNetwork | 'email' | 'research';
 export interface SetupDto {
   /** Secrets are never sent back: `true` only says that one is saved. */
   groups: Record<SetupGroup, { ready: boolean; saved: Record<string, string | true> }>;
@@ -113,6 +113,34 @@ export interface AdsDto {
   /** Accounts whose ad details could not be read, with the reason. */
   problems: { account: string; message: string }[];
   syncing: boolean;
+}
+
+export type WatchKind = 'keyword' | 'meta_page' | 'google_advertiser';
+export type MediaFilter = 'all' | 'video' | 'image';
+/** Something Puppy looks for every day: a keyword, a competitor's Facebook page or a Google advertiser. */
+export interface WatchDto {
+  id: string; kind: WatchKind; value: string; label: string; mediaType: MediaFilter; languages: string[];
+  lastRunAt: string | null; lastError: string | null; adsFound: number;
+}
+export interface FoundPage { id: string; name: string; detail: string; image: string | null }
+export interface CompetitorAdDto {
+  id: string; source: LiveNetwork; advertiser: string; advertiserId: string;
+  format: 'video' | 'image' | 'carousel' | 'text';
+  body: string; title: string; cta: string; link: string;
+  startDate: string | null; endDate: string | null; active: boolean;
+  /** From the first day it ran to its last day, or to today if it still runs. */
+  daysRunning: number | null;
+  /** How many versions the advertiser runs of this same ad (Meta groups them). */
+  versions: number; platforms: string[];
+  language: 'en' | 'te' | 'hi' | 'other'; cities: string[];
+  video: string | null; image: string | null;
+  /** The network's own page for the ad, for when no copy could be kept. */
+  sourceLink: string | null;
+  watches: string[]; firstSeenAt: string; lastSeenAt: string;
+}
+export interface CompetitorsDto {
+  ready: boolean; canRun: boolean; running: boolean;
+  watches: WatchDto[]; ads: CompetitorAdDto[];
 }
 
 export interface ActivityDto { id: string; at: string; actor: string; text: string }
