@@ -52,8 +52,10 @@ export async function syncAccount(accountId: string): Promise<void> {
 }
 
 /** Returns a message to show when ad details could not be read. Campaign numbers are already saved by then. */
-async function syncAds(account: AccountDoc, connection: ConnectionDoc, from: string, today: string): Promise<string | null> {
+async function syncAds(account: AccountDoc, connection: ConnectionDoc, campaignFrom: string, today: string): Promise<string | null> {
   try {
+    // An account read before ads were read too gets its full history of ads the first time.
+    const from = (await AdMetric.exists({ accountId: account._id })) ? campaignFrom : addDays(today, -FIRST_SYNC_DAYS);
     const data = account.isDemo
       ? demoAds(account.externalId, from, today, addDays(today, -1))
       : await providers[account.network].fetchAds(readTokens(connection), account, from, today,

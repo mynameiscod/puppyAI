@@ -160,8 +160,11 @@ test('reads ad sets and ads, keeps each picture, and adds up to the same totals'
     ['/k2?', { id: 'k2', object_type: 'VIDEO', thumbnail_url: 'https://evil.example.com/k2.jpg' }],
     ['fbcdn.net/k1.jpg', jpeg()],
   ];
-  stubFetch(routes);
+  const first = stubFetch(routes);
   await syncAccount(String(a._id));
+  // Read before, so campaigns get the usual 28 days. Ads were never read, so they get 90.
+  const since = (level: string) => first.mock.calls.map(([u]) => decodeURIComponent(String(u))).filter((u) => u.includes(`level=${level}&`)).map((u) => /"since":"([\d-]+)"/.exec(u)![1]).sort()[0];
+  expect([since('campaign'), since('ad')]).toEqual([day(28), day(90)]);
   expect((await Account.findById(a._id))!.adsError).toBeNull();
   expect(await AdMetric.countDocuments()).toBe(2);
   const saved = await Creative.findOne({ creativeId: 'k1' }).select('+image');
