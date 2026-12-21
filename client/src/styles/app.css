@@ -532,3 +532,61 @@ fieldset legend { font-size: 1rem; font-weight: 650; margin-bottom: 8px; }
 .rate-table tfoot :is(th, td) { font-weight: 650; border-top: 2px solid var(--line); padding: 11px 10px; }
 .rate-table tfoot th { padding-left: 0; }
 .rate-input { width: 118px; margin-left: auto; flex-wrap: nowrap; }
+/* Performance report */
+.perf-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: -6px 0 22px; }
+.perf-tabs a { padding: 9px 16px; font-weight: 600; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.perf-tabs a:hover { color: var(--ink); }
+.perf-tabs a.active { color: var(--ink); border-bottom-color: var(--win); }
+.report-window { margin: 0; color: var(--muted); }
+.report-window b { color: var(--ink); font-weight: 600; }
+.pill.bad { background: color-mix(in srgb, var(--bad) 16%, var(--panel)); color: var(--bad); }
+.pill.verdict { display: inline-flex; align-items: center; gap: 5px; }
+.pill.verdict.increase { background: var(--good-bg); color: var(--good); }
+.pill.verdict.keep { background: var(--quiet-bg); color: var(--ink); }
+.pill.verdict.fix { background: var(--warn-bg); color: var(--warn); }
+.pill.verdict.cut { background: color-mix(in srgb, var(--bad) 16%, var(--panel)); color: var(--bad); }
+.pill.verdict.wait { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+.verdict-tally { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-weight: 600; }
+.report-table tbody th { color: var(--ink); font-size: 0.95rem; font-weight: 500; white-space: normal; min-width: 200px; }
+.report-table tbody tr:first-child :is(th, td) { border-top: 1px solid var(--line); }
+.report-table tr.advice td { border-top: 0; padding-top: 0; padding-bottom: 14px; white-space: normal; }
+.report-table tr.advice td { display: table-cell; }
+.report-table tr.advice td > span:last-child { margin-left: 10px; }
+.issues { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.issue { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--warn-bg); }
+.issue > svg { color: var(--warn); margin-top: 2px; }
+.issue p { margin: 4px 0 0; }
+.issue.done { background: var(--quiet-bg); }
+.issue.done b { text-decoration: line-through; }
+.issue.done > svg { color: var(--muted); }
+.issue-own { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; margin-top: 10px; }
+.issue-own label { display: grid; gap: 3px; font-size: 0.85rem; font-weight: 500; }
+.issue-own label.check { display: inline-flex; padding-bottom: 6px; }
+.issue-own input:not([type=checkbox]) { min-width: 180px; background: var(--panel); }
+.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; }
+.steps li { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(120px, 1.3fr) auto; gap: 6px 14px; align-items: center; }
+.step-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 500; }
+.step-label .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; padding: 2px 8px; }
+.step-bar { position: relative; height: 12px; border-radius: 99px; background: var(--quiet-bg); }
+.step-fill { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--win); }
+.weakest .step-fill { background: var(--warn); }
+.step-target { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--ink); }
+.step-num { text-align: right; white-space: nowrap; }
+.step-num small { display: block; }
+.step-fix { grid-column: 1 / -1; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--warn); }
+@media (max-width: 560px) { .steps li { grid-template-columns: minmax(0, 1fr) auto; } .step-bar { grid-column: 1 / -1; grid-row: 2; } .issue-own input:not([type=checkbox]) { min-width: 0; width: 150px; } }
+.report-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 18px; align-items: start; }
+.report-two > * { min-width: 0; }
+@media (max-width: 1300px) { .report-two { grid-template-columns: minmax(0, 1fr); } }
+/* On phones each campaign is a card: name, numbers in two columns, then the advice. */
+@media (max-width: 700px) {
+  .report-table, .report-table tbody, .report-table tr, .report-table th, .report-table td { display: block; }
+  .report-table thead { display: none; }
+  .report-table tbody { padding: 12px 0; border-top: 1px solid var(--line); }
+  .report-table tbody tr:first-child { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 14px; }
+  .report-table tbody tr:first-child th { grid-column: 1 / -1; min-width: 0; padding: 0 0 6px; border: 0; }
+  .report-table tbody tr:first-child td { border: 0; padding: 2px 0; display: flex; justify-content: space-between; gap: 6px; font-size: 0.88rem; }
+  .report-table tbody tr:first-child td::before { content: attr(data-label); color: var(--muted); }
+  .report-table tr.advice td { padding: 10px 0 0; }
+  .report-table tr.advice td > span:last-child { display: block; margin: 8px 0 0; }
+}

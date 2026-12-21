@@ -3,13 +3,14 @@ import { body, param, validationResult } from 'express-validator';
 import { CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS, RATE_STEPS, type CrmRow, type PerformanceDto, type PerformanceSettings, type PlanningSettings } from '@puppy/shared';
 import { queueCrm } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
-import { Alert, Crm, CrmLead, logActivity, Product, Tenant } from '../models';
+import { Alert, Crm, CrmLead, IssueNote, logActivity, Product, Tenant } from '../models';
 import { CrmError, saveRows, sealToken, testCrm, toCrmDto, tokenContext } from '../services/crm';
 import { open } from '../services/crypto';
 import { pickAccounts } from '../services/dashboard';
 import { mailReady } from '../services/mail';
 import { buildBrief, settingsOf, toAlertDto } from '../services/performance';
 import { buildPlanning, toProductDto } from '../services/planning';
+import { buildReport } from '../services/report';
 
 export const performance = Router();
 const me = (req: Request) => req.session as Session;
@@ -56,6 +57,22 @@ performance.put('/performance/settings', requireOwner,
     await Tenant.updateOne({ _id: tenantId }, { performance: next });
     await logActivity(tenantId, name, 'Changed the performance alerts and budget settings');
     res.json(next);
+  });
+
+performance.get('/performance/report', async (req, res) => {
+  res.json({ report: await buildReport(me(req).tenantId) });
+});
+
+performance.put('/performance/report/issues/:key', requireOwner,
+  param('key').matches(/^[a-z][a-zA-Z:-]{1,59}$/), body('owner').isString().isLength({ max: 80 }),
+  body('due').custom((v) => v === null || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))), body('done').isBoolean(),
+  async (req: Request, res: Response) => {
+    if (bad(req, res, 'Check the owner and the date.')) return;
+    const { tenantId, name } = me(req);
+    const note = { owner: String(req.body.owner).trim(), due: req.body.due, done: req.body.done };
+    await IssueNote.updateOne({ tenantId, key: req.params.key }, note, { upsert: true });
+    if (req.body.done) await logActivity(tenantId, name, `Marked a report issue done (${req.params.key})`);
+    res.json(note);
   });
 
 performance.get('/performance/planning', async (req, res) => {

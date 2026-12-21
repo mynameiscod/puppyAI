@@ -244,6 +244,16 @@ const productSchema = new Schema({
   campaigns: { type: [{ id: String, name: String, _id: false }], default: [] },
 }, { timestamps: true });
 
+// Who owns an issue in the report, by when, and whether it is done. The issue itself is worked out each time.
+const issueNoteSchema = new Schema({
+  tenantId,
+  key: { type: String, required: true },
+  owner: { type: String, default: '' },
+  due: { type: String, default: null },
+  done: { type: Boolean, default: false },
+}, { timestamps: true });
+issueNoteSchema.index({ tenantId: 1, key: 1 }, { unique: true });
+
 const oauthStateSchema = new Schema({
   _id: { type: String },
   tenantId, userId: { type: Schema.Types.ObjectId, required: true },
@@ -284,6 +294,7 @@ export const Alert = model('Alert', alertSchema);
 export const Crm = model('CrmConnection', crmSchema);
 export const CrmLead = model('CrmLead', crmLeadSchema);
 export const Product = model('Product', productSchema);
+export const IssueNote = model('IssueNote', issueNoteSchema);
 export const OAuthState = model('OAuthState', oauthStateSchema);
 export const EmailToken = model('EmailToken', emailTokenSchema);
 export const Setting = model('Setting', settingSchema);

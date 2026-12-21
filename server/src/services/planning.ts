@@ -1,6 +1,6 @@
 import {
-  DEFAULT_PLANNING, MIN_OWN_LEADS, affordablePerAdmission, guessStep, reached,
-  type FunnelRates, type OwnRates, type PlanningDto, type PlanningSettings, type ProductDto,
+  DEFAULT_PLANNING, ESTIMATE_RATES, MIN_OWN_LEADS, RATE_STEPS, affordablePerAdmission, guessStep, reached,
+  type FunnelRates, type OwnRates, type RateSource, type PlanningDto, type PlanningSettings, type ProductDto,
 } from '@puppy/shared';
 import { CrmLead, Metric, Product, type Id } from '../models';
 import { campaignKey, stageSteps } from './crm';
@@ -80,4 +80,16 @@ export async function buildPlanning(tenantId: Id, now = new Date()): Promise<Pla
     products: products.map(toProductDto),
     campaigns: campaigns.map((c) => ({ id: c._id.c, name: c.name || 'Unnamed campaign', network: network.get(String(c._id.a)) ?? 'meta' })),
   };
+}
+
+/**
+ * The rates plans and the report use. Own data only when there is enough of it; a missing own step falls back to the typed one.
+ * The source says which was used, so every number can be labelled.
+ */
+export function usedRates(settings: PlanningSettings, own: OwnRates | null): { used: FunnelRates; source: RateSource } {
+  if (settings.rateSource === 'estimate') return { used: { ...ESTIMATE_RATES }, source: 'estimate' };
+  if (settings.rateSource === 'own' && own?.enough) {
+    return { used: Object.fromEntries(RATE_STEPS.map((r) => [r.id, own.rates[r.id] || settings.rates[r.id]])) as unknown as FunnelRates, source: 'own' };
+  }
+  return { used: { ...settings.rates }, source: 'typed' };
 }

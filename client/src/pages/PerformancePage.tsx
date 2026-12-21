@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
 import { Logo } from '../components/Logo';
+import { PerfTabs } from '../components/PerfTabs';
 import { errorText, http, useApi } from '../lib/api';
 import { count, money, shortDate } from '../lib/format';
 
@@ -144,6 +145,7 @@ export function PerformancePage({ owner }: { owner: boolean }) {
         <div><h1>Performance</h1><p className="muted">Puppy checks your ads every hour, like a performance marketer would, and tells you what needs attention. It changes nothing in your ad accounts.</p></div>
         {owner && <div className="controls"><Link className="btn btn-outline-secondary" to="/performance/settings"><Settings2 size={16} aria-hidden /> Settings and CRM</Link></div>}
       </header>
+      <PerfTabs />
       {d.mode === 'demo' && <p className="alert alert-info">These are sample numbers. Connect your ad accounts to see your own.</p>}
       {!b ? (
         <div className="panel empty"><p>Connect an ad account to get your daily brief.</p><Link className="btn btn-primary" to="/networks">Connect ad accounts</Link></div>

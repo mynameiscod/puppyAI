@@ -260,3 +260,51 @@ test('planning: own funnel rates from old-enough ad leads, settings checked, pro
   await owner.delete(`/api/performance/products/${made.id}`).expect(200);
   expect(await Product.countDocuments({ tenantId })).toBe(0);
 });
+
+test('report: verdicts from old-enough leads against a product or the average, the weakest step, issues with owners', async () => {
+  const { tenantId, account } = await workspace();
+  const owner = await userOf(tenantId), viewer = await userOf(tenantId, 'viewer');
+  // Judged window ends 21 days before yesterday (29 Nov); the last 7 days give the daily budget.
+  await days(tenantId, account._id, 'c1', 'Alpha', [...span(22, 61, 1000, 10), ...span(0, 6, 1000, 10)]);
+  await days(tenantId, account._id, 'c2', 'Beta', [...span(22, 61, 2000, 5), ...span(0, 6, 2000, 5)]);
+  await days(tenantId, account._id, 'c3', 'Gamma', span(22, 61, 500, 3));
+  await days(tenantId, account._id, 'c4', 'Delta', span(22, 26, 100, 1));
+
+  const noCrm = (await viewer.get('/api/performance/report').expect(200)).body.report;
+  expect(noCrm.crmConnected).toBe(false);
+  expect(noCrm.campaigns.every((c: any) => c.verdict === 'wait')).toBe(true);
+  expect(noCrm.issues[0].key).toBe('no-crm');
+
+  await Crm.create({ tenantId, provider: 'csv', stageMap: [] });
+  let n = 0;
+  const leads = (campaign: string, stages: [string, number][], back = 30) => stages.flatMap(([stage, k]) => Array.from({ length: k }, () => ({ tenantId, externalId: `L${n++}`, created: addDays(DAY, -back), campaign, campaignKey: campaign.toLowerCase(), stage, fee: stage === 'Admitted' ? 65000 : null, syncedAt: NOW })));
+  await CrmLead.insertMany([
+    ...leads('Alpha', [['Admitted', 5], ['Demo Done', 10], ['Interested', 25]]),
+    ...leads('Beta', [['Admitted', 3], ['Interested', 27]]),
+    ...leads('Gamma', [['Interested', 5]]),
+    ...leads('Delta', [['Interested', 2]]),
+    ...leads('Alpha', [['Admitted', 4]], 5), // too new to judge
+  ]);
+  await Product.create({ tenantId, name: 'FDE course', fee: 65000, deliveryCost: 20000, otherCost: 5000, profitWanted: 20000, campaigns: [{ id: 'c1', name: 'Alpha' }] });
+
+  const r = (await viewer.get('/api/performance/report').expect(200)).body.report;
+  expect(r).toMatchObject({ from: '2026-09-01', to: '2026-11-29', lagDays: 21, crmConnected: true });
+  const by = Object.fromEntries(r.campaigns.map((c: any) => [c.name, c]));
+  expect(by.Alpha).toMatchObject({ verdict: 'increase', spend: 40000, costPerAdmission: 8000, dailySpend: 1000, newDaily: 1200, product: 'FDE course', target: { value: 20000, basis: 'admission', from: 'product' }, crm: { leads: 40, joined: 5, fees: 325000 } });
+  // Beta has no product: 26,667 per admission against the average of 15,000.
+  expect(by.Beta).toMatchObject({ verdict: 'cut', newDaily: 1000, target: { value: 15000, from: 'average' } });
+  expect(by.Gamma).toMatchObject({ verdict: 'fix' });
+  expect(by.Gamma.reason).toMatch(/120 leads in the ad network but only 5 in the CRM/);
+  expect(by.Delta.verdict).toBe('wait');
+  expect(r.funnel.steps.find((s: any) => s.weakest).id).toBe('intake');
+  expect(r.accounts).toEqual([expect.objectContaining({ name: 'Main account', spend: 140500, joined: 8 })]);
+  expect(r.issues.map((i: any) => i.key)).toEqual(['step:intake', 'cut']);
+
+  await viewer.put('/api/performance/report/issues/cut').send({ owner: 'Ravi', due: '2026-12-24', done: false }).expect(403);
+  await owner.put('/api/performance/report/issues/cut').send({ owner: 'Ravi', due: 'soon', done: false }).expect(400);
+  await owner.put('/api/performance/report/issues/cut').send({ owner: 'Ravi', due: '2026-12-24', done: true }).expect(200);
+  const again = (await viewer.get('/api/performance/report').expect(200)).body.report;
+  expect(again.issues.find((i: any) => i.key === 'cut')).toMatchObject({ owner: 'Ravi', due: '2026-12-24', done: true, role: 'Performance marketer' });
+  const stranger = await userOf((await workspace()).tenantId);
+  expect((await stranger.get('/api/performance/report').expect(200)).body.report.campaigns).toEqual([]);
+});

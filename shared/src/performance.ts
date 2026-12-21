@@ -198,3 +198,50 @@ export interface PlanningDto {
   campaigns: { id: string; name: string; network: 'meta' | 'google' }[];
   currency: string;
 }
+
+/** The report's call on a campaign. Advice only: nothing changes in the ad account. */
+export type Verdict = 'increase' | 'keep' | 'fix' | 'cut' | 'wait';
+export const VERDICTS: Record<Verdict, { label: string; hint: string }> = {
+  increase: { label: 'Increase', hint: 'Brings admissions or serious leads well under what you can afford' },
+  keep: { label: 'Keep', hint: 'Close to what you can afford' },
+  fix: { label: 'Fix', hint: 'Costs more than it should, or a step after the lead is weak' },
+  cut: { label: 'Cut', hint: 'Costs far more than you can afford' },
+  wait: { label: 'Wait', hint: 'Too few old-enough leads to judge yet' },
+};
+/** A step between a lead and a paid admission, with the rate the client's plans expect. */
+export type ReportStepId = 'intake' | keyof FunnelRates;
+export interface ReportStep { id: ReportStepId; label: string; from: number; to: number; rate: number | null; target: number | null; weakest: boolean; fix: string }
+export interface ReportCampaign {
+  key: string; name: string; network: 'meta' | 'google'; account: string; running: boolean;
+  spend: number; platformLeads: number; dailySpend: number;
+  crm: { leads: number; qualified: number; demoBooked: number; demoAttended: number; joined: number; fees: number };
+  costPerLead: number | null; costPerQualified: number | null; costPerAdmission: number | null;
+  product: string | null;
+  /** What the verdict compared against: an admission or a qualified lead, from a product's numbers or the client's own average. */
+  target: { value: number; basis: 'admission' | 'qualified'; from: 'product' | 'average' } | null;
+  verdict: Verdict; reason: string; suggestion: string;
+  /** A suggested new daily budget, only for Increase and Cut. */
+  newDaily: number | null;
+}
+export interface ReportAccount { id: string; name: string; network: 'meta' | 'google'; spend: number; platformLeads: number; costPerLead: number | null; leads: number; qualified: number; joined: number; costPerAdmission: number | null }
+export type IssueOwner = 'Founder' | 'Performance marketer' | 'Sales manager' | 'Counselors' | 'Engineering';
+export interface ReportIssue {
+  key: string; title: string; detail: string; action: string;
+  /** Who usually owns this, from the playbook. The person typed in below wins. */
+  role: IssueOwner;
+  owner: string; due: string | null; done: boolean;
+}
+export interface ReportDto {
+  currency: string; day: string;
+  /** Leads created in this window are judged: old enough to have moved. Spend is from the same days. */
+  from: string; to: string; lagDays: number;
+  crmConnected: boolean;
+  rates: { used: FunnelRates; source: RateSource };
+  campaigns: ReportCampaign[];
+  /** Steps are measured against the typed targets, or the starting estimates when those are chosen. */
+  funnel: { spend: number; platformLeads: number; fees: number; steps: ReportStep[]; targetSource: 'typed' | 'estimate' };
+  accounts: ReportAccount[];
+  issues: ReportIssue[];
+  month: { budget: number | null; projected: number };
+  budgetStep: number;
+}
