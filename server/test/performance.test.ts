@@ -213,6 +213,13 @@ test('CRM by web address: tested, saved with the key sealed, read in the backgro
 test('funnel steps: stage names are guessed onto the longer funnel, and a lost lead counts only as a lead', () => {
   expect(['New Lead', 'Contacting', 'Connected', 'Interested', 'Demo Scheduled', 'Demo Done', 'Attended', 'Seat Reserved', 'Token paid', 'Admitted', 'Enrolled', 'Not Interested', 'Lost']
     .map(guessStep)).toEqual(['new', 'contacted', 'contacted', 'qualified', 'demo_booked', 'demo_attended', 'demo_attended', 'reserved', 'reserved', 'won', 'won', 'lost', 'lost']);
+  // Stage names from a real CRM, and common shorthand.
+  const real = {
+    'Not Eligible Lead': 'lost', 'Non-Eligible': 'lost', 'Ineligible': 'lost', 'Fake Lead': 'lost', 'Lead Lost': 'lost', 'Not Interested': 'lost',
+    NRF: 'contacted', RNR: 'contacted', 'DNP': 'contacted', 'Call not answered': 'contacted', 'Call Not Connected': 'contacted', 'No Response': 'contacted', 'Switched Off': 'contacted', 'Not Reachable': 'contacted',
+    'Interested - Money Issue': 'qualified', Nurture: 'qualified', Demo: 'demo_booked', 'Seat Reserved': 'reserved', Enrolled: 'won', 'Fee Paid': 'won', 'New Lead': 'new', Eligible: 'new', 'Enquiry': 'new',
+  };
+  expect(Object.fromEntries(Object.keys(real).map((k) => [k, guessStep(k)]))).toEqual(real);
   expect(reached('demo_attended', 'qualified')).toBe(true);
   expect(reached('reserved', 'won')).toBe(false);
   expect(reached('lost', 'new')).toBe(false);

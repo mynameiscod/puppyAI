@@ -36,13 +36,15 @@ export const reached = (step: FunnelStep, target: FunnelStep) => step !== 'lost'
 /** A first guess from the stage's name. The owner checks and changes it. */
 export function guessStep(stage: string): FunnelStep {
   const s = stage.toLowerCase();
-  if (/lost|dead|junk|invalid|not interested|spam|duplicate|wrong|reject|disqualif/.test(s)) return 'lost';
+  // Cannot or will not join: not eligible, fake, test or wrong numbers.
+  if (/lost|dead|junk|invalid|not interested|spam|duplicate|wrong|reject|disqualif|not eligible|non[- ]?eligible|ineligible|fake|test lead|not relevant|no requirement|not required|dropped/.test(s)) return 'lost';
   if (/seat|reserv|token|advance|block/.test(s)) return 'reserved';
   if (/admi|enrol|won|paid|joined|converted|customer|sale|purchase|closed/.test(s)) return 'won';
   if (/(demo|trial|visit|session|webinar).*(done|attend|complet|visited)|attended/.test(s)) return 'demo_attended';
   if (/demo|trial|visit|session|webinar/.test(s)) return 'demo_booked';
   if (/qualif|interest|nurtur|counsel|meeting|hot|warm/.test(s)) return 'qualified';
-  if (/contact|connect|call|follow|reach|attempt|talk/.test(s)) return 'contacted';
+  // Tried but not reached yet: common Indian CRM shorthand like NRF, RNR, DNP and switched off.
+  if (/contact|connect|call|follow|reach|attempt|talk|answer|respon|switch(ed)? off|busy|ringing|\b(nrf|rnr|dnp|nr|cnr)\b/.test(s)) return 'contacted';
   return 'new';
 }
 
