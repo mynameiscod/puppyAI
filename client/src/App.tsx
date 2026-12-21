@@ -7,6 +7,7 @@ import { ActivityPage } from './pages/ActivityPage';
 import { AdsPage } from './pages/AdsPage';
 import { CompetitorsPage } from './pages/CompetitorsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { IdeasPage } from './pages/IdeasPage';
 import { PrivacyPage, TermsPage } from './pages/LegalPages';
 import { NetworksPage } from './pages/NetworksPage';
 import { ConfirmPage, ForgotPage, ResetPage } from './pages/RecoverPages';
@@ -41,6 +42,7 @@ export function App() {
         <Route path="/" element={<DashboardPage user={data.user} />} />
         <Route path="/ads" element={<AdsPage />} />
         <Route path="/competitors" element={<CompetitorsPage owner={owner} admin={data.user.platformAdmin} />} />
+        <Route path="/ideas" element={<IdeasPage owner={owner} admin={data.user.platformAdmin} />} />
         <Route path="/networks" element={<NetworksPage owner={owner} admin={data.user.platformAdmin} />} />
         <Route path="/connections/:id/accounts" element={owner ? <AccountsPage /> : <Navigate to="/networks" replace />} />
         {data.user.platformAdmin && <Route path="/setup" element={<SetupPage />} />}

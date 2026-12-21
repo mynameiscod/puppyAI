@@ -12,6 +12,7 @@ import { blockCrossSite, loadSession } from './middleware/auth';
 import { auth } from './routes/auth';
 import { api, oauth } from './routes/connections';
 import { competitors } from './routes/competitors';
+import { ideas } from './routes/ideas';
 import { setup } from './routes/setup';
 
 /** Express 4 does not catch a rejected async handler, so wrap every one once here. */
@@ -25,7 +26,7 @@ function catchAsync(router: Router): Router {
   return router;
 }
 
-const routers = [['/api/auth', catchAsync(auth)], ['/api/oauth', catchAsync(oauth)], ['/api/setup', catchAsync(setup)], ['/api/competitors', catchAsync(competitors)], ['/api', catchAsync(api)]] as const;
+const routers = [['/api/auth', catchAsync(auth)], ['/api/oauth', catchAsync(oauth)], ['/api/setup', catchAsync(setup)], ['/api/competitors', catchAsync(competitors)], ['/api/ideas', catchAsync(ideas)], ['/api', catchAsync(api)]] as const;
 
 export function createApp() {
   const app = express();

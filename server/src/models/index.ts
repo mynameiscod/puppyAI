@@ -160,6 +160,27 @@ const competitorAdSchema = new Schema({
 competitorAdSchema.index({ tenantId: 1, source: 1, externalId: 1 }, { unique: true });
 competitorAdSchema.index({ tenantId: 1, lastSeenAt: -1 });
 
+const sceneSchema = new Schema({ seconds: Number, shows: String, onScreen: String, voiceover: String }, { _id: false });
+const ideaSchema = new Schema({
+  name: String, why: String, format: String, language: String, primaryText: String, headline: String, description: String, cta: String,
+  scenes: { type: [sceneSchema], default: [] }, careful: { type: String, default: '' },
+  status: { type: String, enum: ['new', 'approved', 'rejected'], default: 'new' },
+}, { _id: false });
+const ideaSetSchema = new Schema({
+  tenantId,
+  brief: { product: String, offer: String, city: String, language: String, notes: String },
+  state: { type: String, enum: ['writing', 'done', 'failed'], default: 'writing' },
+  error: { type: String, default: null },
+  ideas: { type: [ideaSchema], default: [] },
+  basis: { competitorAds: Number, winners: Number, ownAds: Number },
+  model: { type: String, default: null },
+  inputTokens: { type: Number, default: 0 },
+  outputTokens: { type: Number, default: 0 },
+  cost: { type: Number, default: null },
+  createdBy: { type: String, required: true },
+}, { timestamps: true });
+ideaSetSchema.index({ tenantId: 1, createdAt: -1 });
+
 const oauthStateSchema = new Schema({
   _id: { type: String },
   tenantId, userId: { type: Schema.Types.ObjectId, required: true },
@@ -195,6 +216,7 @@ export const AdMetric = model('AdMetricDaily', adMetricSchema);
 export const Creative = model('Creative', creativeSchema);
 export const Watch = model('CompetitorWatch', watchSchema);
 export const CompetitorAd = model('CompetitorAd', competitorAdSchema);
+export const IdeaSet = model('IdeaSet', ideaSetSchema);
 export const OAuthState = model('OAuthState', oauthStateSchema);
 export const EmailToken = model('EmailToken', emailTokenSchema);
 export const Setting = model('Setting', settingSchema);

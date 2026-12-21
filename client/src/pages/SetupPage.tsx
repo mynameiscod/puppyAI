@@ -1,5 +1,5 @@
 import type { SetupDto, SetupGroup } from '@puppy/shared';
-import { Check, Copy, Eye, EyeOff, Mail, Telescope } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Mail, Sparkles, Telescope } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Button, Form } from 'react-bootstrap';
 import { Logo } from '../components/Logo';
@@ -146,9 +146,21 @@ export function SetupPage() {
               <li><Out to="https://www.searchapi.io/">Open SearchAPI.io</Out> and create an account. It includes 100 free searches. The Developer plan costs $40 a month for 10,000 searches.</li>
               <li>Open your <b>Dashboard</b> there and copy your <b>API key</b>.</li>
             </ol>
-            <p className="note mb-3">Checking the key uses one search. Each competitor or keyword uses up to 3 searches a night.</p>
+            <p className="note mb-3">Checking the key uses one search. A keyword uses 3 searches the first time, a competitor up to 10, and then each uses 1 a night.</p>
           </>}>
           <Field name="SEARCHAPI_KEY" label="SearchAPI.io key" saved={data.groups.research.saved} secret />
+        </Group>
+        <Group id="ai" title="AI ad ideas" purpose="Claude writes ad ideas from what works for competitors and for you" icon={<span className="mail-icon"><Sparkles size={24} aria-hidden /></span>} ready={data.groups.ai.ready} onSaved={reload}
+          done="Anthropic accepted the key. Open Ad ideas to ask Claude for ideas."
+          steps={<>
+            <ol>
+              <li><Out to="https://console.anthropic.com/">Open the Anthropic Console</Out> and sign in or create an account. This is separate from a claude.ai account.</li>
+              <li>Open <b>Billing</b> and add credit. $10 is enough for many sets of ideas.</li>
+              <li>Open <b>API keys</b>, click <b>Create key</b>, name it "Puppy", and copy it. It starts with sk-ant-.</li>
+            </ol>
+            <p className="note mb-3">Checking the key is free. Each set of 4 ideas costs about 10 to 20 rupees, and owners can ask for up to 10 sets a day.</p>
+          </>}>
+          <Field name="ANTHROPIC_API_KEY" label="Anthropic API key" saved={data.groups.ai.saved} secret />
         </Group>
         <p className="muted small mt-4">Keys are stored encrypted. Saved secrets are never shown again, not even to you.</p>
       </>}

@@ -405,3 +405,36 @@ section + section > .section-title { margin-top: 38px; }
 .sum-bar i { height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; }
 .sum-val { font-size: 0.82rem; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
 @media (max-width: 420px) { .sum-grid { grid-template-columns: 1fr; } }
+
+/* Ad ideas */
+.idea-brief h2, .idea-set h2 { font-size: 1.15rem; margin: 0 0 14px; }
+.idea-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+.idea-fields label { display: grid; gap: 5px; font-weight: 600; font-size: 0.92rem; }
+.idea-fields .wide { grid-column: 1 / -1; }
+.idea-send { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.idea-set { margin-top: 18px; }
+.idea-set .panel-head h2 { margin-bottom: 0; }
+.idea-wait { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--muted); }
+.idea-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+.idea { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: 14px; padding: 16px; background: var(--panel); }
+.idea.approved { border-color: var(--good); box-shadow: inset 0 0 0 1px var(--good); }
+.idea.rejected { opacity: 0.6; }
+.idea-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.idea-head h3 { font-size: 1.05rem; margin: 0; }
+.idea .comp-tags { margin-top: 0; }
+.idea-why { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--good-bg); font-size: 0.9rem; }
+.idea-why b { display: block; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--good); margin-bottom: 2px; }
+.idea-ad { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.idea-text { margin: 0; padding: 12px; white-space: pre-line; font-size: 0.93rem; }
+.idea-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--quiet-bg); }
+.idea-foot > span:first-child { display: grid; flex: 1 1 140px; min-width: 0; }
+.idea-cta { flex: none; white-space: nowrap; padding: 6px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); font-weight: 600; font-size: 0.85rem; }
+.idea-scenes summary { cursor: pointer; font-weight: 600; color: var(--link); }
+.idea-scenes ol { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.idea-scenes li { display: grid; grid-template-columns: 70px 1fr; gap: 8px; font-size: 0.88rem; }
+.idea-scenes li > span { display: grid; gap: 2px; }
+.idea-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.idea-careful { display: flex; gap: 8px; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); color: var(--ink); font-size: 0.88rem; }
+.idea-careful svg { flex: none; color: var(--warn); margin-top: 2px; }
+.idea-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+@media (max-width: 640px) { .idea-fields { grid-template-columns: 1fr; } .idea-grid { grid-template-columns: 1fr; } }

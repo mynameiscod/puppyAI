@@ -4,6 +4,7 @@ import { env } from '../env';
 import { Account, Watch, type Id } from '../models';
 import { ProviderError } from '../providers';
 import { runCompetitors, saveMedia } from '../services/competitors';
+import { writeIdeas } from '../services/ideas';
 import { syncAccount } from '../services/sync';
 
 const url = new URL(env.redisUrl);
@@ -38,6 +39,11 @@ export async function queueCompetitors(tenantId: Id): Promise<void> {
   await getQueue().add('competitors', { tenantId: String(tenantId) }, { jobId: `competitors-${tenantId}`, attempts: 2, backoff: { type: 'fixed', delay: 600_000 }, removeOnComplete: true, removeOnFail: true });
 }
 
+export async function queueIdeas(setId: Id): Promise<void> {
+  // Never retried by the queue: each try is paid, and a failure is shown to the owner instead.
+  await getQueue().add('ideas', { setId: String(setId) }, { jobId: `ideas-${setId}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
+}
+
 export async function startWorker(): Promise<() => Promise<void>> {
   const worker = new Worker('ad-sync', async (job) => {
     if (job.name === 'hourly') {
@@ -51,6 +57,10 @@ export async function startWorker(): Promise<() => Promise<void>> {
     // Copies pictures and videos still missing, without a paid search.
     if (job.name === 'competitor-media') {
       await saveMedia(new Types.ObjectId(String(job.data.tenantId)));
+      return;
+    }
+    if (job.name === 'ideas') {
+      await writeIdeas(new Types.ObjectId(String(job.data.setId)));
       return;
     }
     if (job.name === 'competitors') {

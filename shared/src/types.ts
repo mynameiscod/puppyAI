@@ -7,7 +7,7 @@ export interface SessionUser { id: string; name: string; email: string; role: Ro
   /** Runs this Puppy installation. Not the same as owning a workspace. */
   platformAdmin: boolean }
 
-export type SetupGroup = LiveNetwork | 'email' | 'research';
+export type SetupGroup = LiveNetwork | 'email' | 'research' | 'ai';
 export interface SetupDto {
   /** Secrets are never sent back: `true` only says that one is saved. */
   groups: Record<SetupGroup, { ready: boolean; saved: Record<string, string | true> }>;
@@ -146,3 +146,38 @@ export interface CompetitorsDto {
 }
 
 export interface ActivityDto { id: string; at: string; actor: string; text: string }
+
+export type IdeaFormat = 'image' | 'carousel' | 'video';
+export type IdeaLanguage = 'en' | 'te' | 'hi' | 'mixed';
+/** Meta's own names for the button, so an approved idea can be published as it is. */
+export const IDEA_CTAS = ['APPLY_NOW', 'LEARN_MORE', 'SIGN_UP', 'CONTACT_US', 'WHATSAPP_MESSAGE', 'CALL_NOW'] as const;
+export type IdeaCta = (typeof IDEA_CTAS)[number];
+export const CTA_LABEL: Record<IdeaCta, string> = {
+  APPLY_NOW: 'Apply now', LEARN_MORE: 'Learn more', SIGN_UP: 'Sign up', CONTACT_US: 'Contact us', WHATSAPP_MESSAGE: 'Send WhatsApp message', CALL_NOW: 'Call now',
+};
+/** One picture, one carousel card, or one moment of a video. Pictures and cards have no seconds and no voice. */
+export interface IdeaScene { seconds: number; shows: string; onScreen: string; voiceover: string }
+export type IdeaStatus = 'new' | 'approved' | 'rejected';
+export interface AdIdea {
+  name: string; why: string; format: IdeaFormat; language: IdeaLanguage;
+  primaryText: string; headline: string; description: string; cta: IdeaCta;
+  scenes: IdeaScene[];
+  /** What the owner must check or fill in before publishing. Empty when nothing. */
+  careful: string;
+  status: IdeaStatus;
+}
+export interface IdeaBrief { product: string; offer: string; city: string; language: IdeaLanguage; notes: string }
+export interface IdeaSetDto {
+  id: string; brief: IdeaBrief; state: 'writing' | 'done' | 'failed'; error: string | null; ideas: AdIdea[];
+  /** What Claude was given: winning competitor ads and the owner's own ads with leads. */
+  basis: { competitorAds: number; winners: number; ownAds: number };
+  /** In US dollars, from the tokens Anthropic counted. */
+  cost: number | null;
+  createdBy: string; createdAt: string;
+}
+export interface IdeasDto {
+  ready: boolean; left: number; perDay: number;
+  /** Left out while the page polls for a set being written. */
+  basis: { competitorAds: number; winners: number; ownAds: number } | null;
+  sets: IdeaSetDto[];
+}

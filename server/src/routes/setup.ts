@@ -4,6 +4,8 @@ import { env, missingKeys, redirectUri } from '../env';
 import { requirePlatformAdmin } from '../middleware/auth';
 import { logActivity } from '../models';
 import { ProviderError, request } from '../providers';
+import Anthropic from '@anthropic-ai/sdk';
+import { client, IDEA_MODEL } from '../services/ideas';
 import { mailReady, resetMail, sendMail } from '../services/mail';
 import { saveSettings } from '../services/settings';
 
@@ -84,6 +86,22 @@ const GROUPS: Record<SetupGroup, Group> = {
       if (status === 401 || status === 403) throw new NotAccepted('SearchAPI.io did not accept this key. Copy it again from your SearchAPI.io dashboard.');
       if (status === 429) throw new NotAccepted('The key works, but its searches for this hour are used up. Try saving again in an hour.');
       if (status >= 400) throw new NotAccepted('SearchAPI.io did not answer as expected. Try again in a minute.');
+    },
+  },
+  ai: {
+    name: 'AI ad ideas',
+    fields: { ANTHROPIC_API_KEY: { label: 'Anthropic API key', secret: true, shape: /^sk-ant-[\w-]{20,200}$/, hint: 'It starts with sk-ant-. Copy it again from the Anthropic Console.' } },
+    ready: () => !!env.key('ANTHROPIC_API_KEY'),
+    async check(key) {
+      // Reading a model's details is free, and fails the same way a real request would for a wrong key.
+      try {
+        await client(key('ANTHROPIC_API_KEY')).models.retrieve(IDEA_MODEL);
+      } catch (e) {
+        if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) throw new NotAccepted('Anthropic did not accept this key. Copy it again from the Anthropic Console.');
+        if (e instanceof Anthropic.NotFoundError) throw new NotAccepted('The key works, but this Anthropic account cannot use Claude Opus 5.5 yet. Check the account in the Anthropic Console.');
+        if (e instanceof Anthropic.APIError && e.status === 429) throw new NotAccepted('The key works, but Anthropic is busy for it right now. Try saving again in a minute.');
+        throw new NotAccepted('Puppy could not reach Anthropic to check the key. Try again in a minute.');
+      }
     },
   },
 };
