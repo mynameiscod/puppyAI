@@ -645,3 +645,10 @@ table.data tr.strong :is(th, td) { font-weight: 650; }
 .plan-budget { display: grid; gap: 18px; }
 .plan-form .plan-channels { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 28px; }
 .plan-form .plan-channels .label { flex-basis: 100%; }
+.plan-actual { margin-bottom: 18px; }
+.plan-actual .plan-tiles { margin: 6px 0 14px; }
+.plan-actual .kpi dd small { font-size: 0.9rem; font-weight: 500; }
+.plan-advice { margin: 0 0 14px; padding-left: 20px; display: grid; gap: 6px; }
+table.data tr.future :is(th, td) { color: var(--muted); }
+table.data tr.weak th { color: var(--warn); }
+.plan-camps { border: 0; padding: 0; margin: 0; min-width: 0; }

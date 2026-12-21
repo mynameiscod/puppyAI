@@ -1,5 +1,5 @@
 import {
-  computePlan, planAddDays, planMoney, type PlanChannel, type PlanContext, type PlanDto, type PlanInput, type PlanMode, type PlanResult, type RateSource,
+  computePlan, PACE, planAddDays, planMoney, type PlanActual, type PlanChannel, type PlanContext, type PlanDto, type PlanInput, type PlanMode, type PlanResult, type RateSource,
 } from '@puppy/shared';
 import { AlertTriangle, CalendarDays, Check, CircleDashed, Lightbulb, Megaphone, Pencil, Plus, Printer, Rocket, Save, Settings2, Trash2, Users, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -28,7 +28,7 @@ type Form = Omit<PlanInput, 'seats' | 'maxBudget' | 'cplOverride' | 'product'> &
 const blankProduct = { name: '', fee: '', deliveryCost: '', otherCost: '', profitWanted: '' };
 const text = (n: number | null) => (n === null ? '' : String(n));
 const toForm = (i: PlanInput): Form => ({
-  ...i, seats: String(i.seats), maxBudget: text(i.maxBudget), cplOverride: text(i.cplOverride),
+  ...i, campaigns: i.campaigns ?? [], seats: String(i.seats), maxBudget: text(i.maxBudget), cplOverride: text(i.cplOverride),
   product: i.productId ? blankProduct : { name: i.product.name, fee: String(i.product.fee), deliveryCost: String(i.product.deliveryCost), otherCost: String(i.product.otherCost), profitWanted: String(i.product.profitWanted) },
 });
 const num = (s: string) => (s.trim() === '' ? null : Number(s));
@@ -43,7 +43,7 @@ function toInput(f: Form): PlanInput {
 function fresh(ctx: PlanContext): Form {
   const connected = ctx.channels.filter((c) => c.connected).map((c) => c.network);
   return {
-    name: '', productId: ctx.products[0]?.id ?? null, product: blankProduct,
+    name: '', productId: ctx.products[0]?.id ?? null, product: blankProduct, campaigns: ctx.products[0]?.campaigns ?? [],
     startDate: planAddDays(ctx.today, 35), startTime: '10:00', seats: '30', mode: 'online', city: '', language: 'en',
     channels: connected.length ? connected : ['meta'], maxBudget: '', rateSource: ctx.planning.rateSource, cplOverride: '',
   };
@@ -230,6 +230,88 @@ function Next({ r, input, ctx, saved, owner, busy, onSave }: { r: PlanResult; in
   );
 }
 
+function PacePill({ a }: { a: PlanActual }) {
+  const p = PACE[a.pace];
+  return <span className={`pill ${p.tone}`}>{p.label}</span>;
+}
+
+/** Which campaigns run this batch, so Puppy can compare the plan with what happens. */
+function CampaignPicks({ form, setForm, ctx }: { form: Form; setForm: (f: Form) => void; ctx: PlanContext }) {
+  const [find, setFind] = useState('');
+  const picked = new Map((form.campaigns ?? []).map((c) => [c.id, c]));
+  // Keep campaigns picked earlier even if they no longer spend.
+  const all = [...ctx.campaigns, ...[...picked.values()].filter((c) => !ctx.campaigns.some((x) => x.id === c.id)).map((c) => ({ ...c, network: 'meta' as PlanChannel }))];
+  const shown = all.filter((c) => !find || c.name.toLowerCase().includes(find.toLowerCase()));
+  const toggle = (c: { id: string; name: string }) => {
+    const next = new Map(picked);
+    if (next.has(c.id)) next.delete(c.id); else next.set(c.id, { id: c.id, name: c.name });
+    setForm({ ...form, campaigns: [...next.values()] });
+  };
+  return (
+    <fieldset className="wide plan-camps">
+      <legend>Campaigns that run this batch <small className="muted">({picked.size} picked, to compare the plan with what happens)</small></legend>
+      {all.length ? <>
+        {all.length > 8 && <input className="form-control mb-2" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a campaign" aria-label="Find a campaign" />}
+        <div className="camp-picks">{shown.map((c) => (
+          <label key={c.id} className="check"><input type="checkbox" checked={picked.has(c.id)} onChange={() => toggle(c)} /> {c.name}</label>
+        ))}</div>
+      </> : <p className="muted mb-0">No campaigns spent in the last 90 days. Make the campaigns, then come back and pick them.</p>}
+    </fieldset>
+  );
+}
+
+/** The saved plan against what happened, up to yesterday. */
+function Actual({ a, plan, ctx }: { a: PlanActual; plan: PlanDto; ctx: PlanContext }) {
+  const m = (n: number | null) => money(n, ctx.currency);
+  const r = plan.result;
+  const live = a.pace !== 'no_campaigns' && a.pace !== 'not_started';
+  const vs = (p: string) => <small className="muted">plan {p}</small>;
+  return (
+    <section className="panel plan-actual" aria-label="Plan vs actual">
+      <div className="panel-head">
+        <h2 className="h-icon"><CalendarDays size={18} aria-hidden /> Plan vs actual</h2>
+        <span><PacePill a={a} /> {live && <small className="muted">to {shortDate(a.asOf)}, day {a.elapsed} of {r.timeline.adsDays}</small>}</span>
+      </div>
+      {live && (
+        <dl className="kpi-grid plan-tiles">
+          <div className="kpi"><dt>Ad leads</dt><dd>{count(a.toDate.leads)}</dd>{vs(count(a.toDate.planLeads))}{a.toDate.crmLeads > 0 && <small className="muted"> · {count(a.toDate.crmLeads)} in the CRM</small>}</div>
+          <div className="kpi"><dt>Spent</dt><dd>{m(a.toDate.spend)}</dd>{vs(m(a.toDate.planSpend))}</div>
+          <div className="kpi"><dt>Cost per lead</dt><dd>{m(a.toDate.cpl)}</dd>{vs(m(a.toDate.planCpl))}</div>
+          <div className="kpi"><dt>Admissions</dt><dd>{count(a.joined)} <small className="muted">of {count(r.funnel.seats)}</small></dd><small className="muted">about {count(a.projected.admissions)} expected at this pace</small></div>
+        </dl>
+      )}
+      <ul className="plan-advice">{a.advice.map((t) => <li key={t}>{t}</li>)}</ul>
+      {live && (
+        <div className="report-two">
+          <div className="scroll">
+            <table className="data">
+              <thead><tr><th scope="col">Week</th><th scope="col" className="num">Planned leads</th><th scope="col" className="num">Ad leads</th><th scope="col" className="num">In CRM</th><th scope="col" className="num">Spent</th></tr></thead>
+              <tbody>{a.weeks.map((w) => (
+                <tr key={w.from} className={w.future ? 'future' : undefined}>
+                  <th scope="row">{shortDate(w.from)} – {shortDate(w.to)}</th><td className="num">{count(w.planLeads)}</td>
+                  <td className="num">{w.future ? '–' : count(w.leads)}</td><td className="num">{w.future ? '–' : count(w.crmLeads)}</td><td className="num">{w.future ? '–' : m(w.spend)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          {a.steps.some((s) => s.actual !== null) && <div className="scroll">
+            <table className="data">
+              <thead><tr><th scope="col">Step</th><th scope="col" className="num">Plan</th><th scope="col" className="num">So far</th><th scope="col" className="num">People</th></tr></thead>
+              <tbody>{a.steps.map((s) => (
+                <tr key={s.id} className={s.weak ? 'weak' : undefined}>
+                  <th scope="row">{s.label}{s.weak && <span className="pill warn ms-2">Behind plan</span>}</th>
+                  <td className="num">{s.plan}%</td><td className="num">{s.actual === null ? '–' : `${s.actual}%`}</td><td className="num">{count(s.to)} of {count(s.from)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+            <p className="note">Students take weeks to decide, so attending and joining are judged on the plan's rates until the ads end. Expected admissions allow for the {ctx.planning.safetyMargin}% margin.</p>
+          </div>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Editor({ form, setForm, ctx, owner }: { form: Form; setForm: (f: Form) => void; ctx: PlanContext; owner: boolean }) {
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm({ ...form, [k]: v });
   const setP = (k: keyof Form['product'], v: string) => setForm({ ...form, product: { ...form.product, [k]: v } });
@@ -240,7 +322,7 @@ function Editor({ form, setForm, ctx, owner }: { form: Form; setForm: (f: Form) 
       <fieldset disabled={!owner} className="set-grid">
         <label className="wide">Name of this plan<input className="form-control" required maxLength={100} value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="For example: Java full stack, February batch" /></label>
         <label>What you are selling
-          <select className="form-select" value={form.productId ?? ''} onChange={(e) => set('productId', e.target.value || null)}>
+          <select className="form-select" value={form.productId ?? ''} onChange={(e) => { const id = e.target.value || null; const p = ctx.products.find((x) => x.id === id); setForm({ ...form, productId: id, campaigns: form.campaigns?.length || !p ? form.campaigns : p.campaigns }); }}>
             {ctx.products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             <option value="">Type the fee for this plan</option>
           </select>
@@ -271,6 +353,7 @@ function Editor({ form, setForm, ctx, owner }: { form: Form; setForm: (f: Form) 
         <label>Funnel rates from<select className="form-select" value={form.rateSource} onChange={(e) => set('rateSource', e.target.value as RateSource)}>
           {RATE_SOURCES.map((s) => <option key={s.id} value={s.id}>{s.label}{s.id === 'own' && !own ? ' (not enough data yet)' : ''}</option>)}
         </select></label>
+        <CampaignPicks form={form} setForm={setForm} ctx={ctx} />
       </fieldset>
     </form>
   );
@@ -305,7 +388,8 @@ export function PlanPage({ owner }: { owner: boolean }) {
     setBusy(true); setMsg('');
     try {
       const res = open ? await http.put<PlanDto>(`/performance/plans/${open.id}`, input) : await http.post<PlanDto>('/performance/plans', input);
-      setOpen(res.data); setPlans([res.data, ...plans.filter((p) => p.id !== res.data.id)]); setMsg('Saved.');
+      const all = await http.get<Data>('/performance/plans');
+      setPlans(all.data.plans); setOpen(all.data.plans.find((p) => p.id === res.data.id) ?? res.data); setMsg('Saved.');
     } catch (e) { setMsg(errorText(e)); } finally { setBusy(false); }
   };
   const remove = async (p: PlanDto) => {
@@ -316,7 +400,7 @@ export function PlanPage({ owner }: { owner: boolean }) {
     if (!open) return;
     const ticked = on ? [...open.ticked, key] : open.ticked.filter((k) => k !== key);
     setOpen({ ...open, ticked });
-    try { const res = await http.put<PlanDto>(`/performance/plans/${open.id}/ticks`, { ticked }); setPlans(plans.map((p) => (p.id === open.id ? res.data : p))); } catch (e) { setMsg(errorText(e)); }
+    try { const res = await http.put<PlanDto>(`/performance/plans/${open.id}/ticks`, { ticked }); setPlans(plans.map((p) => (p.id === open.id ? { ...res.data, actual: p.actual } : p))); } catch (e) { setMsg(errorText(e)); }
   };
   const m = (n: number) => money(n, ctx.currency);
 
@@ -333,7 +417,7 @@ export function PlanPage({ owner }: { owner: boolean }) {
           {!plans.length ? <p className="muted mb-0">No plans yet. Fill in the batch below and save it.</p> : (
             <div className="scroll">
               <table className="data">
-                <thead><tr><th scope="col">Plan</th><th scope="col">Starts</th><th scope="col" className="num">Seats</th><th scope="col" className="num">Leads</th><th scope="col" className="num">Budget</th><th scope="col">Ready</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
+                <thead><tr><th scope="col">Plan</th><th scope="col">Starts</th><th scope="col" className="num">Seats</th><th scope="col" className="num">Leads</th><th scope="col" className="num">Budget</th><th scope="col">Ready</th><th scope="col">How it is going</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
                 <tbody>{plans.map((p) => {
                   const manual = p.result.checklist.filter((c) => c.status === 'check');
                   const ready = p.result.checklist.filter((c) => c.status === 'ok').length + manual.filter((c) => p.ticked.includes(c.key)).length;
@@ -342,6 +426,7 @@ export function PlanPage({ owner }: { owner: boolean }) {
                       <th scope="row">{p.input.name}<small className="muted d-block">by {p.createdBy || 'someone'}</small></th>
                       <td>{fullDate(p.input.startDate)}</td><td className="num">{count(p.result.funnel.seats)}</td><td className="num">{count(p.result.funnel.withMargin)}</td><td className="num">{m(p.result.budget.total)}</td>
                       <td>{ready} of {p.result.checklist.length}</td>
+                      <td>{p.actual ? <PacePill a={p.actual} /> : null}</td>
                       <td className="row-actions">
                         <Button size="sm" variant="outline-secondary" onClick={() => start(p)}><Pencil size={14} aria-hidden /> Open</Button>
                         {owner && <Button size="sm" variant="outline-danger" onClick={() => remove(p)} aria-label={`Remove ${p.input.name}`}><Trash2 size={14} aria-hidden /></Button>}
@@ -356,6 +441,7 @@ export function PlanPage({ owner }: { owner: boolean }) {
 
         <h2 className="plan-title">{open ? open.input.name : form.name || 'New plan'}{open && <small className="muted"> · saved {shortDate(open.updatedAt.slice(0, 10))}</small>}</h2>
         <p className="print-only">{input.seats} seats, starting {fullDate(input.startDate)}{input.startTime ? ` at ${input.startTime}` : ''}{input.city ? `, ${input.city}` : ''}.</p>
+        {open?.actual && <Actual a={open.actual} plan={open} ctx={ctx} />}
         <Editor form={form} setForm={setForm} ctx={ctx} owner={owner} />
         {msg && <p className={msg === 'Saved.' ? 'text-success' : 'text-danger'} role="status">{msg}</p>}
         {why ? <div className="panel empty"><CircleDashed size={22} aria-hidden /><p>{why}</p></div> : result && <>

@@ -25,7 +25,10 @@ export interface PlanInput {
   rateSource: RateSource;
   /** Cost per lead the owner expects, instead of the one from their data. */
   cplOverride: number | null;
+  /** The ad campaigns that run this batch, to compare the plan with what happened. Older plans have none. */
+  campaigns?: PlanCampaign[];
 }
+export interface PlanCampaign { id: string; name: string }
 
 export interface ChannelStats {
   network: PlanChannel; connected: boolean;
@@ -44,6 +47,8 @@ export interface PlanContext {
   /** From the competitor ads Puppy keeps: how long ads that kept running lasted, and how many ads each advertiser runs. */
   competitors: { longRunDays: number | null; activePerAdvertiser: number | null; sample: number };
   monthlyBudget: number | null; minSpend: number;
+  /** Campaigns from the last 90 days, to link to a plan. */
+  campaigns: (PlanCampaign & { network: PlanChannel })[];
 }
 
 export type CheckStatus = 'ok' | 'missing' | 'check';
@@ -258,4 +263,128 @@ export interface PlanDto {
   /** Manual checklist items the owner ticked. */
   ticked: string[];
   createdBy: string; createdAt: string; updatedAt: string;
+  /** How it is going, for a saved plan. */
+  actual?: PlanActual | null;
+}
+
+// ---- Plan vs actual ----
+
+export type PlanPace = 'no_campaigns' | 'not_started' | 'ahead' | 'on_track' | 'behind' | 'finished';
+export const PACE: Record<PlanPace, { label: string; tone: 'good' | 'warn' | 'bad' | 'quiet' }> = {
+  no_campaigns: { label: 'No campaigns linked', tone: 'quiet' },
+  not_started: { label: 'Not started', tone: 'quiet' },
+  ahead: { label: 'Ahead', tone: 'good' },
+  on_track: { label: 'On track', tone: 'good' },
+  behind: { label: 'Behind', tone: 'bad' },
+  finished: { label: 'Ads finished', tone: 'quiet' },
+};
+/** What happened, read from the ad accounts and the CRM for the plan's campaigns. */
+export interface ActualRaw {
+  /** The last full day: yesterday in the client's time zone. */
+  asOf: string;
+  /** Spend and ad leads per day, from the first day of ads. */
+  days: { date: string; spend: number; leads: number }[];
+  crm: { connected: boolean; days: { date: string; leads: number }[]; qualified: number; booked: number; attended: number; joined: number; fees: number };
+}
+export interface PlanActualStep { id: keyof FunnelRates; label: string; plan: number; actual: number | null; from: number; to: number; used: 'actual' | 'plan'; weak: boolean }
+export interface PlanActual {
+  pace: PlanPace; asOf: string; elapsed: number; daysLeft: number;
+  toDate: { planLeads: number; leads: number; planSpend: number; spend: number; crmLeads: number; cpl: number | null; planCpl: number };
+  weeks: { from: string; to: string; planLeads: number; leads: number; spend: number; crmLeads: number; future: boolean }[];
+  steps: PlanActualStep[];
+  projected: { leads: number; admissions: number };
+  joined: number; fees: number;
+  advice: string[];
+}
+
+const STEP_NAME: Record<keyof FunnelRates, string> = { qualified: 'Leads qualified', demoBooked: 'Booked a demo', demoAttended: 'Attended the demo', joined: 'Joined' };
+/** Below this many people at a step, its rate is too noisy to trust. */
+const STEP_MIN = 20;
+
+/**
+ * Compares a saved plan with what happened so far. Students take weeks to decide, so while ads still run
+ * the later steps (attending and joining) use the plan's rates; the real ones count once the ads stop.
+ */
+export function comparePlan(input: PlanInput, plan: PlanResult, raw: ActualRaw, opts: { currency: string; safetyMargin: number }): PlanActual {
+  const f = (n: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: opts.currency, maximumFractionDigits: 0 }).format(Math.round(n));
+  const d = (s: string) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${s}T00:00:00Z`));
+  const c = (n: number) => new Intl.NumberFormat('en-IN').format(n);
+  const { adsStart, adsEnd, adsDays } = plan.timeline;
+  const days = Math.max(1, adsDays);
+  const asOf = raw.asOf;
+  const started = asOf >= adsStart, over = asOf >= adsEnd;
+  const elapsed = started ? Math.min(days, between(adsStart, over ? adsEnd : asOf) + 1) : 0;
+  const daysLeft = started ? Math.max(0, between(asOf, adsEnd)) : days;
+  const inRange = <T extends { date: string }>(xs: T[], a: string, b: string) => xs.filter((x) => x.date >= a && x.date <= b);
+  const sum = <T,>(xs: T[], k: (x: T) => number) => xs.reduce((t, x) => t + k(x), 0);
+
+  const seen = inRange(raw.days, adsStart, asOf);
+  const leads = sum(seen, (x) => x.leads), spend = Math.round(sum(seen, (x) => x.spend));
+  const crmLeads = raw.crm.connected ? sum(inRange(raw.crm.days, adsStart, asOf), (x) => x.leads) : 0;
+  const media = plan.budget.total - plan.budget.reserve;
+  const planLeads = Math.round((plan.funnel.withMargin * elapsed) / days);
+  const planSpend = Math.round((media * elapsed) / days);
+  const planCpl = plan.funnel.withMargin ? Math.round(media / plan.funnel.withMargin) : 0;
+  const cpl = leads ? Math.round(spend / leads) : null;
+
+  const weeks = plan.timeline.weeks.map((w) => {
+    const ws = inRange(raw.days, w.from, w.to);
+    return {
+      from: w.from, to: w.to, planLeads: w.leads, future: w.from > asOf,
+      leads: sum(ws, (x) => x.leads), spend: Math.round(sum(ws, (x) => x.spend)),
+      crmLeads: raw.crm.connected ? sum(inRange(raw.crm.days, w.from, w.to), (x) => x.leads) : 0,
+    };
+  });
+
+  // The funnel starts from CRM leads when the CRM is connected, as the plan's rates do.
+  const base = raw.crm.connected && crmLeads ? crmLeads : leads;
+  const counts: [keyof FunnelRates, number, number][] = [
+    ['qualified', base, raw.crm.qualified], ['demoBooked', raw.crm.qualified, raw.crm.booked],
+    ['demoAttended', raw.crm.booked, raw.crm.attended], ['joined', raw.crm.attended, raw.crm.joined],
+  ];
+  const steps: PlanActualStep[] = counts.map(([id, from, to]) => {
+    const actual = raw.crm.connected && from ? Math.round((to / from) * 100) : null;
+    const late = id === 'demoAttended' || id === 'joined';
+    const trusted = actual !== null && from >= STEP_MIN && (!late || over);
+    return { id, label: STEP_NAME[id], plan: plan.rates[id], actual, from, to, used: trusted ? 'actual' : 'plan', weak: trusted && actual! < plan.rates[id] * 0.8 };
+  });
+
+  // Where the ads will end at today's pace, and the admissions that brings at the rates above.
+  const projLeads = !started ? plan.funnel.withMargin : over || elapsed < 3 ? (over ? leads : plan.funnel.withMargin) : Math.round(leads + (leads / elapsed) * daysLeft);
+  const intake = raw.crm.connected && leads ? Math.min(1, crmLeads / leads) : 1;
+  const rateOf = (s: PlanActualStep) => (s.used === 'actual' ? s.actual! : s.plan) / 100;
+  const admissions = Math.round((projLeads * intake * steps.reduce((t, s) => t * rateOf(s), 1)) / (1 + opts.safetyMargin / 100));
+
+  let pace: PlanPace;
+  if (!input.campaigns?.length) pace = 'no_campaigns';
+  else if (!started) pace = 'not_started';
+  else if (over) pace = 'finished';
+  else {
+    const r = planLeads ? leads / planLeads : 1;
+    pace = r >= 1.1 ? 'ahead' : r >= 0.9 ? 'on_track' : 'behind';
+  }
+
+  const advice: string[] = [];
+  if (pace === 'no_campaigns') advice.push('Pick the ad campaigns that run this batch, then save, so Puppy can compare the plan with what happens.');
+  else if (pace === 'not_started') advice.push(`Ads are planned to start on ${d(adsStart)}. Puppy starts comparing from then.`);
+  else {
+    if (pace === 'behind' && daysLeft > 0) {
+      const perDay = Math.ceil(Math.max(0, plan.funnel.withMargin - leads) / daysLeft);
+      const at = cpl ?? planCpl;
+      advice.push(`Leads are behind: ${c(leads)} against ${c(planLeads)} planned by now. To catch up you need about ${c(perDay)} a day for the ${daysLeft} days left, about ${f(perDay * at)} a day at today's cost per lead (the plan had ${f(media / days)}).`);
+    }
+    if (cpl !== null && leads >= 20 && cpl > planCpl * 1.2) advice.push(`Leads cost ${f(cpl)} against ${f(planCpl)} planned. See the Report for campaigns to cut and ones to grow.`);
+    if (planSpend && spend > planSpend * 1.15) advice.push(`Spending runs ahead of the plan: ${f(spend)} against ${f(planSpend)} by now.`);
+    if (!raw.crm.connected) advice.push('Connect the CRM under Performance settings to see qualified leads, demos and admissions here.');
+    else if (leads >= 20 && crmLeads < leads * 0.7) advice.push(`Only ${c(crmLeads)} of ${c(leads)} ad leads reached the CRM. Check the form's link to the CRM.`);
+    for (const s of steps.filter((x) => x.weak)) advice.push(`${s.label}: ${s.actual}% against ${s.plan}% planned. This step needs work first.`);
+    if (over) advice.push(`Ads ended on ${d(adsEnd)}: ${raw.crm.joined} of ${plan.funnel.seats} seats joined so far${raw.crm.fees ? `, ${f(raw.crm.fees)} in fees` : ''}.`);
+    else if (!advice.length) advice.push('On plan. Keep the weekly review on the Report.');
+  }
+
+  return {
+    pace, asOf, elapsed, daysLeft,
+    toDate: { planLeads, leads, planSpend, spend, crmLeads, cpl, planCpl },
+    weeks, steps, projected: { leads: projLeads, admissions }, joined: raw.crm.joined, fees: raw.crm.fees, advice,
+  };
 }

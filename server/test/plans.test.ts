@@ -5,10 +5,10 @@ import { Types } from 'mongoose';
 jest.mock('../src/jobs/queue', () => ({ queueSync: jest.fn(async () => undefined), queueCompetitors: jest.fn(async () => undefined), queueIdeas: jest.fn(async () => undefined), queueCrm: jest.fn(async () => undefined) }));
 jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefined), mailReady: jest.fn(() => true), resetMail: jest.fn() }));
 
-import { computePlan, DEFAULT_PLANNING, ESTIMATE_CPL, planAddDays, type PlanContext, type PlanInput } from '@puppy/shared';
+import { comparePlan, computePlan, DEFAULT_PLANNING, ESTIMATE_CPL, planAddDays, type PlanContext, type PlanInput } from '@puppy/shared';
 import { createApp } from '../src/app';
 import { signIn } from '../src/middleware/auth';
-import { Account, Activity, Connection, Metric, Plan, Product, Tenant, User } from '../src/models';
+import { Account, Activity, Connection, Crm, CrmLead, Metric, Plan, Product, Tenant, User } from '../src/models';
 import { todayIn } from '../src/services/dates';
 
 const app = createApp();
@@ -24,7 +24,7 @@ const ctx = (over: Partial<PlanContext> = {}): PlanContext => ({
   ],
   crm: { connected: true, matchedShare: 0.8 },
   competitors: { longRunDays: null, activePerAdvertiser: null, sample: 0 },
-  monthlyBudget: null, minSpend: 1000, ...over,
+  monthlyBudget: null, minSpend: 1000, campaigns: [], ...over,
 });
 const input = (over: Partial<PlanInput> = {}): PlanInput => ({
   name: 'Java February', productId: null, product: { name: 'Java', fee: 40000, deliveryCost: 10000, otherCost: 5000, profitWanted: 10000 },
@@ -117,4 +117,69 @@ test('plans are saved with numbers worked out on the server, ticked and removed 
   const other = await Tenant.create({ name: 'Other' });
   const theirs = await Plan.create({ tenantId: other._id, input: body, result: made.body.result });
   await agent.delete(`/api/performance/plans/${theirs._id}`).expect(404);
+});
+
+test('plan vs actual: pace, weeks, steps, projection and advice', () => {
+  const inp = input({ campaigns: [{ id: 'c1', name: 'Java' }] });
+  const plan = computePlan(inp, ctx());
+  // Ads run 9 to 29 Jan: 1,200 leads, 57 a day, at 150 a lead.
+  const raw = (asOf: string, perDay: number, cost: number, crm = true) => ({
+    asOf,
+    days: Array.from({ length: 30 }, (_, i) => planAddDays('2027-01-09', i)).filter((d) => d <= asOf).map((date) => ({ date, spend: perDay * cost, leads: perDay })),
+    crm: { connected: crm, days: Array.from({ length: 7 }, (_, i) => ({ date: planAddDays('2027-01-09', i), leads: 40 })), qualified: 120, booked: 50, attended: 30, joined: 3, fees: 120000 },
+  });
+  const opts = { currency: 'INR', safetyMargin: 20 };
+
+  expect(comparePlan(input(), plan, raw('2027-01-15', 57, 150), opts).pace).toBe('no_campaigns');
+  const before = comparePlan(inp, plan, raw('2027-01-05', 57, 150), opts);
+  expect(before).toMatchObject({ pace: 'not_started', elapsed: 0, daysLeft: 21 });
+  expect(before.advice[0]).toMatch(/start on 9 Jan/);
+
+  // A week in at a third of the planned leads, each lead dearer.
+  const slow = comparePlan(inp, plan, raw('2027-01-15', 20, 250), opts);
+  expect(slow).toMatchObject({ pace: 'behind', elapsed: 7, daysLeft: 14 });
+  expect(slow.toDate).toMatchObject({ planLeads: 400, leads: 140, planSpend: 60000, spend: 35000, crmLeads: 280, cpl: 250, planCpl: 150 });
+  expect(slow.weeks.map((w) => [w.leads, w.future])).toEqual([[140, false], [0, true], [0, true]]);
+  // Qualified is judged now; attending and joining wait for the ads to end.
+  expect(slow.steps.map((s) => [s.id, s.actual, s.used, s.weak])).toEqual([
+    ['qualified', 43, 'actual', false], ['demoBooked', 42, 'actual', false], ['demoAttended', 60, 'plan', false], ['joined', 10, 'plan', false],
+  ]);
+  expect(slow.projected.leads).toBe(420);
+  expect(slow.advice.join(' ')).toMatch(/Leads are behind: 140 against 400.*about 76 a day for the 14 days left, about ₹19,000 a day.*Leads cost ₹250 against ₹150/);
+
+  expect(comparePlan(inp, plan, raw('2027-01-15', 70, 150), opts).pace).toBe('ahead');
+  expect(comparePlan(inp, plan, raw('2027-01-15', 57, 150), opts).pace).toBe('on_track');
+  const done = comparePlan(inp, plan, raw('2027-02-10', 57, 150), opts);
+  expect(done).toMatchObject({ pace: 'finished', elapsed: 21, daysLeft: 0, joined: 3 });
+  expect(done.steps.find((s) => s.id === 'joined')).toMatchObject({ actual: 10, used: 'actual', weak: true });
+  expect(done.advice.join(' ')).toMatch(/Joined: 10% against 25% planned.*Ads ended on 29 Jan: 3 of 30 seats joined so far, ₹1,20,000 in fees/);
+  expect(comparePlan(inp, plan, raw('2027-01-15', 57, 150, false), opts).advice.join(' ')).toMatch(/Connect the CRM/);
+});
+
+test('saved plans come back with how they are going', async () => {
+  const tenant = await Tenant.create({ name: 'Rival Academy' });
+  const tenantId = tenant._id;
+  const connection = await Connection.create({ tenantId, network: 'meta', externalUserId: 'u1', status: 'connected', connectedAt: new Date() });
+  const account = await Account.create({ tenantId, connectionId: connection._id, network: 'meta', externalId: '111', name: 'Main', currency: 'INR', timezone: 'Asia/Kolkata', health: 'active', syncState: 'ok' });
+  const today = todayIn('Asia/Kolkata', new Date());
+  await Metric.insertMany(Array.from({ length: 10 }, (_, i) => ({ tenantId, accountId: account._id, campaignId: 'c1', campaignName: 'Java Feb', campaignStatus: 'ACTIVE', date: planAddDays(today, -1 - i), spendMicros: 3000e6, impressions: 1000, clicks: 20, results: 20, syncId: 's' })));
+  await Crm.create({ tenantId, provider: 'csv', stageMap: [{ name: 'Admitted', step: 'won' }] });
+  await CrmLead.insertMany(Array.from({ length: 30 }, (_, i) => ({ tenantId, externalId: `L${i}`, created: planAddDays(today, -1 - (i % 10)), campaign: 'Java Feb', campaignKey: 'java feb', stage: i < 2 ? 'Admitted' : 'New', fee: i < 2 ? 40000 : null, syncedAt: new Date() })));
+  const agent = await owner(tenantId);
+  const list = await agent.get('/api/performance/plans').expect(200);
+  expect(list.body.context.campaigns).toEqual([{ id: 'c1', name: 'Java Feb', network: 'meta' }]);
+  // A plan whose ads started 10 days ago (start date 3 + 18 days ahead keeps a 21-day run).
+  const body = input({ startDate: planAddDays(today, 14), campaigns: [{ id: 'c1', name: 'Java Feb' }, { id: 'c1', name: 'Java Feb' }] });
+  const made = await agent.post('/api/performance/plans').send(body).expect(200);
+  expect(made.body.input.campaigns).toEqual([{ id: 'c1', name: 'Java Feb' }]);
+  const res = await agent.get('/api/performance/plans').expect(200);
+  const actual = res.body.plans[0].actual;
+  expect(actual.toDate).toMatchObject({ leads: 0 });
+  expect(actual.pace).toBe('not_started');
+  // Move the saved plan's ads back so they began 10 days ago.
+  const result = { ...made.body.result, timeline: { ...made.body.result.timeline, adsStart: planAddDays(today, -10), adsEnd: planAddDays(today, 10), adsDays: 21 } };
+  await Plan.updateOne({ _id: made.body.id }, { result });
+  const now = (await agent.get('/api/performance/plans').expect(200)).body.plans[0].actual;
+  expect(now.toDate).toMatchObject({ leads: 200, spend: 30000, crmLeads: 30, cpl: 150 });
+  expect(now).toMatchObject({ joined: 2, fees: 80000, elapsed: 10 });
 });

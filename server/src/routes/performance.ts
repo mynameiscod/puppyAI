@@ -11,7 +11,7 @@ import { mailReady } from '../services/mail';
 import { buildBrief, settingsOf, toAlertDto } from '../services/performance';
 import { buildPlanning, toProductDto } from '../services/planning';
 import { buildReport } from '../services/report';
-import { buildPlanContext, toPlanDto } from '../services/plans';
+import { buildPlanContext, planActuals, toPlanDto } from '../services/plans';
 
 export const performance = Router();
 const me = (req: Request) => req.session as Session;
@@ -90,12 +90,14 @@ const planRules = [
   body('maxBudget').custom((v) => v === null || (typeof v === 'number' && v > 0 && v <= 1e10)),
   body('rateSource').isIn(['own', 'typed', 'estimate']),
   body('cplOverride').custom((v) => v === null || (typeof v === 'number' && v > 0 && v <= 1e6)),
+  body('campaigns').optional().isArray({ max: 50 }), body('campaigns.*.id').isString().isLength({ min: 1, max: 80 }), body('campaigns.*.name').isString().isLength({ max: 200 }),
 ];
 const planInputOf = (b: Request['body']): PlanInput => ({
   name: String(b.name).trim(), productId: b.productId,
   product: { name: String(b.product.name).trim(), fee: Number(b.product.fee), deliveryCost: Number(b.product.deliveryCost), otherCost: Number(b.product.otherCost), profitWanted: Number(b.product.profitWanted) },
   startDate: b.startDate, startTime: b.startTime, seats: Number(b.seats), mode: b.mode, city: String(b.city).trim(), language: b.language,
   channels: [...new Set(b.channels as PlanInput['channels'])], maxBudget: b.maxBudget, rateSource: b.rateSource, cplOverride: b.cplOverride,
+  campaigns: [...new Map(((b.campaigns ?? []) as { id: string; name: string }[]).map((c) => [c.id, { id: c.id, name: String(c.name).trim() }])).values()],
 });
 /** Checks that need the context: a real product, and a date after today. */
 async function workOut(req: Request, res: Response) {
@@ -111,7 +113,8 @@ async function workOut(req: Request, res: Response) {
 performance.get('/performance/plans', async (req, res) => {
   const { tenantId } = me(req);
   const [plans, context] = await Promise.all([Plan.find({ tenantId }).sort({ updatedAt: -1 }).lean(), buildPlanContext(tenantId)]);
-  res.json({ plans: plans.map(toPlanDto), context });
+  const actual = await planActuals(tenantId, plans.map(toPlanDto), context);
+  res.json({ plans: plans.map((p, i) => ({ ...toPlanDto(p), actual: actual[i] })), context });
 });
 
 performance.post('/performance/plans', requireOwner, ...planRules, async (req: Request, res: Response) => {
