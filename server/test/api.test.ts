@@ -8,6 +8,8 @@ import { createApp } from '../src/app';
 import { queueSync } from '../src/jobs/queue';
 import { Account, AdMetric, Connection, Creative, Metric, OAuthState, Tenant, User } from '../src/models';
 import { signIn } from '../src/middleware/auth';
+import { seal } from '../src/services/crypto';
+import { tokenContext } from '../src/services/sync';
 
 const app = createApp();
 beforeAll(startDb);
@@ -204,4 +206,24 @@ test('an ad picture opens only for its own workspace, and cannot run code', asyn
   await other.get('/api/ad-images/not-an-id').expect(404);
   expect((await other.get('/api/ads?days=7')).body).toMatchObject({ mode: 'empty', ads: [], adsets: [] });
   await other.get('/api/ads?days=9').expect(400);
+});
+
+test('an ad preview opens only for an ad of this workspace, and only from Meta', async () => {
+  const { agent, tenantId } = await userOf('viewer');
+  const connection = await Connection.create({ tenantId, network: 'meta', externalUserId: 'u', status: 'connected', connectedAt: new Date(),
+    sealedToken: seal(JSON.stringify({ accessToken: 't' }), tokenContext({ tenantId, network: 'meta' })) });
+  const account = await Account.create({ tenantId, connectionId: connection._id, network: 'meta', externalId: '1', name: 'A', currency: 'INR', timezone: 'Asia/Kolkata' });
+  await AdMetric.create({ tenantId, accountId: account._id, campaignId: 'c', adsetId: 's', adId: '77', date: '2026-12-01', spendMicros: 1, impressions: 1, clicks: 0, results: 0, syncId: 'x' });
+  const iframe = (src: string) => ({ data: [{ body: `<iframe src="${src}" width="320" height="600"></iframe>` }] });
+  stubFetch([['/77/previews', iframe('https://business.facebook.com/ads/api/preview_iframe.php?d=abc&amp;t=xyz')]]);
+  const ok = await agent.get(`/api/ad-preview?ad=${account._id}:77`).expect(200);
+  expect(ok.body).toEqual({ url: 'https://business.facebook.com/ads/api/preview_iframe.php?d=abc&t=xyz', width: 320, height: 600 });
+  expect(ok.headers['content-security-policy']).toContain('frame-src');
+  jest.restoreAllMocks();
+  stubFetch([['/77/previews', iframe('https://evil.example.com/x')]]);
+  await agent.get(`/api/ad-preview?ad=${account._id}:77`).expect(404);
+  await agent.get(`/api/ad-preview?ad=${account._id}:78`).expect(404);
+  await agent.get('/api/ad-preview?ad=nope').expect(400);
+  const { agent: other } = await userOf('owner');
+  await other.get(`/api/ad-preview?ad=${account._id}:77`).expect(404);
 });

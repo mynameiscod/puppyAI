@@ -5,7 +5,7 @@ import { isLiveNetwork, LIVE_NETWORKS, networkName, NETWORKS, type ActivityDto, 
 import { env, missingKeys } from '../env';
 import { queueSync } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
-import { Account, Activity, Connection, Creative, logActivity, OAuthState, type ConnectionDoc, type Id, type OAuthStateDoc } from '../models';
+import { Account, Activity, AdMetric, Connection, Creative, logActivity, OAuthState, type ConnectionDoc, type Id, type OAuthStateDoc } from '../models';
 import { ProviderError, providers } from '../providers';
 import { seal } from '../services/crypto';
 import { buildAds } from '../services/ads';
@@ -232,6 +232,26 @@ api.get('/ad-images/:id', validId, async (req: Request, res: Response) => {
   // A saved picture never changes: a new picture comes with a new creative.
   res.set({ 'Content-Type': found.imageType, 'Cache-Control': 'private, max-age=604800', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" });
   res.send(found.image);
+});
+
+api.get('/ad-preview', query('ad').isString().matches(/^[a-f0-9]{24}:\d{1,30}$/), async (req: Request, res: Response) => {
+  if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'That ad is not valid.' });
+  const [accountId, adId] = String(req.query.ad).split(':') as [string, string];
+  const { tenantId } = me(req);
+  const account = await Account.findOne({ _id: accountId, tenantId, isDemo: false });
+  // Only an ad Puppy has read for this workspace can be previewed.
+  const known = account && await AdMetric.exists({ tenantId, accountId: account._id, adId });
+  const provider = account && providers[account.network];
+  if (!account || !known || !provider?.previewAd) return void res.status(404).json({ error: 'No preview is available for this ad.' });
+  const connection = await Connection.findOne({ _id: account.connectionId, tenantId }).select('+sealedToken');
+  try {
+    const preview = connection && await provider.previewAd(readTokens(connection as ConnectionDoc), adId);
+    if (!preview) return void res.status(404).json({ error: 'Meta has no preview for this ad.' });
+    res.set('Cache-Control', 'no-store').json(preview);
+  } catch (e) {
+    if (!(e instanceof ProviderError)) throw e;
+    res.status(502).json({ error: e.message });
+  }
 });
 
 api.get('/activity', async (req, res) => {

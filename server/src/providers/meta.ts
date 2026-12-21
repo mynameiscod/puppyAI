@@ -56,6 +56,7 @@ function months(from: string, to: string): [string, string][] {
 
 // "lead" is Meta's own total. Adding the other lead rows would count people twice.
 const CREATIVES_PER_SYNC = 150;
+export const PREVIEW_HOSTS = ['business.facebook.com', 'www.facebook.com'];
 const leads = (r: any) => Number(r.actions?.find((a: any) => a.action_type === 'lead')?.value ?? 0);
 
 async function tokenCall(params: Record<string, string>): Promise<{ access_token: string; expires_in?: number }> {
@@ -118,6 +119,18 @@ export const meta: AdProvider = {
       }
     }
     return out;
+  },
+
+  async previewAd({ accessToken }, adId) {
+    const body = await get(`/${adId}/previews`, { ad_format: 'MOBILE_FEED_STANDARD' }, accessToken);
+    const html = String(body.data?.[0]?.body ?? '');
+    const src = /src="([^"]+)"/.exec(html)?.[1]?.replace(/&amp;/g, '&');
+    if (!src) return null;
+    const url = new URL(src);
+    // Only Meta's own preview page is ever put in the frame.
+    if (url.protocol !== 'https:' || !PREVIEW_HOSTS.includes(url.hostname)) return null;
+    const size = (name: string) => Number(new RegExp(`${name}="(\\d+)"`).exec(html)?.[1]) || null;
+    return { url: url.href, width: size('width') ?? 540, height: size('height') ?? 690 };
   },
 
   async fetchAds({ accessToken }, { externalId }, from, to, have = new Set<string>()) {

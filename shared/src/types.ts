@@ -93,6 +93,8 @@ export interface AdRow extends AdNumbers {
   key: string; network: LiveNetwork; account: string; campaignKey: string; campaign: string; adsetKey: string; adset: string;
   name: string; status: string; running: boolean;
   kind: AdKind | null; image: string | null; title: string; body: string; cta: string;
+  /** The network can show its own preview of this ad, which plays videos. */
+  canPreview: boolean;
 }
 export interface AdsetRow extends AdNumbers {
   key: string; network: LiveNetwork; account: string; campaignKey: string; campaign: string;

@@ -2,6 +2,7 @@ import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import express, { type ErrorRequestHandler, type Router } from 'express';
 import helmet from 'helmet';
+import { PREVIEW_HOSTS } from './providers/meta';
 import mongoose from 'mongoose';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -29,7 +30,7 @@ export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   if (env.production) app.set('trust proxy', 1);
-  app.use(helmet({ contentSecurityPolicy: { directives: { 'style-src': ["'self'", "'unsafe-inline'"], 'upgrade-insecure-requests': env.appUrl.startsWith('https:') ? [] : null } } }));
+  app.use(helmet({ contentSecurityPolicy: { directives: { 'style-src': ["'self'", "'unsafe-inline'"], 'frame-src': ["'self'", ...PREVIEW_HOSTS.map((h) => `https://${h}`)], 'upgrade-insecure-requests': env.appUrl.startsWith('https:') ? [] : null } } }));
   app.use(compression(), express.json({ limit: '100kb' }), cookieParser());
 
   // Deploys move visitors to a new version only after this says yes.

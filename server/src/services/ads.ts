@@ -48,6 +48,7 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
       running: isRunning(r.adStatus) && (account.network === 'meta' || isRunning(r.adsetStatus)),
       kind: (c?.kind as AdKind | undefined) ?? null, image: c?.imageType ? `/api/ad-images/${c._id}` : null,
       title: c?.title ?? '', body: c?.body ?? '', cta: c?.cta ?? '',
+      canPreview: account.network === 'meta' && !account.isDemo,
       ...numbers(r),
     };
     return { r, ad };

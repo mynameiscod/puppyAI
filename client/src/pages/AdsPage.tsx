@@ -1,9 +1,10 @@
 import { networkName, type AdRow, type AdsDto, type AdsetRow } from '@puppy/shared';
-import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, CircleCheck, Download, Grid2x2, List, Play, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, CircleCheck, Download, Eye, Grid2x2, List, Play, Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from 'react-bootstrap';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AccountFilter } from '../components/AccountFilter';
+import { AdPreview } from '../components/AdPreview';
 import { CostChart, PROVEN } from '../components/CostChart';
 import { Logo } from '../components/Logo';
 import { useApi, usePolling } from '../lib/api';
@@ -46,13 +47,16 @@ function Picture({ ad, small }: { ad: AdRow; small?: boolean }) {
   );
 }
 
-function AdCard({ ad, label, currency, badge }: { ad: AdRow; label: string; currency: string; badge?: Badge }) {
+function AdCard({ ad, label, currency, badge, onPreview }: { ad: AdRow; label: string; currency: string; badge?: Badge; onPreview: (ad: AdRow) => void }) {
   const Icon = badge?.tone === 'good' ? CircleCheck : AlertTriangle;
   return (
     <article className="ad-card">
       <div className="ad-pic">
         <Picture ad={ad} />
         {ad.kind === 'video' && <span className="ad-tag"><Play size={13} aria-hidden /> Video</span>}
+        {ad.canPreview && (ad.kind === 'video'
+          ? <button className="play-btn" onClick={() => onPreview(ad)} aria-label={`Play ${ad.name}`}><Play size={30} aria-hidden /></button>
+          : <button className="preview-btn" onClick={() => onPreview(ad)}><Eye size={15} aria-hidden /> Preview</button>)}
         {badge && <span className={`ad-badge ${badge.tone}`}><Icon size={14} aria-hidden /> {badge.text}</span>}
       </div>
       <div className="ad-body">
@@ -86,6 +90,7 @@ export function AdsPage() {
   const [adSort, setAdSort] = useState<Sort>({ key: 'results', down: true });
   const [setSort, setSetSort] = useState<Sort>({ key: 'spend', down: true });
   const [all, setAll] = useState(false);
+  const [previewing, setPreviewing] = useState<AdRow | null>(null);
   const { data: d, error, loading, reload } = useApi<AdsDto>(`/ads?days=${days}${currency ? `&currency=${currency}` : ''}${accounts.length ? `&accounts=${accounts.join(',')}` : ''}`);
   usePolling(!!d?.syncing, reload);
   const campaign = params.get('campaign') ?? '';
@@ -215,14 +220,14 @@ export function AdsPage() {
             </div>
 
             {view === 'ads' ? (!ads.length ? <p className="muted mb-0">No ad matches. Clear the search or choose All.</p> : layout === 'grid' ? (
-              <div className="ad-grid">{(all ? ads : ads.slice(0, SHOW)).map((a) => <AdCard key={a.key} ad={a} label={label} currency={d.currency} badge={badges.get(a.key)} />)}</div>
+              <div className="ad-grid">{(all ? ads : ads.slice(0, SHOW)).map((a) => <AdCard key={a.key} ad={a} label={label} currency={d.currency} badge={badges.get(a.key)} onPreview={setPreviewing} />)}</div>
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table className="data camp-table">
                   <Head cols={AD_COLS(net?.resultsLabel ?? 'Results')} sort={adSort} onSort={setAdSort} />
                   <tbody>{(all ? ads : ads.slice(0, SHOW)).map((a) => (
                     <tr key={a.key}>
-                      <td><span className="cell-name"><span className="thumb"><Picture ad={a} small /></span><span><strong>{a.name}</strong><small><i className={`dot ${a.running ? 'on' : ''}`} />{readable(a.status)}, {a.adset}</small></span></span></td>
+                      <td><span className="cell-name">{a.canPreview ? <button className="thumb thumb-btn" onClick={() => setPreviewing(a)} aria-label={`${a.kind === 'video' ? 'Play' : 'Preview'} ${a.name}`}><Picture ad={a} small />{a.kind === 'video' && <Play size={16} aria-hidden />}</button> : <span className="thumb"><Picture ad={a} small /></span>}<span><strong>{a.name}</strong><small><i className={`dot ${a.running ? 'on' : ''}`} />{readable(a.status)}, {a.adset}</small></span></span></td>
                       <td className="num">{money(a.spend, d.currency)}</td><td className="num">{count(a.impressions)}</td><td className="num">{count(a.clicks)}</td>
                       <td className="num">{percent(a.ctr)}</td><td className="num">{count(a.results)}</td><td className="num">{money(a.costPerResult, d.currency)}</td>
                     </tr>
@@ -250,6 +255,7 @@ export function AdsPage() {
           </section>
         </>}
       </div>
+      <AdPreview ad={previewing} onClose={() => setPreviewing(null)} />
     </div>
   );
 }

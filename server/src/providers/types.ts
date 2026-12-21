@@ -28,6 +28,8 @@ export interface AdProvider {
   listAccounts(tokens: Tokens): Promise<{ accounts: DiscoveredAccount[]; warnings: string[] }>;
   fetchDaily(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string): Promise<DailyRow[]>;
   /** Ad sets (Google: ad groups) and ads, day by day, with what each ad looks like. `have` lists creatives already saved, which need no new read. */
+  /** A short-lived link to the network's own preview of one ad, which plays videos. Not every network has one. */
+  previewAd?(tokens: Tokens, adId: string): Promise<{ url: string; width: number; height: number } | null>;
   fetchAds(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string, have?: Set<string>): Promise<AdsData>;
 }
 
