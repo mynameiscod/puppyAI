@@ -1,8 +1,9 @@
 import { networkName, type ActionItem, type DashboardDto, type Evidence, type Insight, type LiveNetwork, type NetworkRow, type SessionUser } from '@puppy/shared';
-import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, CircleAlert, CircleCheck, Info, Layers, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, CircleAlert, CircleCheck, Info, RefreshCw } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Button, Dropdown } from 'react-bootstrap';
+import { Button } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
+import { AccountFilter } from '../components/AccountFilter';
 import { CampaignTable } from '../components/CampaignTable';
 import { Logo } from '../components/Logo';
 import { TrendChart } from '../components/TrendChart';
@@ -48,33 +49,6 @@ function Insights({ items }: { items: Insight[] }) {
         return <li key={i.id} className={`action ${i.tone === 'good' ? 'good' : i.tone === 'watch' ? 'warning' : ''}`}><Icon size={20} aria-hidden /><div><strong>{i.title}</strong><p className="mb-0">{i.detail}</p></div></li>;
       })}</ul> : <p className="muted mb-0">Nothing unusual in this period, or too few results to judge fairly.</p>}
     </section>
-  );
-}
-
-/** One filter for the whole page, so every number below always describes the same accounts. */
-function AccountFilter({ d, value, onChange }: { d: DashboardDto; value: string[]; onChange: (ids: string[]) => void }) {
-  const toggle = (id: string) => {
-    const base = value.length ? value : d.choices.map((c) => c.id);
-    const next = base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
-    onChange(next.length === d.choices.length ? [] : next);
-  };
-  const only = d.choices.filter((c) => value.includes(c.id));
-  return (
-    <Dropdown autoClose="outside">
-      <Dropdown.Toggle variant="outline-secondary"><Layers size={16} aria-hidden /> {!only.length ? `All ${d.choices.length} accounts` : only.length === 1 ? only[0]!.name : `${only.length} of ${d.choices.length} accounts`}</Dropdown.Toggle>
-      <Dropdown.Menu align="end" className="pick-menu">
-        <button className="text-btn" disabled={!value.length} onClick={() => onChange([])}>Show all accounts</button>
-        {d.choices.map((c) => {
-          const on = !value.length || value.includes(c.id);
-          return (
-            <div key={c.id} className="pick-row">
-              <label><input className="form-check-input" type="checkbox" checked={on} disabled={on && value.length === 1} onChange={() => toggle(c.id)} /><Logo id={c.network} name={networkName(c.network)} size={24} /><span>{c.name}</span></label>
-              <button className="text-btn" onClick={() => onChange([c.id])} aria-label={`Show only ${c.name}`}>Only</button>
-            </div>
-          );
-        })}
-      </Dropdown.Menu>
-    </Dropdown>
   );
 }
 
@@ -183,7 +157,7 @@ export function DashboardPage({ user }: { user: SessionUser }) {
         <div><h1>Overview</h1><p className="muted">{shortDate(d.range.from)} to {shortDate(d.range.to)}, full days only. {d.syncing ? 'Updating now…' : `Updated ${ago(d.lastSyncedAt)}.`}</p></div>
         <div className="controls">
           <div className="seg" role="group" aria-label="Period">{[7, 14, 30].map((n) => <button key={n} aria-pressed={days === n} onClick={() => setDays(n)}>{n} days</button>)}</div>
-          {d.choices.length > 1 && <AccountFilter d={d} value={accounts} onChange={setAccounts} />}
+          {d.choices.length > 1 && <AccountFilter choices={d.choices} value={accounts} onChange={setAccounts} />}
           {d.currencies.length > 1 && <select className="form-select w-auto" aria-label="Currency" value={currency || d.currency} onChange={(e) => { setCurrency(e.target.value); setAccounts([]); }}>{d.currencies.map((c) => <option key={c}>{c}</option>)}</select>}
           {owner && <Button variant="outline-secondary" disabled={busy || d.syncing} onClick={() => act(() => http.post('/sync'))}><RefreshCw size={16} className={d.syncing ? 'spin' : ''} /> Update</Button>}
         </div>

@@ -3,14 +3,14 @@ import { networkName } from '@puppy/shared';
 import { Account, Connection, Metric, Tenant, type AccountDoc, type Id } from '../models';
 import { addDays, eachDay, todayIn } from './dates';
 
-const RESULT_LABEL: Record<LiveNetwork, string> = { meta: 'Leads', google: 'Conversions' };
-const money = (micros: number) => Math.round(micros / 10_000) / 100;
-const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
+export const RESULT_LABEL: Record<LiveNetwork, string> = { meta: 'Leads', google: 'Conversions' };
+export const money = (micros: number) => Math.round(micros / 10_000) / 100;
+export const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
 
 interface Sum { spend: number; impressions: number; clicks: number; results: number }
 const zero = (): Sum => ({ spend: 0, impressions: 0, clicks: 0, results: 0 });
 const add = (t: Sum, r: Sum) => { t.spend += r.spend; t.impressions += r.impressions; t.clicks += r.clicks; t.results += r.results; };
-const isRunning = (status: string) => ['ACTIVE', 'ENABLED'].includes(status);
+export const isRunning = (status: string) => ['ACTIVE', 'ENABLED'].includes(status);
 const totals = (s: Sum): Totals => ({
   spend: money(s.spend), impressions: s.impressions, clicks: s.clicks,
   ctr: ratio(s.clicks, s.impressions), cpc: ratio(money(s.spend), s.clicks),
@@ -54,22 +54,26 @@ export function findInsights(networks: NetworkRow[], campaigns: CampaignRow[], p
   return out;
 }
 
-export async function buildDashboard(tenantId: Id, days: number, wantedCurrency?: string, now = new Date(), only: string[] = []): Promise<DashboardDto> {
-  const [tenant, allAccounts, connections] = await Promise.all([
-    Tenant.findById(tenantId), Account.find({ tenantId }).sort({ network: 1, name: 1 }), Connection.find({ tenantId }),
-  ]);
-  const to = addDays(todayIn(tenant?.timezone ?? 'Asia/Kolkata', now), -1);
-  const from = addDays(to, 1 - days);
-  const previousTo = addDays(from, -1);
-  const previousFrom = addDays(previousTo, 1 - days);
-
+/** The same accounts, currency and filter rules for every page that shows numbers. */
+export async function pickAccounts(tenantId: Id, wantedCurrency?: string, only: string[] = []) {
+  const [tenant, allAccounts] = await Promise.all([Tenant.findById(tenantId), Account.find({ tenantId }).sort({ network: 1, name: 1 })]);
   const currencies = [...new Set(allAccounts.map((a) => a.currency))].sort((a, b) => Number(b === 'INR') - Number(a === 'INR') || a.localeCompare(b));
   const currency = wantedCurrency && currencies.includes(wantedCurrency) ? wantedCurrency : currencies[0] ?? 'INR';
   // Rupees and dollars are never added together. The page shows one currency at a time.
   const inCurrency = allAccounts.filter((a) => a.currency === currency);
   // An account that was removed or is in another currency drops out of the filter. With none left, all are shown.
   const picked = inCurrency.filter((a) => only.includes(String(a._id)));
-  const accounts = picked.length ? picked : inCurrency;
+  return { tenant, allAccounts, currencies, currency, inCurrency, picked, accounts: picked.length ? picked : inCurrency };
+}
+
+export async function buildDashboard(tenantId: Id, days: number, wantedCurrency?: string, now = new Date(), only: string[] = []): Promise<DashboardDto> {
+  const [{ tenant, allAccounts, currencies, currency, inCurrency, picked, accounts }, connections] = await Promise.all([
+    pickAccounts(tenantId, wantedCurrency, only), Connection.find({ tenantId }),
+  ]);
+  const to = addDays(todayIn(tenant?.timezone ?? 'Asia/Kolkata', now), -1);
+  const from = addDays(to, 1 - days);
+  const previousTo = addDays(from, -1);
+  const previousFrom = addDays(previousTo, 1 - days);
 
   const rows = await Metric.aggregate<{ _id: { a: Id; c: string; d: string }; name: string; status: string } & Sum>([
     { $match: { tenantId, accountId: { $in: accounts.map((a) => a._id) }, date: { $gte: addDays(previousFrom, -2) } } },

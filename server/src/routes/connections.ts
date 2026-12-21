@@ -5,12 +5,13 @@ import { isLiveNetwork, LIVE_NETWORKS, networkName, NETWORKS, type ActivityDto, 
 import { env, missingKeys } from '../env';
 import { queueSync } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
-import { Account, Activity, Connection, logActivity, Metric, OAuthState, type ConnectionDoc, type Id, type OAuthStateDoc } from '../models';
+import { Account, Activity, Connection, Creative, logActivity, OAuthState, type ConnectionDoc, type Id, type OAuthStateDoc } from '../models';
 import { ProviderError, providers } from '../providers';
 import { seal } from '../services/crypto';
+import { buildAds } from '../services/ads';
 import { buildDashboard, toAccountDto } from '../services/dashboard';
 import { DEMO_ACCOUNTS } from '../services/demo';
-import { readTokens, removeConnection, removeDemo, tokenContext } from '../services/sync';
+import { deleteAccountData, readTokens, removeConnection, removeDemo, tokenContext } from '../services/sync';
 
 export const api = Router();
 export const oauth = Router();
@@ -23,7 +24,7 @@ async function useAccounts(connection: ConnectionDoc, externalIds: string[], act
   await removeDemo(tenantId);
   const dropped = await Account.find({ tenantId, connectionId: connection._id, externalId: { $nin: chosen.map((a) => a.externalId!) } });
   await Account.deleteMany({ _id: { $in: dropped.map((a) => a._id) } });
-  await Metric.deleteMany({ tenantId, accountId: { $in: dropped.map((a) => a._id) } });
+  await deleteAccountData(tenantId, dropped.map((a) => a._id));
   const saved = await Promise.all(chosen.map((a) => Account.findOneAndUpdate(
     { tenantId, network: connection.network, externalId: a.externalId! },
     {
@@ -216,6 +217,21 @@ api.get('/dashboard', query('days').isIn(['7', '14', '30']), query('currency').o
   if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'That period or filter is not valid.' });
   res.json(await buildDashboard(me(req).tenantId, Number(req.query.days), req.query.currency as string | undefined, undefined,
     (req.query.accounts as string | undefined)?.split(',')));
+});
+
+api.get('/ads', query('days').isIn(['7', '14', '30']), query('currency').optional().isString().isLength({ max: 3 }),
+  query('accounts').optional().isString().matches(/^[a-f0-9]{24}(,[a-f0-9]{24}){0,199}$/), async (req: Request, res: Response) => {
+  if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'That period or filter is not valid.' });
+  res.json(await buildAds(me(req).tenantId, Number(req.query.days), req.query.currency as string | undefined, undefined,
+    (req.query.accounts as string | undefined)?.split(',')));
+});
+
+api.get('/ad-images/:id', validId, async (req: Request, res: Response) => {
+  const found = validationResult(req).isEmpty() ? await Creative.findOne({ _id: req.params.id, tenantId: me(req).tenantId }).select('+image imageType') : null;
+  if (!found?.image || !found.imageType) return void res.status(404).end();
+  // A saved picture never changes: a new picture comes with a new creative.
+  res.set({ 'Content-Type': found.imageType, 'Cache-Control': 'private, max-age=604800', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" });
+  res.send(found.image);
 });
 
 api.get('/activity', async (req, res) => {

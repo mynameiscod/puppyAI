@@ -6,7 +6,7 @@ jest.mock('../src/jobs/queue', () => ({ queueSync: jest.fn(async () => undefined
 jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefined), mailReady: () => true }));
 import { createApp } from '../src/app';
 import { queueSync } from '../src/jobs/queue';
-import { Account, Connection, Metric, OAuthState, Tenant, User } from '../src/models';
+import { Account, AdMetric, Connection, Creative, Metric, OAuthState, Tenant, User } from '../src/models';
 import { signIn } from '../src/middleware/auth';
 
 const app = createApp();
@@ -187,6 +187,21 @@ test('disconnect removes the login, its accounts and its numbers', async () => {
   await agent.put(`/api/connections/${id}/accounts`).send({ externalIds: ['11'] });
   const account = (await Account.findOne())!;
   await Metric.create({ tenantId: account.tenantId, accountId: account._id, campaignId: '1', date: '2026-12-01', spendMicros: 1, impressions: 1, clicks: 1, results: 0, syncId: 'x' });
+  await AdMetric.create({ tenantId: account.tenantId, accountId: account._id, campaignId: '1', adsetId: '2', adId: '3', date: '2026-12-01', spendMicros: 1, impressions: 1, clicks: 1, results: 0, syncId: 'x' });
+  await Creative.create({ tenantId: account.tenantId, accountId: account._id, creativeId: 'k', kind: 'image' });
   await agent.delete(`/api/connections/${id}`).expect(200);
-  expect([await Connection.countDocuments(), await Account.countDocuments(), await Metric.countDocuments()]).toEqual([0, 0, 0]);
+  expect([await Connection.countDocuments(), await Account.countDocuments(), await Metric.countDocuments(), await AdMetric.countDocuments(), await Creative.countDocuments()]).toEqual([0, 0, 0, 0, 0]);
+});
+
+test('an ad picture opens only for its own workspace, and cannot run code', async () => {
+  const { agent, tenantId } = await userOf('viewer');
+  const picture = await Creative.create({ tenantId, accountId: new Types.ObjectId(), creativeId: 'k', kind: 'image', image: Buffer.from('<svg/>'), imageType: 'image/svg+xml' });
+  const res = await agent.get(`/api/ad-images/${picture._id}`).expect(200);
+  expect(res.headers['content-security-policy']).toContain("default-src 'none'");
+  expect(res.headers['x-content-type-options']).toBe('nosniff');
+  const { agent: other } = await userOf('owner');
+  await other.get(`/api/ad-images/${picture._id}`).expect(404);
+  await other.get('/api/ad-images/not-an-id').expect(404);
+  expect((await other.get('/api/ads?days=7')).body).toMatchObject({ mode: 'empty', ads: [], adsets: [] });
+  await other.get('/api/ads?days=9').expect(400);
 });

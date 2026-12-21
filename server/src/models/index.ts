@@ -55,6 +55,8 @@ const accountSchema = new Schema({
   syncState: { type: String, enum: ['queued', 'syncing', 'ok', 'error'], default: 'queued' },
   syncError: { type: String, default: null },
   lastSyncedAt: { type: Date, default: null },
+  // Ad sets and ads are read after the campaigns. If only they fail, campaign numbers still update.
+  adsError: { type: String, default: null },
 }, { timestamps: true });
 accountSchema.index({ tenantId: 1, network: 1, externalId: 1 }, { unique: true });
 
@@ -74,6 +76,44 @@ const metricSchema = new Schema({
 });
 metricSchema.index({ accountId: 1, campaignId: 1, date: 1 }, { unique: true });
 metricSchema.index({ tenantId: 1, accountId: 1, date: 1 });
+
+const adMetricSchema = new Schema({
+  tenantId: { type: Schema.Types.ObjectId, required: true },
+  accountId: { type: Schema.Types.ObjectId, required: true },
+  campaignId: { type: String, required: true },
+  campaignName: { type: String, default: '' },
+  adsetId: { type: String, required: true },
+  adsetName: { type: String, default: '' },
+  adsetStatus: { type: String, default: '' },
+  adId: { type: String, required: true },
+  adName: { type: String, default: '' },
+  adStatus: { type: String, default: '' },
+  creativeId: { type: String, default: '' },
+  date: { type: String, required: true },
+  spendMicros: { type: Number, required: true },
+  impressions: { type: Number, required: true },
+  clicks: { type: Number, required: true },
+  results: { type: Number, required: true },
+  syncId: { type: String, required: true },
+});
+adMetricSchema.index({ accountId: 1, adId: 1, date: 1 }, { unique: true });
+adMetricSchema.index({ tenantId: 1, accountId: 1, date: 1 });
+
+const creativeSchema = new Schema({
+  tenantId,
+  accountId: { type: Schema.Types.ObjectId, required: true },
+  creativeId: { type: String, required: true },
+  kind: { type: String, enum: ['image', 'video', 'text'], required: true },
+  title: { type: String, default: '' },
+  body: { type: String, default: '' },
+  cta: { type: String, default: '' },
+  // The network's link expires within days, so the picture itself is kept.
+  sourceUrl: { type: String, default: null },
+  image: { type: Buffer, select: false },
+  imageType: { type: String, default: null },
+  imageTriedAt: { type: Date, default: null },
+}, { timestamps: true });
+creativeSchema.index({ accountId: 1, creativeId: 1 }, { unique: true });
 
 const oauthStateSchema = new Schema({
   _id: { type: String },
@@ -106,6 +146,8 @@ export const User = model('User', userSchema);
 export const Connection = model('Connection', connectionSchema);
 export const Account = model('AdAccount', accountSchema);
 export const Metric = model('MetricDaily', metricSchema);
+export const AdMetric = model('AdMetricDaily', adMetricSchema);
+export const Creative = model('Creative', creativeSchema);
 export const OAuthState = model('OAuthState', oauthStateSchema);
 export const EmailToken = model('EmailToken', emailTokenSchema);
 export const Setting = model('Setting', settingSchema);

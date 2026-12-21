@@ -1,5 +1,5 @@
 import type { Health, LiveNetwork } from '@puppy/shared';
-import type { DailyRow } from '../providers';
+import type { AdDailyRow, AdsData, CreativeInfo, DailyRow } from '../providers';
 import { eachDay } from './dates';
 
 interface DemoCampaign { id: string; name: string; perDay: number; cpm: number; ctr: number; rate: number }
@@ -46,4 +46,70 @@ export function demoRows(externalId: string, from: string, to: string, yesterday
       impressions, clicks, results: Math.round(clicks * c.rate * (0.8 + noise(`${date}r${c.id}`) * 0.4)),
     }];
   }));
+}
+
+interface DemoAd { adset: string; name: string; kind: 'image' | 'video' | 'text'; title: string; body: string; spend: number; results: number }
+const META_ADS: DemoAd[] = [
+  { adset: 'Students 18 to 24, Hyderabad', name: 'Video: a student\'s first job', kind: 'video', title: 'From fresher to developer in 6 months', body: 'Hear how Ravi got placed after our full stack course.', spend: 0.34, results: 0.42 },
+  { adset: 'Students 18 to 24, Hyderabad', name: 'Image: placement numbers', kind: 'image', title: '1,200 students placed last year', body: 'Book a free demo class this weekend.', spend: 0.22, results: 0.12 },
+  { adset: 'Lookalike: past students', name: 'Image: weekend batch', kind: 'image', title: 'New weekend batch starts Monday', body: 'Learn while you work. Limited seats.', spend: 0.27, results: 0.3 },
+  { adset: 'Lookalike: past students', name: 'Video: demo class clip', kind: 'video', title: 'Watch 2 minutes of a real class', body: 'See how our trainers teach before you join.', spend: 0.17, results: 0.16 },
+];
+const GOOGLE_ADS: DemoAd[] = [
+  { adset: 'Course keywords', name: 'Search ad A', kind: 'text', title: 'Full Stack Course | Placement Support | Free Demo Class', body: 'Live classes with projects. Join 1,200 placed students.', spend: 0.38, results: 0.44 },
+  { adset: 'Course keywords', name: 'Search ad B', kind: 'text', title: 'Learn Java in Hyderabad | Weekend Batches', body: 'Classroom and online. Talk to a counsellor today.', spend: 0.24, results: 0.2 },
+  { adset: 'Location keywords', name: 'Search ad C', kind: 'text', title: 'Training Institute Near You | Madhapur', body: 'Walk in for a free career session.', spend: 0.38, results: 0.36 },
+];
+const COLOURS = [['#0d4f43', '#f5b13d'], ['#1f3a8a', '#38bdf8'], ['#7c2d12', '#fb923c'], ['#4c1d95', '#f472b6']];
+const xml = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** A made-up ad picture, drawn here, so sample data needs nothing from outside. */
+function picture(ad: DemoAd, n: number): string {
+  const [a, b] = COLOURS[n % COLOURS.length]!;
+  const lines: string[] = [];
+  for (const word of ad.title.split(' ')) {
+    const last = lines.at(-1);
+    if (last !== undefined && `${last} ${word}`.length <= 16) lines[lines.length - 1] = `${last} ${word}`;
+    else lines.push(word);
+  }
+  const text = lines.map((l, i) => `<text x="36" y="${130 + i * 50}" font-size="42" font-weight="700" fill="#fff">${xml(l)}</text>`).join('');
+  const play = ad.kind === 'video' ? '<circle cx="240" cy="350" r="38" fill="#fff" opacity=".9"/><path d="M228 330v40l32-20z" fill="#15231f"/>' : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 480" font-family="system-ui,sans-serif"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="480" height="480" fill="url(#g)"/><rect x="36" y="414" width="104" height="34" rx="17" fill="#fff" opacity=".9"/><text x="88" y="437" font-size="17" font-weight="700" text-anchor="middle" fill="#15231f">SAMPLE</text>${text}${play}</svg>`;
+}
+
+/** Splits whole numbers so the parts always add up to the campaign exactly. */
+function split(total: number, weights: number[], step = 1): number[] {
+  const sum = weights.reduce((x, y) => x + y, 0);
+  const parts = weights.map((w) => Math.floor((total * w) / sum / step) * step);
+  parts[parts.length - 1]! += total - parts.reduce((x, y) => x + y, 0);
+  return parts;
+}
+
+export type DemoCreative = CreativeInfo & { svg?: string };
+export function demoAds(externalId: string, from: string, to: string, yesterday: string): AdsData & { creatives: DemoCreative[] } {
+  const account = DEMO_ACCOUNTS.find((a) => a.externalId === externalId);
+  if (!account) return { rows: [], creatives: [] };
+  const templates = account.network === 'meta' ? META_ADS : GOOGLE_ADS;
+  const creatives: DemoCreative[] = [];
+  const ads = account.campaigns.flatMap((c, ci) => templates.map((t, ti) => {
+    const adId = `${c.id}-ad${ti + 1}`;
+    const creative: DemoCreative = { creativeId: `${adId}-creative`, kind: t.kind, title: t.title, body: t.body, cta: t.kind === 'text' ? '' : 'LEARN_MORE', imageUrl: null };
+    if (t.kind !== 'text') creative.svg = picture(t, ci + ti);
+    creatives.push(creative);
+    return { ...t, campaign: c, adId, adsetId: `${c.id}-set${[...new Set(templates.map((x) => x.adset))].indexOf(t.adset) + 1}`, creativeId: creative.creativeId };
+  }));
+  const rows: AdDailyRow[] = demoRows(externalId, from, to, yesterday).flatMap((r) => {
+    const mine = ads.filter((a) => a.campaign.id === r.campaignId);
+    const shares = mine.map((a) => a.spend * (0.85 + noise(`${r.date}${a.adId}`) * 0.3));
+    const spend = split(r.spendMicros, shares, 10_000);
+    const views = split(r.impressions, shares);
+    const clicks = split(r.clicks, shares);
+    const results = split(r.results, mine.map((a, i) => a.results * (0.8 + noise(`${a.adId}${r.date}`) * 0.4) + i * 1e-9));
+    return mine.map((a, i) => ({
+      campaignId: r.campaignId, campaignName: r.campaignName, adsetId: a.adsetId, adsetName: a.adset, adsetStatus: 'ACTIVE',
+      adId: a.adId, adName: a.name, adStatus: 'ACTIVE', creativeId: a.creativeId, date: r.date,
+      spendMicros: spend[i]!, impressions: views[i]!, clicks: clicks[i]!, results: results[i]!,
+    }));
+  });
+  return { rows, creatives };
 }

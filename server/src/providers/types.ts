@@ -11,12 +11,24 @@ export interface DailyRow {
   spendMicros: number; impressions: number; clicks: number; results: number;
 }
 
+export interface AdDailyRow {
+  campaignId: string; campaignName: string; adsetId: string; adsetName: string; adsetStatus: string;
+  adId: string; adName: string; adStatus: string; creativeId: string; date: string;
+  spendMicros: number; impressions: number; clicks: number; results: number;
+}
+export type CreativeKind = 'image' | 'video' | 'text';
+/** What an ad looks like. `imageUrl` is the network's own link, which can expire, so the picture is copied once. */
+export interface CreativeInfo { creativeId: string; kind: CreativeKind; title: string; body: string; cta: string; imageUrl: string | null }
+export interface AdsData { rows: AdDailyRow[]; creatives: CreativeInfo[] }
+
 /** Deliberately has no method that writes. Creating or changing ads needs a separate, approved connector. */
 export interface AdProvider {
   authUrl(state: string): string;
   exchange(code: string): Promise<Grant>;
   listAccounts(tokens: Tokens): Promise<{ accounts: DiscoveredAccount[]; warnings: string[] }>;
   fetchDaily(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string): Promise<DailyRow[]>;
+  /** Ad sets (Google: ad groups) and ads, day by day, with what each ad looks like. */
+  fetchAds(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string): Promise<AdsData>;
 }
 
 export type ProblemKind = 'reconnect' | 'permission' | 'temporary' | 'rejected';

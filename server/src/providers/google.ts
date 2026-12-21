@@ -1,6 +1,6 @@
 import type { Health } from '@puppy/shared';
 import { env, redirectUri } from '../env';
-import { ProviderError, request, type AdProvider, type DiscoveredAccount } from './types';
+import { ProviderError, request, type AdProvider, type CreativeInfo, type DiscoveredAccount } from './types';
 
 const SCOPE = 'https://www.googleapis.com/auth/adwords';
 const api = () => `https://googleads.googleapis.com/${env.googleVersion}`;
@@ -117,5 +117,28 @@ export const google: AdProvider = {
       impressions: Number(r.metrics?.impressions ?? 0), clicks: Number(r.metrics?.clicks ?? 0),
       results: Number(r.metrics?.conversions ?? 0),
     }));
+  },
+
+  async fetchAds({ refreshToken }, { externalId, managerId }, from, to) {
+    const found = await search(await access(refreshToken), externalId, managerId,
+      `SELECT campaign.id, campaign.name, ad_group.id, ad_group.name, ad_group.status, ad_group_ad.status, ad_group_ad.ad.id, ad_group_ad.ad.name, ad_group_ad.ad.type, ad_group_ad.ad.responsive_search_ad.headlines, ad_group_ad.ad.responsive_search_ad.descriptions, segments.date, metrics.cost_micros, metrics.impressions, metrics.clicks, metrics.conversions FROM ad_group_ad WHERE segments.date BETWEEN '${from}' AND '${to}'`);
+    const creatives = new Map<string, CreativeInfo>();
+    const rows = found.map((r) => {
+      const ad = r.adGroupAd?.ad ?? {};
+      const id = String(ad.id);
+      const headlines: string[] = (ad.responsiveSearchAd?.headlines ?? []).map((h: any) => String(h.text ?? '')).filter(Boolean);
+      const lines: string[] = (ad.responsiveSearchAd?.descriptions ?? []).map((h: any) => String(h.text ?? '')).filter(Boolean);
+      // Search ads have no picture: the words are the ad.
+      creatives.set(id, { creativeId: `ad-${id}`, kind: 'text', title: headlines.slice(0, 3).join(' | '), body: lines[0] ?? '', cta: '', imageUrl: null });
+      return {
+        campaignId: String(r.campaign.id), campaignName: r.campaign.name ?? '',
+        adsetId: String(r.adGroup?.id), adsetName: r.adGroup?.name ?? '', adsetStatus: r.adGroup?.status ?? '',
+        adId: id, adName: ad.name || headlines[0] || `Ad ${id}`, adStatus: r.adGroupAd?.status ?? '', creativeId: `ad-${id}`,
+        date: r.segments.date, spendMicros: Number(r.metrics?.costMicros ?? 0),
+        impressions: Number(r.metrics?.impressions ?? 0), clicks: Number(r.metrics?.clicks ?? 0),
+        results: Number(r.metrics?.conversions ?? 0),
+      };
+    });
+    return { rows, creatives: [...creatives.values()] };
   },
 };

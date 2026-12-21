@@ -4,6 +4,7 @@ import { Shell } from './components/Shell';
 import { useApi } from './lib/api';
 import { AccountsPage } from './pages/AccountsPage';
 import { ActivityPage } from './pages/ActivityPage';
+import { AdsPage } from './pages/AdsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { PrivacyPage, TermsPage } from './pages/LegalPages';
 import { NetworksPage } from './pages/NetworksPage';
@@ -37,6 +38,7 @@ export function App() {
     <Shell user={data.user} onSignOut={reload}>
       <Routes>
         <Route path="/" element={<DashboardPage user={data.user} />} />
+        <Route path="/ads" element={<AdsPage />} />
         <Route path="/networks" element={<NetworksPage owner={owner} admin={data.user.platformAdmin} />} />
         <Route path="/connections/:id/accounts" element={owner ? <AccountsPage /> : <Navigate to="/networks" replace />} />
         {data.user.platformAdmin && <Route path="/setup" element={<SetupPage />} />}

@@ -1,0 +1,85 @@
+import type { AdKind, AdRow, AdsDto, AdsetRow, LiveNetwork } from '@puppy/shared';
+import { AdMetric, Creative, type Id } from '../models';
+import { addDays, todayIn } from './dates';
+import { isRunning, money, pickAccounts, ratio, RESULT_LABEL } from './dashboard';
+
+const GROUP_LABEL: Record<LiveNetwork, string> = { meta: 'Ad sets', google: 'Ad groups' };
+
+interface Sum { spend: number; impressions: number; clicks: number; results: number }
+const numbers = (s: Sum) => ({
+  spend: money(s.spend), impressions: s.impressions, clicks: s.clicks, ctr: ratio(s.clicks, s.impressions),
+  cpc: ratio(money(s.spend), s.clicks), results: s.results, costPerResult: ratio(money(s.spend), s.results),
+});
+
+export async function buildAds(tenantId: Id, days: number, wantedCurrency?: string, now = new Date(), only: string[] = []): Promise<AdsDto> {
+  const { tenant, allAccounts, currencies, currency, inCurrency, picked, accounts } = await pickAccounts(tenantId, wantedCurrency, only);
+  const to = addDays(todayIn(tenant?.timezone ?? 'Asia/Kolkata', now), -1);
+  const from = addDays(to, 1 - days);
+  const byId = new Map(accounts.map((a) => [String(a._id), a]));
+
+  type Group = { _id: { a: Id; ad: string } } & Sum & {
+    campaignId: string; campaignName: string; adsetId: string; adsetName: string; adsetStatus: string; adName: string; adStatus: string; creativeId: string;
+  };
+  const rows = await AdMetric.aggregate<Group>([
+    { $match: { tenantId, accountId: { $in: accounts.map((a) => a._id) }, date: { $gte: from, $lte: to } } },
+    // Names and statuses come from the latest day, so a renamed ad shows its new name.
+    { $sort: { date: 1 } },
+    { $group: {
+      _id: { a: '$accountId', ad: '$adId' },
+      campaignId: { $last: '$campaignId' }, campaignName: { $last: '$campaignName' },
+      adsetId: { $last: '$adsetId' }, adsetName: { $last: '$adsetName' }, adsetStatus: { $last: '$adsetStatus' },
+      adName: { $last: '$adName' }, adStatus: { $last: '$adStatus' }, creativeId: { $last: '$creativeId' },
+      spend: { $sum: '$spendMicros' }, impressions: { $sum: '$impressions' }, clicks: { $sum: '$clicks' }, results: { $sum: '$results' },
+    } },
+  ]);
+
+  const creatives = await Creative.find({ tenantId, accountId: { $in: accounts.map((a) => a._id) }, creativeId: { $in: [...new Set(rows.map((r) => r.creativeId).filter(Boolean))] } });
+  const look = new Map(creatives.map((c) => [`${c.accountId}:${c.creativeId}`, c]));
+
+  const pairs = rows.map((r) => {
+    const account = byId.get(String(r._id.a))!;
+    const c = look.get(`${r._id.a}:${r.creativeId}`);
+    const ad: AdRow = {
+      key: `${r._id.a}:${r._id.ad}`, network: account.network, account: account.name,
+      campaignKey: `${r._id.a}:${r.campaignId}`, campaign: r.campaignName || 'Unnamed campaign',
+      adsetKey: `${r._id.a}:${r.adsetId}`, adset: r.adsetName || (account.network === 'meta' ? 'Unnamed ad set' : 'Unnamed ad group'),
+      name: r.adName || 'Unnamed ad', status: r.adStatus,
+      // Meta's status already includes the ad set and campaign. Google's does not.
+      running: isRunning(r.adStatus) && (account.network === 'meta' || isRunning(r.adsetStatus)),
+      kind: (c?.kind as AdKind | undefined) ?? null, image: c?.imageType ? `/api/ad-images/${c._id}` : null,
+      title: c?.title ?? '', body: c?.body ?? '', cta: c?.cta ?? '',
+      ...numbers(r),
+    };
+    return { r, ad };
+  }).sort((x, y) => y.r.spend - x.r.spend);
+  const ads = pairs.map((p) => p.ad);
+
+  const sets = new Map<string, { first: (typeof pairs)[number]; sum: Sum; ads: number; images: string[] }>();
+  for (const p of pairs) {
+    const entry = sets.get(p.ad.adsetKey) ?? { first: p, sum: { spend: 0, impressions: 0, clicks: 0, results: 0 }, ads: 0, images: [] };
+    entry.ads++;
+    for (const k of ['spend', 'impressions', 'clicks', 'results'] as const) entry.sum[k] += p.r[k];
+    if (p.ad.image && entry.images.length < 3) entry.images.push(p.ad.image);
+    sets.set(p.ad.adsetKey, entry);
+  }
+  const adsets: AdsetRow[] = [...sets.values()].map(({ first: { r, ad }, sum, ads: count, images }) => ({
+    key: ad.adsetKey, network: ad.network, account: ad.account, campaignKey: ad.campaignKey, campaign: ad.campaign,
+    name: ad.adset, status: r.adsetStatus, running: isRunning(r.adsetStatus), ads: count, images, ...numbers(sum),
+  })).sort((a, b) => b.spend - a.spend);
+
+  const networks = (['meta', 'google'] as const).filter((n) => accounts.some((a) => a.network === n)).map((network) => {
+    const sum: Sum = { spend: 0, impressions: 0, clicks: 0, results: 0 };
+    for (const p of pairs) if (p.ad.network === network) for (const k of ['spend', 'impressions', 'clicks', 'results'] as const) sum[k] += p.r[k];
+    const n = numbers(sum);
+    return { network, groupLabel: GROUP_LABEL[network], resultsLabel: RESULT_LABEL[network], spend: n.spend, results: n.results, costPerResult: n.costPerResult };
+  });
+
+  return {
+    mode: !allAccounts.length ? 'empty' : allAccounts.some((a) => a.isDemo) ? 'demo' : 'live',
+    range: { days, from, to }, currency, currencies,
+    choices: inCurrency.map((a) => ({ id: String(a._id), name: a.name, network: a.network })), selected: picked.map((a) => String(a._id)),
+    networks, adsets, ads,
+    problems: accounts.filter((a) => a.adsError).map((a) => ({ account: a.name, message: a.adsError! })),
+    syncing: allAccounts.some((a) => a.syncState === 'queued' || a.syncState === 'syncing'),
+  };
+}

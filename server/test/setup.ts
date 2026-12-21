@@ -26,6 +26,7 @@ export function stubFetch(routes: [match: string, body: unknown, status?: number
     const url = decodeURIComponent(String(input));
     const hit = routes.find(([match]) => url.includes(match));
     if (!hit) throw new Error(`Unexpected request: ${url}`);
+    if (hit[1] instanceof Response) return hit[1].clone();
     return new Response(JSON.stringify(hit[1]), { status: hit[2] ?? 200 });
   });
 }

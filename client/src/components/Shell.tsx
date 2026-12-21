@@ -1,5 +1,5 @@
 import type { SessionUser } from '@puppy/shared';
-import { History, LayoutDashboard, LogOut, Moon, Plug, Settings, Sun } from 'lucide-react';
+import { History, Images, LayoutDashboard, LogOut, Moon, Plug, Settings, Sun } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { errorText, http } from '../lib/api';
@@ -7,6 +7,7 @@ import { Puppy } from './Logo';
 
 const LINKS = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
+  { to: '/ads', label: 'Ads', icon: Images },
   { to: '/networks', label: 'Ad networks', icon: Plug },
   { to: '/activity', label: 'Activity', icon: History },
 ];

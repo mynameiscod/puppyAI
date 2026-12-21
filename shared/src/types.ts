@@ -83,4 +83,34 @@ export interface DashboardDto {
   syncing: boolean; lastSyncedAt: string | null;
 }
 
+/** Measured the same way as campaigns. `key` ties each row back to its campaign on the Overview. */
+interface AdNumbers {
+  spend: number; impressions: number; clicks: number; ctr: number | null; cpc: number | null;
+  results: number; costPerResult: number | null;
+}
+export type AdKind = 'image' | 'video' | 'text';
+export interface AdRow extends AdNumbers {
+  key: string; network: LiveNetwork; account: string; campaignKey: string; campaign: string; adsetKey: string; adset: string;
+  name: string; status: string; running: boolean;
+  kind: AdKind | null; image: string | null; title: string; body: string; cta: string;
+}
+export interface AdsetRow extends AdNumbers {
+  key: string; network: LiveNetwork; account: string; campaignKey: string; campaign: string;
+  name: string; status: string; running: boolean; ads: number;
+  /** Up to three pictures from its ads, most spend first. */
+  images: string[];
+}
+export interface AdsDto {
+  mode: 'empty' | 'demo' | 'live';
+  range: { days: number; from: string; to: string };
+  currency: string; currencies: string[];
+  choices: { id: string; name: string; network: LiveNetwork }[]; selected: string[];
+  /** Meta says ad sets and leads, Google says ad groups and conversions. */
+  networks: { network: LiveNetwork; groupLabel: string; resultsLabel: string; spend: number; results: number; costPerResult: number | null }[];
+  adsets: AdsetRow[]; ads: AdRow[];
+  /** Accounts whose ad details could not be read, with the reason. */
+  problems: { account: string; message: string }[];
+  syncing: boolean;
+}
+
 export interface ActivityDto { id: string; at: string; actor: string; text: string }
