@@ -1,0 +1,206 @@
+import { clearDb, startDb, stopDb } from './setup';
+import request from 'supertest';
+import { Types } from 'mongoose';
+
+jest.mock('../src/jobs/queue', () => ({ queueSync: jest.fn(async () => undefined), queueCompetitors: jest.fn(async () => undefined), queueIdeas: jest.fn(async () => undefined), queueCrm: jest.fn(async () => undefined) }));
+jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefined), mailReady: jest.fn(() => true), resetMail: jest.fn() }));
+
+import { createApp } from '../src/app';
+import { queueCrm } from '../src/jobs/queue';
+import { signIn } from '../src/middleware/auth';
+import { AdMetric, Account, Alert, Connection, Crm, CrmLead, Metric, Tenant, User } from '../src/models';
+import { crmHttp, CrmError, findRecords, flatten, isPrivate, syncCrm, toDay, toRows } from '../src/services/crm';
+import { open } from '../src/services/crypto';
+import { sendMail } from '../src/services/mail';
+import { buildBrief, checkAlerts, sendBriefIfDue } from '../src/services/performance';
+import { addDays } from '../src/services/dates';
+
+const app = createApp();
+beforeAll(startDb);
+afterAll(stopDb);
+afterEach(async () => { jest.restoreAllMocks(); (sendMail as jest.Mock).mockClear(); (queueCrm as jest.Mock).mockClear(); await clearDb(); });
+
+// 11:30 in India on 21 December: "yesterday" is the 20th.
+const NOW = new Date('2026-12-21T06:00:00Z');
+const DAY = '2026-12-20';
+
+async function workspace() {
+  const tenant = await Tenant.create({ name: 'Rival Academy' });
+  const tenantId = tenant._id;
+  const connection = await Connection.create({ tenantId, network: 'meta', externalUserId: 'u1', status: 'connected', connectedAt: NOW });
+  const account = await Account.create({ tenantId, connectionId: connection._id, network: 'meta', externalId: '111', name: 'Main account', currency: 'INR', timezone: 'Asia/Kolkata', health: 'active', syncState: 'ok' });
+  return { tenantId, account, connection };
+}
+async function userOf(tenantId: Types.ObjectId, role: 'owner' | 'viewer' = 'owner') {
+  const user = await User.create({ tenantId, name: role, email: `${new Types.ObjectId()}@example.com`, passwordHash: 'x', role });
+  let token = '';
+  signIn({ cookie: (_n: string, v: string) => { token = v; } } as any, user);
+  return request.agent(app).set('X-Puppy', '1').set('Cookie', `puppy_session=${token}`) as any;
+}
+/** Daily rows for a campaign: spend in rupees and leads per day, for the days given (0 = yesterday). */
+async function days(tenantId: Types.ObjectId, accountId: Types.ObjectId, campaignId: string, name: string, list: [number, number, number][]) {
+  await Metric.insertMany(list.map(([back, rupees, leads]) => ({
+    tenantId, accountId, campaignId, campaignName: name, campaignStatus: 'ACTIVE', date: addDays(DAY, -back),
+    spendMicros: rupees * 1e6, impressions: 1000, clicks: 20, results: leads, syncId: 's',
+  })));
+}
+const span = (from: number, to: number, rupees: number, leads: number) => Array.from({ length: to - from + 1 }, (_, i): [number, number, number] => [from + i, rupees, leads]);
+
+test('a CRM address must be public https, and a lead\'s fields are read without personal data', async () => {
+  expect(['127.0.0.1', '10.1.2.3', '192.168.1.1', '169.254.169.254', '172.20.0.5', '100.64.1.1', '::1', 'fd00::1', '::ffff:10.0.0.1', 'nonsense'].map(isPrivate)).toEqual(Array(10).fill(true));
+  expect(['8.8.8.8', '72.62.66.160', '2606:4700::1111'].map(isPrivate)).toEqual([false, false, false]);
+  await expect(crmHttp.get('http://crm.example.com/leads', {})).rejects.toThrow(/https/);
+  await expect(crmHttp.get('https://169.254.169.254/latest', {})).rejects.toThrow(/private network/);
+  await expect(crmHttp.get('https://localhost/leads', {})).rejects.toThrow(/private network/);
+  await expect(crmHttp.get('https://user:pw@crm.example.com/', {})).rejects.toThrow(/key box/);
+
+  const body = { ok: true, data: { leads: [{ _id: 'L1', createdAt: '2026-12-01T10:00:00Z', name: 'Ravi', phone: '98480', utm: { campaign: 'DA Ad Campaign', ad: '555' }, stage: 'Demo' }] } };
+  expect(() => findRecords(body, 'data.items')).toThrow(CrmError);
+  const records = findRecords(body, 'data.leads');
+  expect(flatten(records[0]!)).toMatchObject({ 'utm.campaign': 'DA Ad Campaign', 'utm.ad': '555', stage: 'Demo' });
+  const [row] = toRows(records, { id: '_id', created: 'createdAt', campaign: 'utm.campaign', campaignId: '', adId: 'utm.ad', stage: 'stage' });
+  expect(row).toEqual({ id: 'L1', created: '2026-12-01T10:00:00Z', campaign: 'DA Ad Campaign', campaignId: '', adId: '555', stage: 'Demo' });
+  expect(JSON.stringify(row)).not.toMatch(/Ravi|98480/);
+  expect(findRecords([{ a: 1 }], '')).toHaveLength(1);
+  expect(findRecords({ total: 1, rows: [{ a: 1 }] }, '')).toHaveLength(1);
+  expect([toDay('2026-12-01T10:00:00Z'), toDay('05/12/2026'), toDay('1765000000'), toDay('soon')]).toEqual(['2026-12-01', '2026-12-05', '2025-12-06', null]);
+});
+
+test('the brief: yesterday, weeks, month pace, and cost per qualified and won lead from the CRM', async () => {
+  const { tenantId, account } = await workspace();
+  await days(tenantId, account._id, 'c1', 'Testing Campaign || Brandstep', span(0, 29, 700, 7));
+  await days(tenantId, account._id, 'c2', 'WhatsApp Ads Campaign', span(0, 29, 400, 0.5 as any).map(([d, s], i): [number, number, number] => [d, s, i % 10 === 0 ? 1 : 0]));
+  await Crm.create({ tenantId, provider: 'csv', stageMap: [{ name: 'Seat Reserved', step: 'won' }, { name: 'Demo', step: 'qualified' }, { name: 'Lost', step: 'lost' }] });
+  const lead = (i: number, campaign: string, stage: string) => ({ tenantId, externalId: `L${i}`, created: addDays(DAY, -(i % 20)), campaign, campaignKey: campaign.toLowerCase().replace(/\s+/g, ' '), stage, syncedAt: NOW });
+  await CrmLead.insertMany([
+    ...Array.from({ length: 40 }, (_, i) => lead(i, 'testing campaign ||  brandstep', i < 8 ? 'Demo' : i < 10 ? 'Seat Reserved' : 'Lost')),
+    ...Array.from({ length: 5 }, (_, i) => lead(100 + i, 'website', 'Demo')),
+    lead(200, 'Old campaign', 'Demo'),
+  ]);
+
+  const b = (await buildBrief(tenantId, NOW))!;
+  expect(b).toMatchObject({ currency: 'INR', day: DAY, yesterday: { spend: 1100, leads: 8 }, last7: { spend: 7700 }, previous7: { spend: 7700 } });
+  // 20 finished days in December at 1,100 a day, over a 31-day month.
+  expect(b.month).toMatchObject({ label: 'December 2026', spend: 22000, projected: 34100, budget: null, daysLeft: 11 });
+  const testing = b.campaigns.find((c) => c.name.startsWith('Testing'))!;
+  expect(testing).toMatchObject({ spend: 21000, leads: 210, costPerLead: 100, crm: { leads: 40, qualified: 10, won: 2, lost: 30, costPerQualified: 2100, costPerWon: 10500 } });
+  expect(b.crm).toMatchObject({ leads: 40, qualified: 10, won: 2, unmatched: 6 });
+  expect(b.notes.join(' ')).toMatch(/Cheapest|WhatsApp Ads Campaign spent/);
+});
+
+test('alerts: spend stopped, cost per lead jump, rejected ad, account problem and budget pace; each only once', async () => {
+  const { tenantId, account } = await workspace();
+  await days(tenantId, account._id, 'c1', 'Leads Campaign', [...span(1, 14, 1000, 10), [0, 0, 0]]);
+  const other = await Account.create({ tenantId, connectionId: account.connectionId, network: 'meta', externalId: '222', name: 'Second account', currency: 'INR', timezone: 'Asia/Kolkata', health: 'problem', healthNote: 'Payment is overdue' });
+  await days(tenantId, other._id, 'c9', 'DA Ad Campaign', [...span(1, 14, 1000, 10), [0, 3000, 2]]);
+  await AdMetric.create({ tenantId, accountId: other._id, campaignId: 'c9', campaignName: 'DA Ad Campaign', adsetId: 's', adId: 'ad1', adName: 'Telugu reel', adStatus: 'DISAPPROVED', date: DAY, spendMicros: 0, impressions: 0, clicks: 0, results: 0, syncId: 's' });
+  await Tenant.updateOne({ _id: tenantId }, { performance: { monthlyBudget: 40000 } });
+
+  const fresh = await checkAlerts(tenantId, NOW);
+  const byKind = Object.fromEntries(fresh.map((a) => [a.kind, a]));
+  expect(Object.keys(byKind).sort()).toEqual(['account_problem', 'ad_rejected', 'budget', 'cpl_spike', 'spend_stopped']);
+  expect(byKind.spend_stopped).toMatchObject({ urgent: true, title: 'Main account spent nothing yesterday' });
+  expect(byKind.cpl_spike!.title).toBe('DA Ad Campaign: ₹1,500 per lead yesterday');
+  expect(byKind.cpl_spike!.detail).toContain('₹100 per lead');
+  expect(byKind.ad_rejected!.title).toBe('Ad rejected: Telugu reel');
+  expect(byKind.account_problem!.title).toBe('Second account: Payment is overdue');
+  expect(byKind.budget!.title).toMatch(/^On pace for/);
+  expect(await checkAlerts(tenantId, NOW)).toEqual([]);
+  expect(await Alert.countDocuments({ tenantId })).toBe(5);
+
+  // Turned-off kinds and demo accounts stay quiet.
+  await Alert.deleteMany({});
+  await Tenant.updateOne({ _id: tenantId }, { performance: { alerts: { spend_stopped: false, cpl_spike: false, ad_rejected: false, account_problem: false, budget: false } } });
+  expect(await checkAlerts(tenantId, NOW)).toEqual([]);
+});
+
+test('the morning brief email goes once a day, after 8 in the workspace\'s time, only when email is on', async () => {
+  const { tenantId, account } = await workspace();
+  await days(tenantId, account._id, 'c1', 'Leads Campaign', span(0, 10, 1000, 10));
+  expect(await sendBriefIfDue(tenantId, NOW)).toBe(false);
+  await Tenant.updateOne({ _id: tenantId }, { performance: { channels: { email: true, emails: ['ceo@example.com', 'ops@example.com'] } } });
+  expect(await sendBriefIfDue(tenantId, new Date('2026-12-21T02:00:00Z'))).toBe(false);
+  expect(await sendBriefIfDue(tenantId, NOW)).toBe(true);
+  expect(await sendBriefIfDue(tenantId, NOW)).toBe(false);
+  expect(sendMail).toHaveBeenCalledTimes(2);
+  const mail = (sendMail as jest.Mock).mock.calls[0][0];
+  expect(mail).toMatchObject({ to: 'ceo@example.com', subject: `Puppy brief for ${DAY}` });
+  expect(mail.intro).toContain('Yesterday: ₹1,000 spent, 10 leads, ₹100 per lead.');
+});
+
+test('settings: owners only, checked, and WhatsApp stays off until it is offered', async () => {
+  const { tenantId } = await workspace();
+  const owner = await userOf(tenantId);
+  const viewer = await userOf(tenantId, 'viewer');
+  const good = { monthlyBudget: 150000, alerts: { spend_stopped: true, cpl_spike: false }, spikePercent: 60, minSpend: 300, channels: { email: true, emails: ['CEO@Example.com'], whatsapp: true } };
+  await viewer.put('/api/performance/settings').send(good).expect(403);
+  await owner.put('/api/performance/settings').send({ ...good, channels: { email: true, emails: ['not-an-email'] } }).expect(400);
+  await owner.put('/api/performance/settings').send({ ...good, channels: { email: true, emails: [] } }).expect(400);
+  await owner.put('/api/performance/settings').send({ ...good, spikePercent: 5 }).expect(400);
+  const saved = (await owner.put('/api/performance/settings').send(good).expect(200)).body;
+  expect(saved).toMatchObject({ monthlyBudget: 150000, alerts: { spend_stopped: true, cpl_spike: false, budget: true }, channels: { email: true, emails: ['ceo@example.com'], whatsapp: false } });
+  const page = (await viewer.get('/api/performance').expect(200)).body;
+  expect(page).toMatchObject({ mode: 'live', settings: { monthlyBudget: 150000 }, emailReady: true, crm: { provider: null } });
+  expect(page.brief.currency).toBe('INR');
+});
+
+test('CRM by file: only mapped fields arrive, stages are guessed and can be changed, and another workspace sees none', async () => {
+  const { tenantId } = await workspace();
+  const owner = await userOf(tenantId);
+  const mapping = { id: 'Lead ID', created: 'Created', campaign: 'Campaign', campaignId: '', adId: '', stage: 'Stage' };
+  await owner.post('/api/crm/import').send({ rows: [{ id: 'a' }] }).expect(409);
+  await owner.put('/api/crm').send({ provider: 'hubspot', mapping }).expect(400);
+  await owner.put('/api/crm').send({ provider: 'csv', mapping: { ...mapping, stage: '' } }).expect(400);
+  await owner.put('/api/crm').send({ provider: 'csv', mapping }).expect(200);
+  const rows = [
+    { id: 'L1', created: '01/12/2026', campaign: 'DA Ad Campaign', stage: 'Demo', name: 'Ravi', phone: '98480' },
+    { id: 'L2', created: '2026-12-02', campaign: 'DA Ad Campaign', stage: 'Seat Reserved' },
+    { id: 'L3', created: '2026-12-03', campaign: 'website', stage: 'Not interested' },
+    { id: '', created: '2026-12-03', campaign: 'x', stage: 'Lost' },
+  ];
+  const res = (await owner.post('/api/crm/import').send({ rows }).expect(200)).body;
+  expect([res.saved, res.skipped]).toEqual([3, 1]);
+  expect(await CrmLead.findOne({ externalId: 'L1' }).lean()).not.toHaveProperty('name');
+  expect(res.crm.stages.map((s: any) => [s.name, s.step]).sort()).toEqual([['Demo', 'qualified'], ['Not interested', 'lost'], ['Seat Reserved', 'won']]);
+  const changed = (await owner.put('/api/crm/stages').send({ stages: [{ name: 'Demo', step: 'contacted' }, { name: 'Seat Reserved', step: 'won' }, { name: 'X', step: 'bogus' }] }).expect(200)).body;
+  expect(changed.stages.find((s: any) => s.name === 'Demo').step).toBe('contacted');
+
+  const stranger = await userOf((await workspace()).tenantId);
+  expect((await stranger.get('/api/crm').expect(200)).body).toMatchObject({ provider: null, leads: 0 });
+  await owner.delete('/api/crm').expect(200);
+  expect(await CrmLead.countDocuments({ tenantId })).toBe(0);
+});
+
+test('CRM by web address: tested, saved with the key sealed, read in the background, errors in plain words', async () => {
+  const { tenantId } = await workspace();
+  const owner = await userOf(tenantId);
+  const get = jest.spyOn(crmHttp, 'get').mockResolvedValue({ data: [{ id: 7, created_at: '2026-12-10', campaign: 'DA Ad Campaign', status: 'Admitted', email: 'x@y.z' }] });
+  const test = (await owner.post('/api/crm/test').send({ url: 'https://crm.example.com/api/leads?from={from}&to={to}', authHeader: 'Authorization', token: 'secret-token-1', recordsPath: 'data' }).expect(200)).body;
+  expect(test.count).toBe(1);
+  expect(test.fields.map((f: any) => f.name)).toEqual(['id', 'created_at', 'campaign', 'status', 'email']);
+  expect(get.mock.calls[0]![0]).toMatch(/^https:\/\/crm\.example\.com\/api\/leads\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/);
+  expect(get.mock.calls[0]![1]).toEqual({ Authorization: 'Bearer secret-token-1' });
+  await owner.post('/api/crm/test').send({ url: 'https://crm.example.com', authHeader: 'Bad Header!' }).expect(400);
+
+  const mapping = { id: 'id', created: 'created_at', campaign: 'campaign', campaignId: '', adId: '', stage: 'status' };
+  await owner.put('/api/crm').send({ provider: 'custom_api', url: 'http://crm.example.com', mapping }).expect(400);
+  const saved = (await owner.put('/api/crm').send({ provider: 'custom_api', url: 'https://crm.example.com/api/leads', authHeader: 'Authorization', token: 'secret-token-1', recordsPath: 'data', mapping }).expect(200)).body;
+  expect(saved).toMatchObject({ provider: 'custom_api', tokenSaved: true, url: 'https://crm.example.com/api/leads' });
+  expect(JSON.stringify(saved)).not.toContain('secret-token-1');
+  expect(queueCrm).toHaveBeenCalledTimes(1);
+  const stored = await Crm.findOne({ tenantId }).select('+sealedToken');
+  expect(stored!.sealedToken).not.toContain('secret');
+  expect(open(stored!.sealedToken!, `${tenantId}:crm`)).toBe('secret-token-1');
+
+  await syncCrm(tenantId, NOW);
+  const crm = (await owner.get('/api/crm').expect(200)).body;
+  expect(crm).toMatchObject({ leads: 1, lastError: null, syncing: false, stages: [{ name: 'Admitted', leads: 1, step: 'won' }] });
+  expect(await CrmLead.findOne({ tenantId }).lean()).toMatchObject({ externalId: '7', created: '2026-12-10', campaignKey: 'da ad campaign', stage: 'Admitted' });
+
+  get.mockRejectedValueOnce(new CrmError('The CRM did not accept the key. Check the key and the header name.'));
+  await syncCrm(tenantId, NOW);
+  expect((await owner.get('/api/crm').expect(200)).body.lastError).toMatch(/did not accept the key/);
+  // A test after saving can use the saved key without retyping it.
+  await owner.post('/api/crm/test').send({ url: 'https://crm.example.com/api/leads', authHeader: 'Authorization', recordsPath: 'data' }).expect(200);
+  expect(get.mock.calls.at(-1)![1]).toEqual({ Authorization: 'Bearer secret-token-1' });
+});

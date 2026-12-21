@@ -5,6 +5,9 @@ const tenantId = { type: Schema.Types.ObjectId, required: true, index: true } as
 const tenantSchema = new Schema({
   name: { type: String, required: true },
   timezone: { type: String, default: 'Asia/Kolkata' },
+  // Brief, alerts and budget ceiling. Empty means the defaults in @puppy/shared.
+  performance: { type: Schema.Types.Mixed, default: null },
+  lastBriefDay: { type: String, default: null },
 }, { timestamps: true });
 
 const userSchema = new Schema({
@@ -181,6 +184,51 @@ const ideaSetSchema = new Schema({
 }, { timestamps: true });
 ideaSetSchema.index({ tenantId: 1, createdAt: -1 });
 
+const alertSchema = new Schema({
+  tenantId,
+  kind: { type: String, required: true },
+  // The same problem on the same day is one alert, however often the check runs.
+  key: { type: String, required: true },
+  urgent: { type: Boolean, default: false },
+  title: { type: String, required: true },
+  detail: { type: String, default: '' },
+  day: { type: String, required: true },
+  dismissedAt: { type: Date, default: null },
+  emailedAt: { type: Date, default: null },
+}, { timestamps: true });
+alertSchema.index({ tenantId: 1, key: 1 }, { unique: true });
+alertSchema.index({ tenantId: 1, createdAt: -1 });
+
+const crmSchema = new Schema({
+  tenantId: { type: Schema.Types.ObjectId, required: true, unique: true },
+  provider: { type: String, required: true },
+  url: { type: String, default: '' },
+  authHeader: { type: String, default: '' },
+  sealedToken: { type: String, default: null, select: false },
+  recordsPath: { type: String, default: '' },
+  mapping: { type: Schema.Types.Mixed, default: {} },
+  // Stage name as the client writes it -> funnel step.
+  stageMap: { type: Schema.Types.Mixed, default: {} },
+  syncing: { type: Boolean, default: false },
+  lastSyncAt: { type: Date, default: null },
+  lastError: { type: String, default: null },
+}, { timestamps: true });
+
+// One lead from the client's CRM. Only what ties it to an ad and its stage: never a name, phone or email.
+const crmLeadSchema = new Schema({
+  tenantId,
+  externalId: { type: String, required: true },
+  created: { type: String, required: true },
+  campaign: { type: String, default: '' },
+  campaignKey: { type: String, default: '' },
+  campaignId: { type: String, default: '' },
+  adId: { type: String, default: '' },
+  stage: { type: String, default: '' },
+  syncedAt: { type: Date, required: true },
+});
+crmLeadSchema.index({ tenantId: 1, externalId: 1 }, { unique: true });
+crmLeadSchema.index({ tenantId: 1, created: 1 });
+
 const oauthStateSchema = new Schema({
   _id: { type: String },
   tenantId, userId: { type: Schema.Types.ObjectId, required: true },
@@ -217,6 +265,9 @@ export const Creative = model('Creative', creativeSchema);
 export const Watch = model('CompetitorWatch', watchSchema);
 export const CompetitorAd = model('CompetitorAd', competitorAdSchema);
 export const IdeaSet = model('IdeaSet', ideaSetSchema);
+export const Alert = model('Alert', alertSchema);
+export const Crm = model('CrmConnection', crmSchema);
+export const CrmLead = model('CrmLead', crmLeadSchema);
 export const OAuthState = model('OAuthState', oauthStateSchema);
 export const EmailToken = model('EmailToken', emailTokenSchema);
 export const Setting = model('Setting', settingSchema);

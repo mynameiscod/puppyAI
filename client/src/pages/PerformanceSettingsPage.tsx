@@ -1,0 +1,287 @@
+import {
+  ALERT_KINDS, CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS,
+  type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type PerformanceSettings,
+} from '@puppy/shared';
+import { ArrowLeft, Check, FileUp, Lock, RefreshCw, Trash2, Webhook } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Button } from 'react-bootstrap';
+import { Link } from 'react-router-dom';
+import { errorText, http, useApi, usePolling } from '../lib/api';
+import { ago, count } from '../lib/format';
+
+const EMPTY: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '' };
+/** Header names that usually mean each field, to fill the mapping in for the owner. */
+const LIKELY: Record<CrmField, RegExp> = {
+  id: /^(_?id|lead.?id|lead.?no|record.?id)$/i, created: /creat|date|added|time/i, campaign: /campaign(?!.?id)|utm.?campaign|^source$/i,
+  campaignId: /campaign.?id/i, adId: /^ad.?id$|utm.?content|ad_id/i, stage: /stage|status/i,
+};
+const guess = (names: string[]): CrmMapping =>
+  Object.fromEntries(CRM_FIELDS.map((f) => [f.id, names.find((n) => LIKELY[f.id].test(n.split('.').pop()!)) ?? ''])) as CrmMapping;
+
+/** A small CSV reader: quotes, commas and line breaks inside quotes, and Windows line ends. */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(cell); cell = '';
+      if (row.some((x) => x.trim())) rows.push(row);
+      row = [];
+    } else cell += c;
+  }
+  row.push(cell);
+  if (row.some((x) => x.trim())) rows.push(row);
+  return rows;
+}
+
+function Settings({ data, onSaved }: { data: PerformanceDto; onSaved: () => void }) {
+  const [s, setS] = useState<PerformanceSettings>(data.settings);
+  const [emails, setEmails] = useState(data.settings.channels.emails.join(', '));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<[string, boolean] | null>(null);
+  const currency = data.brief?.currency ?? 'INR';
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setMsg(null);
+    const body = { ...s, channels: { ...s.channels, emails: emails.split(/[,\s]+/).filter(Boolean) } };
+    try { await http.put('/performance/settings', body); setMsg(['Saved.', true]); onSaved(); } catch (err) { setMsg([errorText(err), false]); } finally { setBusy(false); }
+  };
+  return (
+    <form className="panel perf-settings" onSubmit={save}>
+      <h2>Budget and alerts</h2>
+      <div className="set-grid">
+        <label>Monthly ad budget ceiling ({currency})
+          <input className="form-control" type="number" min={0} step={1000} value={s.monthlyBudget ?? ''} placeholder="No ceiling" onChange={(e) => setS({ ...s, monthlyBudget: e.target.value ? Number(e.target.value) : null })} />
+          <small className="muted">Puppy warns when the month is on pace to pass it, and never suggests going over it.</small>
+        </label>
+        <label>Cost per lead counts as jumped at
+          <span className="input-group"><input className="form-control" type="number" min={10} max={500} value={s.spikePercent} onChange={(e) => setS({ ...s, spikePercent: Number(e.target.value) })} /><span className="input-group-text">% above normal</span></span>
+          <small className="muted">Normal is the campaign's own last 14 days.</small>
+        </label>
+        <label>Ignore campaigns spending under ({currency} a day)
+          <input className="form-control" type="number" min={0} step={100} value={s.minSpend} onChange={(e) => setS({ ...s, minSpend: Number(e.target.value) })} />
+          <small className="muted">Small days swing too much to judge.</small>
+        </label>
+      </div>
+      <fieldset className="mt-3"><legend>Alert me about</legend>
+        <div className="set-checks">{ALERT_KINDS.map((k) => (
+          <label key={k.id} className="check"><input type="checkbox" checked={s.alerts[k.id]} onChange={(e) => setS({ ...s, alerts: { ...s.alerts, [k.id]: e.target.checked } })} /> <span><b>{k.label}</b><small className="muted">{k.hint}</small></span></label>
+        ))}</div>
+      </fieldset>
+      <fieldset className="mt-3"><legend>Send the daily brief and urgent alerts to</legend>
+        <div className="set-checks">
+          <label className="check"><input type="checkbox" checked disabled /> <span><b>Puppy</b><small className="muted">Always on: the Performance page.</small></span></label>
+          <label className="check"><input type="checkbox" checked={s.channels.email} onChange={(e) => setS({ ...s, channels: { ...s.channels, email: e.target.checked } })} /> <span><b>Email</b><small className="muted">The brief at 8 every morning, and urgent alerts as they happen.</small></span></label>
+          <label className="check"><input type="checkbox" disabled /> <span><b>WhatsApp</b><small className="muted">Coming soon.</small></span></label>
+        </div>
+        {s.channels.email && <>
+          <label className="d-block mt-2">Email addresses, separated by commas (up to 10)
+            <input className="form-control" value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="ceo@yourcompany.com, marketing@yourcompany.com" />
+          </label>
+          {!data.emailReady && <p className="alert alert-warning mt-2 mb-0">Puppy cannot send email yet. Ask the person who runs Puppy to set up email on the Setup page. Your choice is kept until then.</p>}
+        </>}
+      </fieldset>
+      <div className="set-save"><Button type="submit" disabled={busy}>Save settings</Button>{msg && <span className={msg[1] ? 'text-success' : 'text-danger'} role="status">{msg[0]}</span>}</div>
+    </form>
+  );
+}
+
+function Mapping({ names, examples, mapping, setMapping }: { names: string[]; examples: Record<string, string>; mapping: CrmMapping; setMapping: (m: CrmMapping) => void }) {
+  return (
+    <div className="map-grid">
+      {CRM_FIELDS.map((f) => (
+        <label key={f.id}><span>{f.label}{f.need ? '' : <small className="muted"> (optional)</small>}</span>
+          <select className="form-select" value={mapping[f.id]} onChange={(e) => setMapping({ ...mapping, [f.id]: e.target.value })}>
+            <option value="">{f.need ? 'Pick a field' : 'Not in my CRM'}</option>
+            {names.map((n) => <option key={n} value={n}>{n}{examples[n] ? ` (e.g. ${examples[n]})` : ''}</option>)}
+          </select>
+          <small className="muted">{f.hint}</small>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function CustomApi({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
+  const [url, setUrl] = useState(crm.url);
+  const [header, setHeader] = useState(crm.authHeader || 'Authorization');
+  const [token, setToken] = useState('');
+  const [path, setPath] = useState(crm.recordsPath);
+  const [test, setTest] = useState<CrmTestDto | null>(null);
+  const [mapping, setMapping] = useState<CrmMapping>(crm.provider === 'custom_api' ? crm.mapping : EMPTY);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const names = test?.fields.map((f) => f.name) ?? Object.values(crm.mapping).filter(Boolean);
+  const examples = Object.fromEntries((test?.fields ?? []).map((f) => [f.name, f.example]));
+  const run = async () => {
+    setBusy(true); setError('');
+    try {
+      const t = (await http.post<CrmTestDto>('/crm/test', { url, authHeader: header, token, recordsPath: path })).data;
+      setTest(t);
+      if (!Object.values(mapping).some(Boolean)) setMapping(guess(t.fields.map((f) => f.name)));
+    } catch (e) { setError(errorText(e)); setTest(null); } finally { setBusy(false); }
+  };
+  const save = async () => {
+    setBusy(true); setError('');
+    try { await http.put('/crm', { provider: 'custom_api', url, authHeader: header, token, recordsPath: path, mapping }); setToken(''); onSaved(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="crm-form">
+      <p className="muted">Give Puppy a web address that returns your leads as JSON. Puppy only reads it, every 6 hours, for the last 90 days. Add <code>{'{from}'}</code> and <code>{'{to}'}</code> to the address to receive dates, like <code>?from={'{from}'}&amp;to={'{to}'}</code>.</p>
+      <div className="set-grid">
+        <label className="wide">Web address<input className="form-control" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://crm.yourcompany.com/api/leads?from={from}&to={to}" /></label>
+        <label>Key header name<input className="form-control" value={header} onChange={(e) => setHeader(e.target.value)} placeholder="Authorization" /></label>
+        <label>Key {crm.tokenSaved && <small className="muted">(saved, hidden; leave empty to keep it)</small>}<input className="form-control" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder={crm.tokenSaved ? '••••••••' : 'Your CRM API key'} /></label>
+        <label>Where the list sits <small className="muted">(optional)</small><input className="form-control" value={path} onChange={(e) => setPath(e.target.value)} placeholder="For example: data or data.leads" /></label>
+      </div>
+      <Button variant="outline-secondary" className="mt-3" disabled={busy || url.length < 10} onClick={run}><Webhook size={16} aria-hidden /> Test the address</Button>
+      {test && <p className="text-success mt-2 mb-0" role="status"><Check size={16} aria-hidden /> Found {count(test.count)} leads with {test.fields.length} fields. Now match the fields.</p>}
+      {(test || crm.provider === 'custom_api') && names.length > 0 && <>
+        <h3 className="mt-3">Match your fields</h3>
+        <p className="muted small">Puppy keeps only these fields. Names, phone numbers and emails are never read into Puppy.</p>
+        <Mapping names={names} examples={examples} mapping={mapping} setMapping={setMapping} />
+        <Button className="mt-3" disabled={busy} onClick={save}>Save and read leads</Button>
+      </>}
+      {error && <p className="text-danger mt-2 mb-0" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function CsvUpload({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
+  const [table, setTable] = useState<string[][] | null>(null);
+  const [file, setFile] = useState('');
+  const [mapping, setMapping] = useState<CrmMapping>(crm.provider === 'csv' ? crm.mapping : EMPTY);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<[string, boolean] | null>(null);
+  const read = async (f: File | undefined) => {
+    setMsg(null);
+    if (!f) return;
+    if (f.size > 30 * 1024 * 1024) return setMsg(['The file is bigger than 30 MB. Export fewer months.', false]);
+    const rows = parseCsv(await f.text());
+    if (rows.length < 2) return setMsg(['The file has no rows under its header.', false]);
+    setFile(f.name); setTable(rows);
+    const head = rows[0]!.map((h) => h.trim());
+    if (!Object.values(mapping).some((v) => head.includes(v))) setMapping(guess(head));
+  };
+  const head = table?.[0]!.map((h) => h.trim()) ?? [];
+  const examples = Object.fromEntries(head.map((h, i) => [h, (table?.[1]?.[i] ?? '').slice(0, 30)]));
+  const upload = async () => {
+    if (!table) return;
+    setBusy(true); setMsg(null);
+    // Only the mapped columns are sent. Everything else in the file stays on this computer.
+    const at = (f: CrmField) => head.indexOf(mapping[f]);
+    const rows: CrmRow[] = table.slice(1, 50_001).map((r) => Object.fromEntries(CRM_FIELDS.map((f) => [f.id, at(f.id) >= 0 ? (r[at(f.id)] ?? '').trim() : ''])) as unknown as CrmRow);
+    try {
+      await http.put('/crm', { provider: 'csv', mapping });
+      const res = (await http.post<{ saved: number; skipped: number }>('/crm/import', { rows })).data;
+      setMsg([`Saved ${count(res.saved)} leads${res.skipped ? `. ${count(res.skipped)} rows had no ID or date and were skipped` : ''}.`, true]);
+      onSaved();
+    } catch (e) { setMsg([errorText(e), false]); } finally { setBusy(false); }
+  };
+  return (
+    <div className="crm-form">
+      <p className="muted">Export your leads from any CRM or spreadsheet as a CSV file with a header row. Upload a fresh file whenever you want the numbers updated; leads with the same ID are updated, not doubled.</p>
+      <label className="file-pick"><FileUp size={18} aria-hidden /> {file || 'Choose a CSV file'}<input type="file" accept=".csv,text/csv" onChange={(e) => read(e.target.files?.[0])} /></label>
+      {table && <>
+        <p className="small mt-2 mb-0">{count(table.length - 1)} rows, {head.length} columns.</p>
+        <h3 className="mt-3">Match your columns</h3>
+        <p className="muted small">Only these columns are sent to Puppy. Names, phone numbers and emails stay on this computer.</p>
+        <Mapping names={head} examples={examples} mapping={mapping} setMapping={setMapping} />
+        <Button className="mt-3" disabled={busy} onClick={upload}><FileUp size={16} aria-hidden /> Upload {count(Math.min(table.length - 1, 50_000))} leads</Button>
+      </>}
+      {msg && <p className={`${msg[1] ? 'text-success' : 'text-danger'} mt-2 mb-0`} role="status">{msg[0]}</p>}
+    </div>
+  );
+}
+
+function Stages({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
+  const [steps, setSteps] = useState<Record<string, FunnelStep>>(Object.fromEntries(crm.stages.map((s) => [s.name, s.step])));
+  const [msg, setMsg] = useState('');
+  useEffect(() => setSteps(Object.fromEntries(crm.stages.map((s) => [s.name, s.step]))), [crm.stages]);
+  const save = async () => {
+    try { await http.put('/crm/stages', { stages: Object.entries(steps).map(([name, step]) => ({ name, step })) }); setMsg('Saved.'); onSaved(); } catch (e) { setMsg(errorText(e)); }
+  };
+  if (!crm.stages.length) return null;
+  return (
+    <div className="mt-4">
+      <h3>What each stage means</h3>
+      <p className="muted small">Every CRM names its stages differently. Tell Puppy which ones mean a serious lead and which mean a paying customer. Puppy guessed from the names.</p>
+      <div className="scroll">
+        <table className="data stage-table">
+          <thead><tr><th scope="col">Stage in your CRM</th><th scope="col" className="num">Leads</th><th scope="col">Counts as</th></tr></thead>
+          <tbody>{crm.stages.map((s) => (
+            <tr key={s.name}><th scope="row">{s.name}</th><td className="num">{count(s.leads)}</td>
+              <td><select className="form-select form-select-sm" aria-label={`${s.name} counts as`} value={steps[s.name] ?? s.step} onChange={(e) => setSteps({ ...steps, [s.name]: e.target.value as FunnelStep })}>
+                {FUNNEL_STEPS.map((f) => <option key={f.id} value={f.id}>{f.label}: {f.hint}</option>)}
+              </select></td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <div className="set-save"><Button onClick={save}>Save stages</Button>{msg && <span role="status">{msg}</span>}</div>
+    </div>
+  );
+}
+
+function CrmSetup() {
+  const { data: crm, error, reload } = useApi<CrmDto>('/crm');
+  const [picked, setPicked] = useState<CrmProvider | null>(null);
+  usePolling(!!crm?.syncing, reload, 4000);
+  useEffect(() => { if (crm && !picked) setPicked(crm.provider); }, [crm, picked]);
+  if (!crm) return <section className="panel">{error || 'Loading…'}</section>;
+  const remove = async () => {
+    if (!window.confirm('Remove the CRM connection? Puppy deletes the leads it kept. Your CRM is not touched.')) return;
+    try { await http.delete('/crm'); setPicked(null); void reload(); } catch (e) { window.alert(errorText(e)); }
+  };
+  const syncNow = async () => { try { await http.post('/crm/sync'); void reload(); } catch (e) { window.alert(errorText(e)); } };
+  const current = CRM_CHOICES.find((c) => c.id === crm.provider);
+  return (
+    <section className="panel" aria-label="CRM">
+      <div className="panel-head">
+        <h2>Your CRM</h2>
+        {current && <span className="pill good">{current.name}</span>}
+      </div>
+      <p className="muted">Puppy reads which campaign each lead came from and how far it got, so it can tell which ads bring customers, not just leads. It only reads; it never changes your CRM.</p>
+      {crm.provider && (
+        <div className="crm-status">
+          <span><b>{count(crm.leads)}</b> leads kept · <b>{count(crm.matched)}</b> matched to your ad campaigns{crm.lastSyncAt ? ` · updated ${ago(crm.lastSyncAt)}` : ''}{crm.syncing ? ' · reading now…' : ''}</span>
+          <span className="controls">
+            {crm.provider === 'custom_api' && <Button size="sm" variant="outline-secondary" disabled={crm.syncing} onClick={syncNow}><RefreshCw size={15} aria-hidden /> Read again</Button>}
+            <Button size="sm" variant="outline-secondary" onClick={remove}><Trash2 size={15} aria-hidden /> Remove</Button>
+          </span>
+        </div>
+      )}
+      {crm.lastError && <p className="alert alert-warning">{crm.lastError}</p>}
+      {crm.provider && crm.leads > 0 && crm.matched === 0 && <p className="alert alert-warning">None of the leads match a campaign in your ad accounts. Check that the campaign field holds the campaign's name or ID exactly as in the ad network.</p>}
+      <div className="crm-choices" role="radiogroup" aria-label="Which CRM">
+        {CRM_CHOICES.map((c) => (
+          <button key={c.id} type="button" role="radio" aria-checked={picked === c.id} disabled={!c.ready} onClick={() => setPicked(c.id)} className="crm-choice">
+            <b>{c.name}</b><small>{c.about}</small>{!c.ready && <span className="pill quiet"><Lock size={12} aria-hidden /> Coming soon</span>}
+          </button>
+        ))}
+      </div>
+      {picked && picked !== crm.provider && crm.provider && <p className="alert alert-info mt-3">Saving a different CRM replaces the {count(crm.leads)} leads Puppy keeps from {current?.name}.</p>}
+      {picked === 'custom_api' && <CustomApi crm={crm} onSaved={reload} />}
+      {picked === 'csv' && <CsvUpload crm={crm} onSaved={reload} />}
+      {crm.provider && <Stages crm={crm} onSaved={reload} />}
+    </section>
+  );
+}
+
+export function PerformanceSettingsPage() {
+  const { data, error, reload } = useApi<PerformanceDto>('/performance');
+  return (
+    <div className="page">
+      <header className="page-head">
+        <div><Link to="/performance" className="back-link"><ArrowLeft size={16} aria-hidden /> Performance</Link><h1>Performance settings</h1><p className="muted">Set the budget ceiling, choose the alerts and where they go, and connect your CRM.</p></div>
+      </header>
+      {data ? <Settings data={data} onSaved={reload} /> : <div className="panel">{error || 'Loading…'}</div>}
+      <CrmSetup />
+    </div>
+  );
+}

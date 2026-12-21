@@ -1,0 +1,168 @@
+import { Router, type Request, type Response } from 'express';
+import { body, param, validationResult } from 'express-validator';
+import { CRM_CHOICES, FUNNEL_STEPS, type CrmRow, type PerformanceDto, type PerformanceSettings } from '@puppy/shared';
+import { queueCrm } from '../jobs/queue';
+import { requireOwner, requireUser, type Session } from '../middleware/auth';
+import { Alert, Crm, CrmLead, logActivity, Tenant } from '../models';
+import { CrmError, saveRows, sealToken, testCrm, toCrmDto, tokenContext } from '../services/crm';
+import { open } from '../services/crypto';
+import { pickAccounts } from '../services/dashboard';
+import { mailReady } from '../services/mail';
+import { buildBrief, settingsOf, toAlertDto } from '../services/performance';
+
+export const performance = Router();
+const me = (req: Request) => req.session as Session;
+const bad = (req: Request, res: Response, message: string) => (validationResult(req).isEmpty() ? false : (res.status(400).json({ error: message }), true));
+
+// Only these addresses: this router shares /api with others.
+performance.use(['/performance', '/crm'], requireUser);
+
+performance.get('/performance', async (req, res) => {
+  const { tenantId } = me(req);
+  const [{ tenant, allAccounts }, brief, alerts, crm] = await Promise.all([
+    pickAccounts(tenantId), buildBrief(tenantId),
+    Alert.find({ tenantId }).sort({ createdAt: -1 }).limit(60),
+    Crm.findOne({ tenantId }),
+  ]);
+  const dto: PerformanceDto = {
+    mode: !allAccounts.length ? 'empty' : allAccounts.some((a) => a.isDemo) ? 'demo' : 'live',
+    brief, alerts: alerts.map(toAlertDto), settings: settingsOf(tenant),
+    crm: { provider: (crm?.provider as PerformanceDto['crm']['provider']) ?? null, leads: crm ? await CrmLead.countDocuments({ tenantId }) : 0, lastSyncAt: crm?.lastSyncAt?.toISOString() ?? null, lastError: crm?.lastError ?? null },
+    emailReady: mailReady(),
+  };
+  res.json(dto);
+});
+
+const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+performance.put('/performance/settings', requireOwner,
+  body('monthlyBudget').custom((v) => v === null || (typeof v === 'number' && v >= 0 && v <= 1e10)),
+  body('alerts').isObject(), body('spikePercent').isInt({ min: 10, max: 500 }), body('minSpend').isFloat({ min: 0, max: 1e9 }),
+  body('channels.email').isBoolean(), body('channels.emails').isArray({ max: 10 }),
+  async (req: Request, res: Response) => {
+    if (bad(req, res, 'Check the settings and try again.')) return;
+    const emails = [...new Set((req.body.channels.emails as unknown[]).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
+    if (emails.some((e) => !EMAIL.test(e) || e.length > 200)) return void res.status(400).json({ error: 'One of the email addresses does not look right.' });
+    if (req.body.channels.email && !emails.length) return void res.status(400).json({ error: 'Add at least one email address, or turn email off.' });
+    const { tenantId, name } = me(req);
+    const now = settingsOf(null);
+    const next: PerformanceSettings = {
+      monthlyBudget: req.body.monthlyBudget ? Math.round(req.body.monthlyBudget) : null,
+      alerts: Object.fromEntries(Object.keys(now.alerts).map((k) => [k, req.body.alerts[k] !== false])) as PerformanceSettings['alerts'],
+      spikePercent: Number(req.body.spikePercent), minSpend: Number(req.body.minSpend),
+      // WhatsApp is listed in the settings but not offered yet.
+      channels: { email: !!req.body.channels.email, emails, whatsapp: false },
+    };
+    await Tenant.updateOne({ _id: tenantId }, { performance: next });
+    await logActivity(tenantId, name, 'Changed the performance alerts and budget settings');
+    res.json(next);
+  });
+
+performance.post('/performance/alerts/:id/dismiss', param('id').isMongoId(), async (req: Request, res: Response) => {
+  if (bad(req, res, 'Not found.')) return;
+  const done = await Alert.updateOne({ _id: req.params.id, tenantId: me(req).tenantId }, { dismissedAt: new Date() });
+  if (!done.matchedCount) return void res.status(404).json({ error: 'Not found.' });
+  res.json({ ok: true });
+});
+
+performance.get('/crm', async (req, res) => {
+  res.json(await toCrmDto(me(req).tenantId));
+});
+
+const READY = CRM_CHOICES.filter((c) => c.ready).map((c) => c.id);
+const HEADER = /^[A-Za-z0-9-]{1,60}$/;
+const mappingRules = [
+  body('mapping').isObject(),
+  ...['id', 'created', 'campaign', 'campaignId', 'adId', 'stage'].map((k) => body(`mapping.${k}`).optional().isString().isLength({ max: 120 })),
+];
+
+performance.post('/crm/test', requireOwner, body('url').isString().isLength({ min: 10, max: 500 }), body('authHeader').optional().isString(), body('token').optional().isString().isLength({ max: 2000 }), body('recordsPath').optional().isString().isLength({ max: 120 }),
+  async (req: Request, res: Response) => {
+    if (bad(req, res, 'Fill in the address of your CRM.')) return;
+    const { tenantId } = me(req);
+    const header = String(req.body.authHeader ?? '').trim();
+    if (header && !HEADER.test(header)) return void res.status(400).json({ error: 'The header name can only use letters, numbers and dashes.' });
+    // An empty key box means "use the saved key", so a test after saving needs no retyping.
+    let token = String(req.body.token ?? '').trim();
+    if (!token) {
+      const saved = await Crm.findOne({ tenantId }).select('+sealedToken');
+      if (saved?.sealedToken) token = open(saved.sealedToken, tokenContext(tenantId));
+    }
+    try {
+      res.json(await testCrm(String(req.body.url).trim(), header, token, String(req.body.recordsPath ?? '')));
+    } catch (e) {
+      if (e instanceof CrmError) return void res.status(422).json({ error: e.message });
+      throw e;
+    }
+  });
+
+performance.put('/crm', requireOwner, body('provider').isIn(READY), body('url').optional().isString().isLength({ max: 500 }), body('authHeader').optional().isString(), body('token').optional().isString().isLength({ max: 2000 }), body('recordsPath').optional().isString().isLength({ max: 120 }), ...mappingRules,
+  async (req: Request, res: Response) => {
+    if (bad(req, res, 'Check the CRM settings and try again.')) return;
+    const { tenantId, name } = me(req);
+    const { provider } = req.body;
+    const mapping = Object.fromEntries(['id', 'created', 'campaign', 'campaignId', 'adId', 'stage'].map((k) => [k, String(req.body.mapping[k] ?? '').trim()]));
+    if (!mapping.id || !mapping.created || !mapping.stage) return void res.status(400).json({ error: 'Pick the fields for Lead ID, Created date and Stage.' });
+    if (!mapping.campaign && !mapping.campaignId && !mapping.adId) return void res.status(400).json({ error: 'Pick at least one of Campaign name, Campaign ID or Ad ID, so leads can be matched to ads.' });
+    const update: Record<string, unknown> = { provider, mapping };
+    if (provider === 'custom_api') {
+      const url = String(req.body.url ?? '').trim();
+      const header = String(req.body.authHeader ?? '').trim();
+      if (!/^https:\/\//.test(url)) return void res.status(400).json({ error: 'The address must start with https://' });
+      if (header && !HEADER.test(header)) return void res.status(400).json({ error: 'The header name can only use letters, numbers and dashes.' });
+      Object.assign(update, { url, authHeader: header, recordsPath: String(req.body.recordsPath ?? '').trim() });
+      const token = String(req.body.token ?? '').trim();
+      if (token) update.sealedToken = sealToken(tenantId, token);
+    } else {
+      Object.assign(update, { url: '', authHeader: '', recordsPath: '', sealedToken: null });
+    }
+    const before = await Crm.findOne({ tenantId });
+    // A different CRM's leads would mix with the old ones.
+    if (before && before.provider !== provider) await CrmLead.deleteMany({ tenantId });
+    const same = before?.provider === provider;
+    await Crm.updateOne({ tenantId }, { $set: { ...update, ...(same ? {} : { stageMap: [], lastSyncAt: null, lastError: null }) } }, { upsert: true });
+    await logActivity(tenantId, name, `Set up the CRM connection (${CRM_CHOICES.find((c) => c.id === provider)!.name})`);
+    if (provider === 'custom_api') await queueCrm(tenantId);
+    res.json(await toCrmDto(tenantId));
+  });
+
+performance.post('/crm/import', requireOwner, body('rows').isArray({ min: 1, max: 50_000 }), async (req: Request, res: Response) => {
+  if (bad(req, res, 'The file has no rows, or more than 50,000.')) return;
+  const { tenantId, name } = me(req);
+  const crm = await Crm.findOne({ tenantId });
+  if (crm?.provider !== 'csv') return void res.status(409).json({ error: 'Choose "Upload a CSV file" as your CRM first.' });
+  const cell = (v: unknown, n: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, n) : '');
+  const rows: CrmRow[] = (req.body.rows as Record<string, unknown>[]).map((r) => ({
+    id: cell(r?.id, 100), created: cell(r?.created, 40), campaign: cell(r?.campaign, 200), campaignId: cell(r?.campaignId, 40), adId: cell(r?.adId, 40), stage: cell(r?.stage, 80),
+  }));
+  const result = await saveRows(tenantId, rows);
+  await Crm.updateOne({ _id: crm._id }, { lastSyncAt: new Date(), lastError: null });
+  await logActivity(tenantId, name, `Uploaded ${result.saved} CRM leads from a file`);
+  res.json({ ...result, crm: await toCrmDto(tenantId) });
+});
+
+performance.put('/crm/stages', requireOwner, body('stages').isArray({ max: 300 }), async (req: Request, res: Response) => {
+  if (bad(req, res, 'Check the stages and try again.')) return;
+  const { tenantId } = me(req);
+  const steps = FUNNEL_STEPS.map((s) => s.id) as string[];
+  const stages = (req.body.stages as { name?: unknown; step?: unknown }[]).filter((s) => typeof s?.name === 'string' && steps.includes(String(s.step)))
+    .map((s) => ({ name: String(s.name).slice(0, 80), step: s.step }));
+  const done = await Crm.updateOne({ tenantId }, { stageMap: stages });
+  if (!done.matchedCount) return void res.status(404).json({ error: 'Set up a CRM first.' });
+  res.json(await toCrmDto(tenantId));
+});
+
+performance.post('/crm/sync', requireOwner, async (req, res) => {
+  const { tenantId } = me(req);
+  const crm = await Crm.findOne({ tenantId });
+  if (crm?.provider !== 'custom_api') return void res.status(409).json({ error: 'Only a CRM web address can be read again. Upload a new file instead.' });
+  await Crm.updateOne({ _id: crm._id }, { syncing: true });
+  await queueCrm(tenantId);
+  res.status(202).json({ ok: true });
+});
+
+performance.delete('/crm', requireOwner, async (req, res) => {
+  const { tenantId, name } = me(req);
+  await Promise.all([Crm.deleteOne({ tenantId }), CrmLead.deleteMany({ tenantId })]);
+  await logActivity(tenantId, name, 'Removed the CRM connection and its leads');
+  res.json({ ok: true });
+});

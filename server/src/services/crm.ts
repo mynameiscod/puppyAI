@@ -1,0 +1,202 @@
+import dns from 'node:dns';
+import https from 'node:https';
+import net from 'node:net';
+import { guessStep, type CrmDto, type CrmMapping, type CrmRow, type CrmTestDto, type FunnelStep } from '@puppy/shared';
+import { Crm, CrmLead, Metric, type Id } from '../models';
+import { open, seal } from './crypto';
+import { addDays, todayIn } from './dates';
+
+/** Thrown with a sentence the owner can act on. */
+export class CrmError extends Error {}
+
+export const CRM_DAYS = 90;
+const MAX_BYTES = 20 * 1024 * 1024;
+const MAX_ROWS = 50_000;
+const EMPTY_MAPPING: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '' };
+
+/** Campaign names match whatever the spaces or capitals. */
+export const campaignKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
+export const tokenContext = (tenantId: Id) => `${String(tenantId)}:crm`;
+
+// A client types the address, so it must never reach this server's own network or a cloud's metadata service.
+const blocked = new net.BlockList();
+for (const [ip, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]] as const) blocked.addSubnet(ip, bits, 'ipv4');
+for (const [ip, bits] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as const) blocked.addSubnet(ip, bits, 'ipv6');
+export function isPrivate(ip: string): boolean {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
+  if (mapped) return isPrivate(mapped);
+  const kind = net.isIP(ip);
+  return kind === 0 || blocked.check(ip, kind === 4 ? 'ipv4' : 'ipv6');
+}
+
+const safeLookup: net.LookupFunction = (host, options, done) => {
+  dns.lookup(host, { ...options, all: true }, (e, list) => {
+    if (e) return done(e, '', 4);
+    const addresses = list as dns.LookupAddress[];
+    if (!addresses.length || addresses.some((a) => isPrivate(a.address))) return done(new CrmError('That address points to a private network. Use your CRM\'s public web address.'), '', 4);
+    if ((options as { all?: boolean }).all) return (done as any)(null, addresses);
+    done(null, addresses[0]!.address, addresses[0]!.family);
+  });
+};
+
+/** One GET to the client's CRM: https only, public addresses only, no redirects, size and time limits. Kept on an object so tests can replace it. */
+export const crmHttp = {
+  get(address: string, headers: Record<string, string>): Promise<unknown> {
+    let url: URL;
+    try { url = new URL(address); } catch { return Promise.reject(new CrmError('The address does not look right. It should start with https://')); }
+    if (url.protocol !== 'https:') return Promise.reject(new CrmError('The address must start with https://, so your leads travel encrypted.'));
+    if (url.username || url.password) return Promise.reject(new CrmError('Put the key in the key box, not in the address.'));
+    if (net.isIP(url.hostname.replace(/^\[|\]$/g, '')) && isPrivate(url.hostname.replace(/^\[|\]$/g, ''))) return Promise.reject(new CrmError('That address points to a private network. Use your CRM\'s public web address.'));
+    return new Promise((resolve, reject) => {
+      const req = https.get(url, { headers: { Accept: 'application/json', 'User-Agent': 'PuppyAds/1.0', ...headers }, lookup: safeLookup, timeout: 60_000 }, (res) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400) { res.resume(); return reject(new CrmError('The CRM sent Puppy to another address. Use the final address instead.')); }
+        if (status === 401 || status === 403) { res.resume(); return reject(new CrmError('The CRM did not accept the key. Check the key and the header name.')); }
+        if (status === 404) { res.resume(); return reject(new CrmError('The CRM says this address does not exist. Check it.')); }
+        if (status >= 400) { res.resume(); return reject(new CrmError(`The CRM answered with an error (${status}). Try again later, or check the address.`)); }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on('data', (c: Buffer) => {
+          size += c.length;
+          if (size > MAX_BYTES) { req.destroy(); reject(new CrmError('The CRM sent more than 20 MB. Ask for fewer days with {from} and {to} in the address.')); }
+          else chunks.push(c);
+        });
+        res.on('end', () => {
+          try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new CrmError('The CRM did not answer with JSON. Check that the address returns leads as JSON.')); }
+        });
+      });
+      req.on('timeout', () => req.destroy(new CrmError('The CRM took longer than a minute to answer. Try again, or ask for fewer days.')));
+      req.on('error', (e) => reject(e instanceof CrmError ? e : new CrmError('Puppy could not reach the CRM at that address. Check it, and that it is open to the internet.')));
+    });
+  },
+};
+
+/** The list of leads in an answer: at the path given, or the answer itself, or its first list. */
+export function findRecords(body: unknown, path: string): Record<string, unknown>[] {
+  let at: unknown = body;
+  if (path.trim()) for (const part of path.trim().split('.')) at = (at as any)?.[part];
+  else if (!Array.isArray(at) && at && typeof at === 'object') at = Object.values(at).find(Array.isArray);
+  if (!Array.isArray(at)) throw new CrmError(path.trim() ? `No list of leads was found at "${path.trim()}". Check where the list sits in the answer.` : 'No list of leads was found in the answer. Say where it sits, like "data" or "data.leads".');
+  return at.filter((r) => r && typeof r === 'object') as Record<string, unknown>[];
+}
+
+/** Nested fields are read as "a.b", up to three levels. */
+export function flatten(record: Record<string, unknown>, prefix = '', depth = 0, out: Record<string, string> = {}): Record<string, string> {
+  for (const [k, v] of Object.entries(record)) {
+    const name = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === 'object' && !Array.isArray(v) && depth < 2) flatten(v as Record<string, unknown>, name, depth + 1, out);
+    else if (v != null && typeof v !== 'object') out[name] = String(v);
+  }
+  return out;
+}
+
+/** "2026-12-01", "2026-12-01T10:00:00Z", a timestamp, or "01/12/2026" (day first, as in India). */
+export function toDay(value: string): string | null {
+  const v = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/.exec(v);
+  if (dmy) return `${dmy[3]}-${dmy[2]!.padStart(2, '0')}-${dmy[1]!.padStart(2, '0')}`;
+  const n = Number(v);
+  const d = Number.isFinite(n) && v !== '' ? new Date(n < 1e12 ? n * 1000 : n) : new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
+const clip = (s: string | undefined, n: number) => (s ?? '').trim().slice(0, n);
+export function toRows(records: Record<string, unknown>[], mapping: CrmMapping): CrmRow[] {
+  return records.slice(0, MAX_ROWS).map((r) => {
+    const f = flatten(r);
+    return {
+      id: clip(f[mapping.id], 100), created: clip(f[mapping.created], 40), campaign: clip(f[mapping.campaign], 200),
+      campaignId: clip(f[mapping.campaignId], 40), adId: clip(f[mapping.adId], 40), stage: clip(f[mapping.stage], 80),
+    };
+  });
+}
+
+/** Keeps the leads and learns new stage names. Returns how many were kept and skipped. */
+export async function saveRows(tenantId: Id, rows: CrmRow[], now = new Date()): Promise<{ saved: number; skipped: number }> {
+  const good = rows.flatMap((r) => {
+    const created = r.id ? toDay(r.created) : null;
+    return created ? [{ ...r, created }] : [];
+  });
+  for (let i = 0; i < good.length; i += 1000) {
+    await CrmLead.bulkWrite(good.slice(i, i + 1000).map((r) => ({
+      updateOne: {
+        filter: { tenantId, externalId: r.id },
+        update: { $set: { created: r.created, campaign: r.campaign, campaignKey: campaignKey(r.campaign), campaignId: r.campaignId, adId: r.adId, stage: r.stage, syncedAt: now } },
+        upsert: true,
+      },
+    })), { ordered: false });
+  }
+  await learnStages(tenantId);
+  return { saved: good.length, skipped: rows.length - good.length };
+}
+
+type StageMap = { name: string; step: FunnelStep }[];
+async function learnStages(tenantId: Id) {
+  const crm = await Crm.findOne({ tenantId });
+  if (!crm) return;
+  const known = (crm.stageMap ?? []) as StageMap;
+  const names = (await CrmLead.distinct('stage', { tenantId })) as string[];
+  const fresh = names.filter((n) => n && !known.some((k) => k.name === n)).map((name) => ({ name, step: guessStep(name) }));
+  if (fresh.length) await Crm.updateOne({ _id: crm._id }, { stageMap: [...known, ...fresh] });
+}
+
+export function fillAddress(url: string, now: Date, timezone = 'Asia/Kolkata') {
+  const to = todayIn(timezone, now);
+  return url.replace(/\{from\}/g, encodeURIComponent(addDays(to, -CRM_DAYS))).replace(/\{to\}/g, encodeURIComponent(to));
+}
+const headersFor = (authHeader: string, token: string): Record<string, string> =>
+  authHeader && token ? { [authHeader]: /^authorization$/i.test(authHeader) && !/\s/.test(token) ? `Bearer ${token}` : token } : {};
+
+/** Tries an address before it is saved, and lists the fields of its leads with a short example each. */
+export async function testCrm(url: string, authHeader: string, token: string, recordsPath: string, now = new Date()): Promise<CrmTestDto> {
+  const records = findRecords(await crmHttp.get(fillAddress(url, now), headersFor(authHeader, token)), recordsPath);
+  const fields = new Map<string, string>();
+  for (const r of records.slice(0, 20)) for (const [k, v] of Object.entries(flatten(r))) if (!fields.has(k) || (!fields.get(k) && v)) fields.set(k, v.slice(0, 40));
+  return { count: records.length, fields: [...fields].slice(0, 80).map(([name, example]) => ({ name, example })) };
+}
+
+export async function syncCrm(tenantId: Id, now = new Date()): Promise<void> {
+  const crm = await Crm.findOne({ tenantId }).select('+sealedToken');
+  if (!crm || crm.provider !== 'custom_api' || !crm.url) return;
+  await Crm.updateOne({ _id: crm._id }, { syncing: true });
+  try {
+    const token = crm.sealedToken ? open(crm.sealedToken, tokenContext(tenantId)) : '';
+    const body = await crmHttp.get(fillAddress(crm.url, now), headersFor(crm.authHeader, token));
+    await saveRows(tenantId, toRows(findRecords(body, crm.recordsPath), { ...EMPTY_MAPPING, ...(crm.mapping as CrmMapping) }), now);
+    await Crm.updateOne({ _id: crm._id }, { syncing: false, lastSyncAt: now, lastError: null });
+  } catch (e) {
+    const message = e instanceof CrmError ? e.message : 'Puppy could not read the CRM. Try again later.';
+    if (!(e instanceof CrmError)) console.error(`[crm] ${tenantId}: ${(e as Error)?.message}`);
+    await Crm.updateOne({ _id: crm._id }, { syncing: false, lastError: message });
+  }
+}
+
+export const sealToken = (tenantId: Id, token: string) => seal(token, tokenContext(tenantId));
+
+export async function toCrmDto(tenantId: Id): Promise<CrmDto> {
+  const crm = await Crm.findOne({ tenantId }).select('+sealedToken');
+  const [counts, campaigns] = await Promise.all([
+    CrmLead.aggregate<{ _id: string; n: number }>([{ $match: { tenantId } }, { $group: { _id: '$stage', n: { $sum: 1 } } }]),
+    Metric.distinct('campaignName', { tenantId }),
+  ]);
+  const keys = new Set((campaigns as string[]).map(campaignKey));
+  const ids = new Set((await Metric.distinct('campaignId', { tenantId })) as string[]);
+  const matched = await CrmLead.countDocuments({ tenantId, $or: [{ campaignKey: { $in: [...keys] } }, { campaignId: { $in: [...ids].filter(Boolean) } }] });
+  const map = (crm?.stageMap ?? []) as StageMap;
+  return {
+    provider: (crm?.provider as CrmDto['provider']) ?? null,
+    url: crm?.url ?? '', authHeader: crm?.authHeader ?? '', tokenSaved: !!crm?.sealedToken, recordsPath: crm?.recordsPath ?? '',
+    mapping: { ...EMPTY_MAPPING, ...((crm?.mapping ?? {}) as CrmMapping) },
+    stages: counts.filter((c) => c._id).sort((a, b) => b.n - a.n).map((c) => ({ name: c._id, leads: c.n, step: map.find((m) => m.name === c._id)?.step ?? guessStep(c._id) })),
+    leads: counts.reduce((s, c) => s + c.n, 0), matched,
+    lastSyncAt: crm?.lastSyncAt?.toISOString() ?? null, lastError: crm?.lastError ?? null, syncing: !!crm?.syncing,
+  };
+}
+
+/** Stage name -> step, for the brief. */
+export async function stageSteps(tenantId: Id): Promise<Map<string, FunnelStep>> {
+  const crm = await Crm.findOne({ tenantId });
+  return new Map(((crm?.stageMap ?? []) as StageMap).map((m) => [m.name, m.step]));
+}

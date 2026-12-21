@@ -1,7 +1,9 @@
 import { Queue, UnrecoverableError, Worker, type ConnectionOptions } from 'bullmq';
 import { Types } from 'mongoose';
 import { env } from '../env';
-import { Account, Watch, type Id } from '../models';
+import { Account, Crm, Watch, type Id } from '../models';
+import { syncCrm } from '../services/crm';
+import { checkAlerts, emailAlerts, sendBriefIfDue } from '../services/performance';
 import { ProviderError } from '../providers';
 import { runCompetitors, saveMedia } from '../services/competitors';
 import { writeIdeas } from '../services/ideas';
@@ -39,6 +41,24 @@ export async function queueCompetitors(tenantId: Id): Promise<void> {
   await getQueue().add('competitors', { tenantId: String(tenantId) }, { jobId: `competitors-${tenantId}`, attempts: 2, backoff: { type: 'fixed', delay: 600_000 }, removeOnComplete: true, removeOnFail: true });
 }
 
+export async function queueCrm(tenantId: Id): Promise<void> {
+  await getQueue().add('crm', { tenantId: String(tenantId) }, { jobId: `crm-${tenantId}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
+}
+
+/** Every hour, after the sync: alerts, the morning brief, and a fresh read of the CRM every 6 hours. */
+export async function runPerformance(now = new Date()): Promise<void> {
+  for (const tenantId of await Account.distinct('tenantId')) {
+    try {
+      await emailAlerts(tenantId, await checkAlerts(tenantId, now));
+      await sendBriefIfDue(tenantId, now);
+    } catch (e) {
+      console.error(`[performance] ${tenantId}: ${(e as Error).message}`);
+    }
+  }
+  const stale = await Crm.find({ provider: 'custom_api', $or: [{ lastSyncAt: null }, { lastSyncAt: { $lt: new Date(now.getTime() - 6 * 3600_000) } }] });
+  for (const c of stale) await queueCrm(c.tenantId);
+}
+
 export async function queueIdeas(setId: Id): Promise<void> {
   // Never retried by the queue: each try is paid, and a failure is shown to the owner instead.
   await getQueue().add('ideas', { setId: String(setId) }, { jobId: `ideas-${setId}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
@@ -57,6 +77,14 @@ export async function startWorker(): Promise<() => Promise<void>> {
     // Copies pictures and videos still missing, without a paid search.
     if (job.name === 'competitor-media') {
       await saveMedia(new Types.ObjectId(String(job.data.tenantId)));
+      return;
+    }
+    if (job.name === 'performance') {
+      await runPerformance();
+      return;
+    }
+    if (job.name === 'crm') {
+      await syncCrm(new Types.ObjectId(String(job.data.tenantId)));
       return;
     }
     if (job.name === 'ideas') {
@@ -78,6 +106,8 @@ export async function startWorker(): Promise<() => Promise<void>> {
   worker.on('error', (e) => console.error(`[sync] worker: ${e.message}`));
   // 02:15 in India, when nobody is looking and the hourly sync is quiet.
   await getQueue().upsertJobScheduler('daily-competitors', { pattern: '45 20 * * *' }, { name: 'daily-competitors', opts: { removeOnComplete: true, removeOnFail: true } });
+  // 13 minutes after the hourly sync starts, so yesterday's numbers are in.
+  await getQueue().upsertJobScheduler('hourly-performance', { pattern: '20 * * * *' }, { name: 'performance', opts: { removeOnComplete: true, removeOnFail: true } });
   await getQueue().upsertJobScheduler('hourly-sync', { pattern: '7 * * * *' }, { name: 'hourly', opts: { removeOnComplete: true, removeOnFail: true } });
   return async () => { await worker.close(); await queue?.close(); };
 }

@@ -13,6 +13,7 @@ import { auth } from './routes/auth';
 import { api, oauth } from './routes/connections';
 import { competitors } from './routes/competitors';
 import { ideas } from './routes/ideas';
+import { performance } from './routes/performance';
 import { setup } from './routes/setup';
 
 /** Express 4 does not catch a rejected async handler, so wrap every one once here. */
@@ -26,14 +27,16 @@ function catchAsync(router: Router): Router {
   return router;
 }
 
-const routers = [['/api/auth', catchAsync(auth)], ['/api/oauth', catchAsync(oauth)], ['/api/setup', catchAsync(setup)], ['/api/competitors', catchAsync(competitors)], ['/api/ideas', catchAsync(ideas)], ['/api', catchAsync(api)]] as const;
+const routers = [['/api/auth', catchAsync(auth)], ['/api/oauth', catchAsync(oauth)], ['/api/setup', catchAsync(setup)], ['/api/competitors', catchAsync(competitors)], ['/api/ideas', catchAsync(ideas)], ['/api', catchAsync(performance)], ['/api', catchAsync(api)]] as const;
 
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   if (env.production) app.set('trust proxy', 1);
   app.use(helmet({ contentSecurityPolicy: { directives: { 'style-src': ["'self'", "'unsafe-inline'"], 'frame-src': ["'self'", ...PREVIEW_HOSTS.map((h) => `https://${h}`)], 'upgrade-insecure-requests': env.appUrl.startsWith('https:') ? [] : null } } }));
-  app.use(compression(), express.json({ limit: '100kb' }), cookieParser());
+  // A CSV of CRM leads is the one large body: up to 50,000 rows of short fields.
+  const small = express.json({ limit: '100kb' }), large = express.json({ limit: '10mb' });
+  app.use(compression(), (req, res, next) => (req.path === '/api/crm/import' ? large : small)(req, res, next), cookieParser());
 
   // Deploys move visitors to a new version only after this says yes.
   app.get('/api/health', (_req, res, next) => {

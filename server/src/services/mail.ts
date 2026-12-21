@@ -39,7 +39,7 @@ export async function sendMail(m: Mail, trial?: Lookup): Promise<void> {
     html: `<!doctype html><html><body style="margin:0;background:#f3f6f4;padding:32px 16px;font-family:Arial,sans-serif;color:#15231f">
 <table role="presentation" width="100%" style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:16px"><tr><td style="padding:32px">
 <p style="margin:0 0 24px;font-size:18px;font-weight:bold;color:#0d4f43">Puppy Ads AI</p>
-<p style="margin:0 0 24px;font-size:16px;line-height:1.5">${escape(m.intro)}</p>
+<p style="margin:0 0 24px;font-size:16px;line-height:1.5">${escape(m.intro).replace(/\n/g, '<br>')}</p>
 <p style="margin:0 0 24px"><a href="${escape(m.link)}" style="display:inline-block;background:#0d4f43;color:#ffffff;padding:14px 22px;border-radius:10px;text-decoration:none;font-weight:bold">${escape(m.button)}</a></p>
 <p style="margin:0;font-size:14px;line-height:1.5;color:#586862">${escape(m.note)}</p>
 </td></tr></table></body></html>`,
