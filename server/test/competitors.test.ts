@@ -10,6 +10,7 @@ import { env, savedKeys } from '../src/env';
 import { queueCompetitors } from '../src/jobs/queue';
 import { signIn } from '../src/middleware/auth';
 import { CompetitorAd, User, Watch } from '../src/models';
+import { summarize, type CompetitorAdDto } from '@puppy/shared';
 import { downloadMedia, findCities, findLanguage, parseGoogleAd, parseMetaAd, runCompetitors, runWatch, saveMedia } from '../src/services/competitors';
 
 const app = createApp();
@@ -114,6 +115,40 @@ test('a picture that fails is fetched from the smaller copy, and a missing video
   await saveMedia(tenantId);
   expect(calls).toHaveBeenCalledTimes(1);
   expect((await CompetitorAd.findById(vid!._id))!.media.map((m) => m.kind).sort()).toEqual(['image', 'video']);
+});
+
+test("a competitor's page is read 10 pages deep the first time", async () => {
+  const tenantId = new Types.ObjectId();
+  await Watch.create({ tenantId, kind: 'meta_page', value: '12345', label: 'Rival' });
+  let n = 0;
+  const calls = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ ads: [metaAd(String(++n), { snapshot: { page_name: 'R', body: 'Hi' } })], pagination: { next_page_token: `p${n}` } })));
+  await runCompetitors(tenantId);
+  expect(calls).toHaveBeenCalledTimes(10);
+  expect(decodeURIComponent(String(calls.mock.calls[0]![0]))).toContain('page_id=12345');
+  expect((await Watch.findOne())!.adsFound).toBe(10);
+});
+
+test('the summary compares ads that ran 30+ days with the rest, and ranks the winners', () => {
+  const ad = (id: string, days: number, over: Partial<CompetitorAdDto> = {}): CompetitorAdDto => ({
+    id, source: 'meta', advertiser: 'A', advertiserId: '1', format: 'image', body: 'Learn java', title: '', cta: 'Learn more', link: '', startDate: null, endDate: null,
+    active: true, daysRunning: days, versions: 1, platforms: ['facebook'], language: 'en', cities: [], video: null, image: null, sourceLink: null, watches: [], firstSeenAt: '', lastSeenAt: '', ...over,
+  });
+  const winners = [0, 1, 2, 3, 4, 5].map((i) => ad(`w${i}`, 40 + i * 20, { format: 'video', body: 'Free demo class. 100% placement help in Ameerpet', cities: ['Hyderabad'], advertiser: i < 4 ? 'Rival' : 'Other' }));
+  winners[5] = { ...winners[5]!, versions: 8, platforms: ['facebook', 'instagram'] };
+  const rest = [0, 1, 2, 3, 4, 5].map((i) => ad(`r${i}`, 5, { body: 'Join now' }));
+  const s = summarize([...winners, ...rest, ad('x', 0, { daysRunning: null })]);
+  expect([s.total, s.winners, s.rest, s.proven, s.enough]).toEqual([12, 6, 6, 3, true]);
+  const row = (group: string, key: string) => s.groups.find((g) => g.id === group)!.rows.find((r) => r.key === key)!;
+  expect([row('format', 'video').winners, row('format', 'video').rest]).toEqual([1, 0]);
+  expect(row('offer', 'Free demo or class')).toMatchObject({ winnerCount: 6, restCount: 0 });
+  expect(row('city', 'Hyderabad').winners).toBe(1);
+  expect(s.findings.map((f) => f.label)).toEqual(expect.arrayContaining(['Video', 'Picture', 'Free demo or class', 'Placement help']));
+  expect(s.findings.find((f) => f.label === 'Picture')!.more).toBe(false);
+  // The 140-day ad with 8 versions on two apps is first.
+  expect(s.top[0]!.ad.id).toBe('w5');
+  expect(s.top[0]!.reasons).toEqual(['Running 140 days', '8 versions', 'Still running', 'On Facebook, Instagram']);
+  expect(s.advertisers[0]).toEqual({ name: 'Rival', winners: 4, proven: 1, total: 4 });
+  expect(summarize(winners.slice(0, 3)).findings).toEqual([]);
 });
 
 test('a refused key stops the run and shows why, without touching other items', async () => {

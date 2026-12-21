@@ -9,8 +9,11 @@ import { CompetitorAd, Watch, type CompetitorAdDoc, type Id, type WatchDoc } fro
 import { ProviderError } from '../providers/types';
 import { searchApi } from './searchapi';
 
-/** Pages read the first time an item is searched. Each page is one paid search. */
+/** Pages read the first time an item is searched. Each page is one paid search.
+ * A competitor's page or Google account is read deeper, to get all of their ads. */
 const MAX_PAGES = 3;
+const COMPETITOR_PAGES = 10;
+export const firstPages = (w: Pick<WatchDoc, 'kind'>) => (w.kind === 'keyword' ? MAX_PAGES : COMPETITOR_PAGES);
 /** After that, one page a night of the newest ads is enough to catch new ones, and costs a third. */
 const DAILY_PAGES = 1;
 const MEDIA_PER_RUN = 500;
@@ -96,11 +99,11 @@ function params(w: WatchDoc, newest: boolean): Record<string, string> {
   };
 }
 
-/** The first read takes the most-seen ads, 3 pages deep. Later reads take 1 page of the newest. */
-export async function runWatch(w: WatchDoc, now = new Date(), pages = MAX_PAGES): Promise<number> {
+/** The first read takes the most-seen ads, 3 pages deep (10 for a competitor). Later reads take 1 page of the newest. */
+export async function runWatch(w: WatchDoc, now = new Date(), pages = firstPages(w)): Promise<number> {
   let found = 0;
   let token = '';
-  const query = params(w, pages < MAX_PAGES);
+  const query = params(w, pages === DAILY_PAGES);
   for (let page = 0; page < pages; page++) {
     const body = await searchApi(token ? { ...query, next_page_token: token } : query);
     const items: any[] = (w.kind === 'google_advertiser' ? body.ad_creatives : body.ads) ?? [];
@@ -212,7 +215,7 @@ export async function saveMedia(tenantId: Id): Promise<void> {
 export async function runCompetitors(tenantId: Id): Promise<void> {
   for (const w of await Watch.find({ tenantId })) {
     try {
-      await runWatch(w, new Date(), w.adsFound > 0 ? DAILY_PAGES : MAX_PAGES);
+      await runWatch(w, new Date(), w.adsFound > 0 ? DAILY_PAGES : firstPages(w));
       await Watch.updateOne({ _id: w._id }, { lastRunAt: new Date(), lastError: null, adsFound: await CompetitorAd.countDocuments({ tenantId, watchIds: w._id }) });
     } catch (e) {
       if (!(e instanceof ProviderError)) throw e;

@@ -1,5 +1,5 @@
-import { networkName, type CompetitorAdDto, type CompetitorsDto, type FoundPage, type MediaFilter, type WatchDto, type WatchKind } from '@puppy/shared';
-import { AlertTriangle, ArrowRight, ExternalLink, Image as ImageIcon, Layers, Play, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { networkName, PROVEN_DAYS, summarize, WINNER_DAYS, type CompetitorAdDto, type ScoredAd, type ShareGroup, type CompetitorsDto, type FoundPage, type MediaFilter, type WatchDto, type WatchKind } from '@puppy/shared';
+import { AlertTriangle, ArrowRight, ArrowDownRight, ArrowUpRight, ExternalLink, Image as ImageIcon, Layers, Play, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { Button } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
@@ -10,9 +10,9 @@ import { ago, count, shortDate } from '../lib/format';
 const day = (iso: string) => shortDate(iso.slice(0, 10));
 
 const KINDS: [WatchKind, string, string][] = [
-  ['keyword', 'Keyword', 'Words people use in ads, like "java full stack course". Searches Facebook and Instagram ads.'],
-  ['meta_page', 'Facebook page', 'A competitor\'s Facebook page. Shows every ad that page runs on Facebook and Instagram.'],
-  ['google_advertiser', 'Google advertiser', 'A competitor\'s Google Ads account. Shows their Search, YouTube and Display ads.'],
+  ['keyword', 'Keyword', 'Words people use in ads, like "java full stack course". Searches Facebook and Instagram ads. The first search reads 3 pages (3 credits), then 1 a night.'],
+  ['meta_page', 'Facebook page', 'A competitor\'s Facebook page. Shows every ad that page runs on Facebook and Instagram. The first search reads up to 10 pages (10 credits), then 1 a night.'],
+  ['google_advertiser', 'Google advertiser', 'A competitor\'s Google Ads account. Shows their Search, YouTube and Display ads. The first search reads up to 10 pages (10 credits), then 1 a night.'],
 ];
 const KIND_NAME: Record<WatchKind, string> = { keyword: 'Keyword', meta_page: 'Facebook page', google_advertiser: 'Google advertiser' };
 const LANGS: [string, string][] = [['en', 'English'], ['te', 'Telugu'], ['hi', 'Hindi']];
@@ -122,7 +122,7 @@ function Media({ ad }: { ad: CompetitorAdDto }) {
   return <div className="text-ad">{ad.title && <b>{ad.title}</b>}<p>{ad.body ? ad.body.slice(0, 220) : 'No picture was kept for this ad.'}</p></div>;
 }
 
-function CompCard({ ad }: { ad: CompetitorAdDto }) {
+function CompCard({ ad, scored }: { ad: CompetitorAdDto; scored?: ScoredAd }) {
   const [open, setOpen] = useState(false);
   const long = ad.body.length > 160;
   const site = domain(ad.link);
@@ -132,7 +132,8 @@ function CompCard({ ad }: { ad: CompetitorAdDto }) {
         <Media ad={ad} />
         {!ad.video && ad.format === 'video' && ad.sourceLink && <a className="play-btn" href={ad.sourceLink} target="_blank" rel="noreferrer" aria-label={`Watch this video from ${ad.advertiser} on the Ad Library`} title="Too large to keep. Opens the Ad Library."><Play size={30} aria-hidden /></a>}
         {!ad.video && ad.format !== 'image' && ad.format !== 'text' && <span className="ad-tag">{ad.format === 'video' ? <><Play size={13} aria-hidden /> Video</> : <><Layers size={13} aria-hidden /> Carousel</>}</span>}
-        {ad.daysRunning !== null && ad.daysRunning >= 30 && <span className="ad-badge good">Running {ad.daysRunning} days</span>}
+        {scored ? <span className="ad-badge good" title={scored.reasons.join(' · ')}>Winner score {scored.score}</span>
+          : ad.daysRunning !== null && ad.daysRunning >= WINNER_DAYS && <span className="ad-badge good">Running {ad.daysRunning} days</span>}
       </div>
       <div className="ad-body">
         <strong className="ad-name" title={ad.advertiser}>{ad.advertiser}</strong>
@@ -161,6 +162,83 @@ function CompCard({ ad }: { ad: CompetitorAdDto }) {
   );
 }
 
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+function Compare({ group, winners, rest }: { group: ShareGroup; winners: number; rest: number }) {
+  if (!group.rows.length) return null;
+  return (
+    <section className="panel sum-group" aria-labelledby={`sum-${group.id}`}>
+      <h3 id={`sum-${group.id}`}>{group.title}</h3>
+      <ul className="sum-rows">
+        {group.rows.map((r) => (
+          <li key={r.key} title={`${r.label}: ${r.winnerCount} of ${winners} winners (${pct(r.winners)}), ${r.restCount} of ${rest} of the rest (${pct(r.rest)})`}>
+            <span className="sum-label">{r.label}</span>
+            <span className="sum-bar"><i className="win" style={{ width: pct(r.winners) }} /></span><span className="sum-val">{pct(r.winners)}</span>
+            <span className="sum-bar"><i className="rest" style={{ width: pct(r.rest) }} /></span><span className="sum-val muted">{pct(r.rest)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Summary({ ads, watches, onAdvertiser }: { ads: CompetitorAdDto[]; watches: WatchDto[]; onAdvertiser: (name: string) => void }) {
+  const counts = { meta: ads.filter((a) => a.source === 'meta').length, google: ads.filter((a) => a.source === 'google').length };
+  const [net, setNet] = useState<'meta' | 'google'>(counts.meta >= counts.google ? 'meta' : 'google');
+  const [watch, setWatch] = useState('');
+  const scope = useMemo(() => ads.filter((a) => a.source === net && (!watch || a.watches.includes(watch))), [ads, net, watch]);
+  const s = useMemo(() => summarize(scope), [scope]);
+  return (
+    <div className="summary">
+      <div className="comp-filters">
+        {counts.meta > 0 && counts.google > 0 && <div className="seg" role="group" aria-label="Network">{(['meta', 'google'] as const).map((n) => <button key={n} aria-pressed={net === n} onClick={() => setNet(n)}>{n === 'meta' ? 'Facebook and Instagram' : 'Google'}</button>)}</div>}
+        {watches.length > 1 && <select className="form-select w-auto" aria-label="Found through" value={watch} onChange={(e) => setWatch(e.target.value)}><option value="">Everything followed</option>{watches.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}</select>}
+      </div>
+      <p className="muted small mb-3">A <b>winner</b> is an ad that ran {WINNER_DAYS} days or more. Advertisers stop ads that bring no leads, so a long run is the best sign anyone can see. <b>The rest</b> ran less than {WINNER_DAYS} days.{counts.meta > 0 && counts.google > 0 ? ' Facebook and Google ads are summed up separately.' : ''}</p>
+      <dl className="kpi-grid mb-4">
+        <div className="kpi"><dt>Ads looked at</dt><dd>{count(s.total)}</dd></div>
+        <div className="kpi"><dt>Winners, {WINNER_DAYS}+ days</dt><dd>{count(s.winners)}</dd></div>
+        <div className="kpi"><dt>Proven, {PROVEN_DAYS}+ days</dt><dd>{count(s.proven)}</dd></div>
+        <div className="kpi"><dt>Competitors with a winner</dt><dd>{count(s.advertisers.length)}</dd></div>
+      </dl>
+
+      <section className="panel mb-4" aria-labelledby="sum-findings">
+        <h2 id="sum-findings" className="mb-3">What the winners do differently</h2>
+        {s.enough ? (s.findings.length ? (
+          <ul className="findings">{s.findings.map((f) => <li key={f.label} className={f.more ? 'up' : 'down'}>{f.more ? <ArrowUpRight size={18} aria-hidden /> : <ArrowDownRight size={18} aria-hidden />}<span>{f.text}</span></li>)}</ul>
+        ) : <p className="muted mb-0">Winners and the rest look alike so far. No difference is bigger than 15 points.</p>)
+          : <p className="muted mb-0">Puppy needs at least 5 winners and 5 other ads to compare. It has {s.winners} winners and {s.rest} others here. Follow more competitors or keywords.</p>}
+        {s.words.winners !== null && s.words.rest !== null && <p className="note">Text length: winners use about <b>{s.words.winners} words</b>, the rest about <b>{s.words.rest} words</b>.</p>}
+      </section>
+
+      {s.total > 0 && <>
+        <div className="sum-head">
+          <h2>Winners against the rest</h2>
+          <ul className="legend" aria-label="Legend"><li><i className="win" />Winners ({s.winners})</li><li><i className="rest" />The rest ({s.rest})</li></ul>
+        </div>
+        <p className="muted small">Share of ads in each group. Hover a row for the counts.</p>
+        <div className="sum-grid mb-4">{s.groups.map((g) => <Compare key={g.id} group={g} winners={s.winners} rest={s.rest} />)}</div>
+      </>}
+
+      {s.top.length > 0 && <>
+        <h2 className="mb-1">Top winning ads</h2>
+        <p className="muted small">Ranked by a winner score out of 100: how long it ran (55), how many versions run (20), still running (15), shown on 2+ apps (10).</p>
+        <div className="ad-grid mb-4">{s.top.map((t) => <CompCard key={t.ad.id} ad={t.ad} scored={t} />)}</div>
+      </>}
+
+      {s.advertisers.length > 0 && (
+        <section className="panel" aria-labelledby="sum-adv">
+          <h2 id="sum-adv" className="mb-3">Competitors with the most winners</h2>
+          <div className="scroll"><table className="data">
+            <thead><tr><th>Competitor</th><th className="num">Winners</th><th className="num">{PROVEN_DAYS}+ days</th><th className="num">All ads</th></tr></thead>
+            <tbody>{s.advertisers.map((r) => <tr key={r.name}><td><button className="name-link" onClick={() => onAdvertiser(r.name)}>{r.name}</button></td><td className="num">{r.winners}</td><td className="num">{r.proven}</td><td className="num">{r.total}</td></tr>)}</tbody>
+          </table></div>
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function CompetitorsPage({ owner, admin }: { owner: boolean; admin: boolean }) {
   const { data: d, error, loading, reload } = useApi<CompetitorsDto>('/competitors');
   usePolling(!!d?.running || !!d?.saving, reload, 5000);
@@ -177,6 +255,7 @@ export function CompetitorsPage({ owner, admin }: { owner: boolean; admin: boole
   const [text, setText] = useState('');
   const [sort, setSort] = useState<SortKey>('long');
   const [shown, setShown] = useState(60);
+  const [view, setView] = useState<'summary' | 'ads'>('summary');
 
   const ads = d?.ads ?? [];
   const choices = useMemo(() => ({
@@ -244,6 +323,11 @@ export function CompetitorsPage({ owner, admin }: { owner: boolean; admin: boole
       )}
 
       {ads.length > 0 ? <>
+        <div className="seg big mb-3" role="tablist" aria-label="Show">
+          <button role="tab" aria-selected={view === 'summary'} aria-pressed={view === 'summary'} onClick={() => setView('summary')}>Summary</button>
+          <button role="tab" aria-selected={view === 'ads'} aria-pressed={view === 'ads'} onClick={() => setView('ads')}>All ads {count(ads.length)}</button>
+        </div>
+        {view === 'summary' ? <Summary ads={ads} watches={d.watches} onAdvertiser={(name) => { clear(); setAdvertiser(name); setView('ads'); window.scrollTo(0, 0); }} /> : <>
         <dl className="kpi-grid three mb-4">
           <div className="kpi"><dt>Ads found</dt><dd>{count(ads.length)}</dd></div>
           <div className="kpi"><dt>Running 30+ days</dt><dd>{count(long)}</dd></div>
@@ -266,6 +350,7 @@ export function CompetitorsPage({ owner, admin }: { owner: boolean; admin: boole
         {list.length === 0 ? <div className="panel empty"><p className="mb-0">No ads match these filters.</p></div> : <>
           <div className="ad-grid">{list.slice(0, shown).map((a) => <CompCard key={a.id} ad={a} />)}</div>
           {list.length > shown && <div className="text-center mt-4"><Button variant="outline-secondary" onClick={() => setShown(shown + 60)}>Show more ({count(list.length - shown)} left)</Button></div>}
+        </>}
         </>}
       </> : d.ready && d.watches.length > 0 && (
         <div className="panel empty"><ImageIcon size={28} className="muted" aria-hidden /><p className="mb-0">{d.running ? 'Searching. Ads appear here by themselves.' : 'No ads found yet. Try a shorter keyword or another competitor.'}</p></div>
