@@ -140,6 +140,8 @@ export interface CompetitorAdDto {
 }
 export interface CompetitorsDto {
   ready: boolean; canRun: boolean; running: boolean;
+  /** Ads whose picture or video is still being copied. */
+  saving: number;
   watches: WatchDto[]; ads: CompetitorAdDto[];
 }
 

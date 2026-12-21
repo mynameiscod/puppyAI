@@ -38,9 +38,9 @@ const metaAd = (id: string, over: Record<string, unknown> = {}) => ({
 test('reads a Meta ad: format, dates, versions, platforms, language and city', () => {
   const a = parseMetaAd(metaAd('1'))!;
   expect(a).toMatchObject({ source: 'meta', externalId: '1', advertiser: 'Rival Academy', format: 'video', versions: 4, platforms: ['facebook', 'instagram'], active: true });
-  expect(a.mediaUrls).toEqual([{ kind: 'video', url: 'https://video.xx.fbcdn.net/v.mp4' }, { kind: 'image', url: 'https://scontent.xx.fbcdn.net/p.jpg' }]);
+  expect(a.mediaUrls).toEqual([{ kind: 'video', url: 'https://video.xx.fbcdn.net/v.mp4', alt: '' }, { kind: 'image', url: 'https://scontent.xx.fbcdn.net/p.jpg', alt: '' }]);
   const carousel = parseMetaAd(metaAd('2', { snapshot: { body: 'x', display_format: 'CAROUSEL', cards: [{ body: 'one', original_image_url: 'https://s.fbcdn.net/1.jpg' }, { body: 'two' }] } }))!;
-  expect([carousel.format, carousel.body, carousel.mediaUrls]).toEqual(['carousel', 'x', [{ kind: 'image', url: 'https://s.fbcdn.net/1.jpg' }]]);
+  expect([carousel.format, carousel.body, carousel.mediaUrls]).toEqual(['carousel', 'x', [{ kind: 'image', url: 'https://s.fbcdn.net/1.jpg', alt: '' }]]);
   expect(parseMetaAd({})).toBeNull();
   expect(findLanguage('ఫుల్ స్టాక్ కోర్స్ లో చేరండి, free demo')).toBe('te');
   expect(findLanguage('फ्री डेमो क्लास अभी जुड़ें')).toBe('hi');
@@ -73,6 +73,47 @@ test('a search reads up to 3 pages, keeps history without duplicates, and sends 
   expect(await CompetitorAd.countDocuments()).toBe(3);
   const one = (await CompetitorAd.findOne({ externalId: '1' }))!;
   expect([one.firstSeenAt.toISOString(), one.lastSeenAt.toISOString(), one.cities, one.watchIds.length]).toEqual(['2026-12-10T00:00:00.000Z', '2026-12-11T00:00:00.000Z', ['Hyderabad'], 1]);
+});
+
+test('after the first full read, a run costs 1 search: one page of the newest ads', async () => {
+  const tenantId = new Types.ObjectId();
+  await Watch.create({ tenantId, kind: 'keyword', value: 'java course', adsFound: 40, lastRunAt: new Date() });
+  const calls = stubFetch([['engine=meta_ad_library', { ads: [metaAd('9', { snapshot: { page_name: 'R', body: 'Hi' } })], pagination: { next_page_token: 'more' } }]]);
+  await runCompetitors(tenantId);
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect(decodeURIComponent(String(calls.mock.calls[0]![0]))).toContain('sort_by=most_recent');
+  // A new item still gets the full first read.
+  await Watch.create({ tenantId, kind: 'keyword', value: 'python course' });
+  calls.mockClear();
+  await runCompetitors(tenantId);
+  const urls = calls.mock.calls.map((c) => decodeURIComponent(String(c[0])));
+  expect(urls.filter((u) => u.includes('python')).length).toBe(3);
+  expect(urls.filter((u) => u.includes('python')).every((u) => u.includes('sort_by=impressions_high_to_low'))).toBe(true);
+  expect(urls.filter((u) => u.includes('java')).length).toBe(1);
+});
+
+test('a picture that fails is fetched from the smaller copy, and a missing video is tried again later', async () => {
+  const tenantId = new Types.ObjectId();
+  const [img, vid] = await CompetitorAd.create([
+    { tenantId, source: 'meta', externalId: 'i', format: 'image', firstSeenAt: new Date(), lastSeenAt: new Date(), mediaUrls: [{ kind: 'image', url: 'https://scontent-mia3-1.xx.fbcdn.net/big.jpg', alt: 'https://scontent.xx.fbcdn.net/small.jpg' }] },
+    { tenantId, source: 'meta', externalId: 'v', format: 'video', firstSeenAt: new Date(), lastSeenAt: new Date(), mediaUrls: [{ kind: 'video', url: 'https://video.xx.fbcdn.net/v.mp4' }, { kind: 'image', url: 'https://scontent.xx.fbcdn.net/poster.jpg' }] },
+  ]);
+  const jpg = () => new Response(Buffer.from('jpg'), { headers: { 'content-type': 'image/jpeg' } });
+  // The big picture's server cannot be reached, and the video fails both times.
+  stubFetch([['small.jpg', jpg()], ['poster.jpg', jpg()], ['v.mp4', new Response('busy', { status: 503 })]]);
+  await saveMedia(tenantId);
+  expect((await CompetitorAd.findById(img!._id))!.media.map((m) => m.kind)).toEqual(['image']);
+  const half = (await CompetitorAd.findById(vid!._id))!;
+  expect([half.media.map((m) => m.kind), half.mediaTries]).toEqual([['image'], 1]);
+  // Within the hour nothing is tried again; after it, only the missing video is fetched.
+  jest.restoreAllMocks();
+  const calls = stubFetch([['v.mp4', new Response(Buffer.alloc(10, 1), { headers: { 'content-type': 'video/mp4' } })]]);
+  await saveMedia(tenantId);
+  expect(calls).not.toHaveBeenCalled();
+  await CompetitorAd.updateOne({ _id: vid!._id }, { mediaTriedAt: new Date(Date.now() - 2 * 3600e3) });
+  await saveMedia(tenantId);
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect((await CompetitorAd.findById(vid!._id))!.media.map((m) => m.kind).sort()).toEqual(['image', 'video']);
 });
 
 test('a refused key stops the run and shows why, without touching other items', async () => {

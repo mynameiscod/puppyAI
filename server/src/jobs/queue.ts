@@ -3,7 +3,7 @@ import { Types } from 'mongoose';
 import { env } from '../env';
 import { Account, Watch, type Id } from '../models';
 import { ProviderError } from '../providers';
-import { runCompetitors } from '../services/competitors';
+import { runCompetitors, saveMedia } from '../services/competitors';
 import { syncAccount } from '../services/sync';
 
 const url = new URL(env.redisUrl);
@@ -46,6 +46,11 @@ export async function startWorker(): Promise<() => Promise<void>> {
     }
     if (job.name === 'daily-competitors') {
       for (const tenantId of await Watch.distinct('tenantId')) await queueCompetitors(tenantId);
+      return;
+    }
+    // Copies pictures and videos still missing, without a paid search.
+    if (job.name === 'competitor-media') {
+      await saveMedia(new Types.ObjectId(String(job.data.tenantId)));
       return;
     }
     if (job.name === 'competitors') {

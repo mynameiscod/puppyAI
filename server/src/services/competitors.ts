@@ -9,10 +9,13 @@ import { CompetitorAd, Watch, type CompetitorAdDoc, type Id, type WatchDoc } fro
 import { ProviderError } from '../providers/types';
 import { searchApi } from './searchapi';
 
-/** Pages read per followed item and run. Each page is one paid search. */
+/** Pages read the first time an item is searched. Each page is one paid search. */
 const MAX_PAGES = 3;
-const MEDIA_PER_RUN = 60;
-const MAX_VIDEO = 80 * 1024 * 1024;
+/** After that, one page a night of the newest ads is enough to catch new ones, and costs a third. */
+const DAILY_PAGES = 1;
+const MEDIA_PER_RUN = 500;
+const MEDIA_TRIES = 3;
+const MAX_VIDEO = 200 * 1024 * 1024;
 const MAX_IMAGE = 5 * 1024 * 1024;
 
 // Only the networks' own media servers, so a strange link cannot make the server fetch something else.
@@ -40,7 +43,7 @@ export function findLanguage(text: string): CompetitorAdDto['language'] {
 interface Parsed {
   source: 'meta' | 'google'; externalId: string; advertiser: string; advertiserId: string; format: CompetitorAdDto['format'];
   body: string; title: string; cta: string; link: string; startDate: Date | null; endDate: Date | null; active: boolean;
-  versions: number; platforms: string[]; mediaUrls: { kind: 'image' | 'video'; url: string }[]; sourceLink: string | null;
+  versions: number; platforms: string[]; mediaUrls: { kind: 'image' | 'video'; url: string; alt?: string }[]; sourceLink: string | null;
 }
 const str = (v: unknown) => (typeof v === 'string' ? v : typeof (v as any)?.text === 'string' ? (v as any).text : '');
 const date = (v: unknown) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v) : null);
@@ -54,9 +57,10 @@ export function parseMetaAd(a: any): Parsed | null {
   const shown = String(s.display_format ?? '').toUpperCase();
   const format: Parsed['format'] = video ? 'video' : shown === 'CAROUSEL' || (s.cards?.length ?? 0) > 1 ? 'carousel' : image ? 'image' : 'text';
   const mediaUrls: Parsed['mediaUrls'] = [
-    ...(video && (video.video_sd_url || video.video_hd_url) ? [{ kind: 'video' as const, url: video.video_sd_url || video.video_hd_url }] : []),
-    ...(video?.video_preview_image_url ? [{ kind: 'image' as const, url: video.video_preview_image_url }]
-      : image && (image.original_image_url || image.resized_image_url) ? [{ kind: 'image' as const, url: image.original_image_url || image.resized_image_url }] : []),
+    // Each has a second link to try: the other video size, or the smaller picture, which often sits on another server.
+    ...(video && (video.video_sd_url || video.video_hd_url) ? [{ kind: 'video' as const, url: video.video_sd_url || video.video_hd_url, alt: video.video_sd_url && video.video_hd_url ? video.video_hd_url : '' }] : []),
+    ...(video?.video_preview_image_url ? [{ kind: 'image' as const, url: video.video_preview_image_url, alt: '' }]
+      : image && (image.original_image_url || image.resized_image_url) ? [{ kind: 'image' as const, url: image.original_image_url || image.resized_image_url, alt: image.original_image_url && image.resized_image_url ? image.resized_image_url : '' }] : []),
   ];
   return {
     source: 'meta', externalId: String(a.ad_archive_id), advertiser: s.page_name ?? '', advertiserId: String(a.page_id ?? s.page_id ?? ''),
@@ -80,23 +84,25 @@ export function parseGoogleAd(a: any, now = new Date()): Parsed | null {
   };
 }
 
-function params(w: WatchDoc): Record<string, string> {
+function params(w: WatchDoc, newest: boolean): Record<string, string> {
   if (w.kind === 'google_advertiser') {
     return { engine: 'google_ads_transparency_center', advertiser_id: w.value, region: 'IN', num: '100', ...(w.mediaType !== 'all' ? { ad_format: w.mediaType } : {}) };
   }
   return {
-    engine: 'meta_ad_library', country: 'IN', ad_type: 'all', active_status: 'all', sort_by: 'impressions_high_to_low',
+    engine: 'meta_ad_library', country: 'IN', ad_type: 'all', active_status: 'all', sort_by: newest ? 'most_recent' : 'impressions_high_to_low',
     ...(w.kind === 'keyword' ? { q: w.value } : { page_id: w.value }),
     ...(w.mediaType !== 'all' ? { media_type: w.mediaType } : {}),
     ...(w.languages.length ? { content_languages: w.languages.join(',') } : {}),
   };
 }
 
-export async function runWatch(w: WatchDoc, now = new Date()): Promise<number> {
+/** The first read takes the most-seen ads, 3 pages deep. Later reads take 1 page of the newest. */
+export async function runWatch(w: WatchDoc, now = new Date(), pages = MAX_PAGES): Promise<number> {
   let found = 0;
   let token = '';
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const body = await searchApi(token ? { ...params(w), next_page_token: token } : params(w));
+  const query = params(w, pages < MAX_PAGES);
+  for (let page = 0; page < pages; page++) {
+    const body = await searchApi(token ? { ...query, next_page_token: token } : query);
     const items: any[] = (w.kind === 'google_advertiser' ? body.ad_creatives : body.ads) ?? [];
     const parsed = items.map((a) => (w.kind === 'google_advertiser' ? parseGoogleAd(a, now) : parseMetaAd(a))).filter((a): a is Parsed => !!a);
     if (parsed.length) {
@@ -119,12 +125,26 @@ export async function runWatch(w: WatchDoc, now = new Date()): Promise<number> {
   return found;
 }
 
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Tries each link twice, because the networks' servers sometimes refuse a burst of downloads. */
+async function fetchMedia(links: string[], dest: string, kind: 'image' | 'video') {
+  for (const link of links.filter(Boolean)) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const got = await downloadMedia(link, dest, kind).catch(() => null);
+      if (got) return got;
+      await pause(attempt ? 0 : 2000);
+    }
+  }
+  return null;
+}
+
 export async function downloadMedia(link: string, dest: string, kind: 'image' | 'video'): Promise<{ type: string; size: number } | null> {
   let url = link;
   for (let hop = 0; hop < 4; hop++) {
     const u = new URL(url);
     if (u.protocol !== 'https:' || !MEDIA_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`))) return null;
-    const res = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(120_000) });
+    const res = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(300_000) });
     if (res.status >= 300 && res.status < 400) {
       const next = res.headers.get('location');
       if (!next) return null;
@@ -156,11 +176,15 @@ export async function downloadMedia(link: string, dest: string, kind: 'image' | 
 }
 
 /** Copies pictures and videos of ads that have none yet. A failed copy is tried again after 6 hours. */
+/** Ads with a picture or video still to copy, tried at most 3 times, an hour apart. */
+export const missingMedia = () => ({
+  'mediaUrls.0': { $exists: true }, $expr: { $lt: [{ $size: '$media' }, { $size: '$mediaUrls' }] },
+  mediaTries: { $not: { $gte: MEDIA_TRIES } },
+  $or: [{ mediaTriedAt: null }, { mediaTriedAt: { $lt: new Date(Date.now() - 3600e3) } }],
+});
+
 export async function saveMedia(tenantId: Id): Promise<void> {
-  const waiting = await CompetitorAd.find({
-    tenantId, 'mediaUrls.0': { $exists: true }, 'media.0': { $exists: false },
-    $or: [{ mediaTriedAt: null }, { mediaTriedAt: { $lt: new Date(Date.now() - 6 * 3600e3) } }],
-  }).sort({ lastSeenAt: -1 }).limit(MEDIA_PER_RUN);
+  const waiting = await CompetitorAd.find({ tenantId, ...missingMedia() }).sort({ lastSeenAt: -1 }).limit(MEDIA_PER_RUN);
   if (!waiting.length) return;
   const dir = path.resolve(env.mediaDir, String(tenantId));
   await mkdir(dir, { recursive: true });
@@ -168,26 +192,27 @@ export async function saveMedia(tenantId: Id): Promise<void> {
   const worker = async () => {
     while (next < waiting.length) {
       const ad = waiting[next++]!;
-      const media = [];
+      const media = ad.media.map((m) => ({ kind: m.kind, file: m.file, type: m.type, size: m.size }));
       for (const [i, m] of ad.mediaUrls.entries()) {
         const kind = m.kind === 'video' ? 'video' : 'image';
+        if (media.some((x) => x.kind === kind)) continue;
         const base = `${ad._id}-${i}`;
-        const got = await downloadMedia(m.url!, path.join(dir, base), kind).catch(() => null);
+        const got = await fetchMedia([m.url!, m.alt ?? ''], path.join(dir, base), kind);
         if (!got) continue;
         const file = `${base}.${TYPES[got.type]}`;
         await rename(path.join(dir, base), path.join(dir, file));
         media.push({ kind, file, type: got.type, size: got.size });
       }
-      await CompetitorAd.updateOne({ _id: ad._id }, { media, mediaTriedAt: new Date() });
+      await CompetitorAd.updateOne({ _id: ad._id }, { media, mediaTriedAt: new Date(), $inc: { mediaTries: 1 } });
     }
   };
-  await Promise.all([worker(), worker(), worker()]);
+  await Promise.all([worker(), worker()]);
 }
 
 export async function runCompetitors(tenantId: Id): Promise<void> {
   for (const w of await Watch.find({ tenantId })) {
     try {
-      await runWatch(w);
+      await runWatch(w, new Date(), w.adsFound > 0 ? DAILY_PAGES : MAX_PAGES);
       await Watch.updateOne({ _id: w._id }, { lastRunAt: new Date(), lastError: null, adsFound: await CompetitorAd.countDocuments({ tenantId, watchIds: w._id }) });
     } catch (e) {
       if (!(e instanceof ProviderError)) throw e;

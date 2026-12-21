@@ -149,9 +149,10 @@ const competitorAdSchema = new Schema({
   cities: { type: [String], default: [] },
   sourceLink: { type: String, default: null },
   // Links from the network expire within days, so the files are copied once and kept.
-  mediaUrls: { type: [{ kind: String, url: String, _id: false }], default: [] },
+  mediaUrls: { type: [{ kind: String, url: String, alt: String, _id: false }], default: [] },
   media: { type: [mediaSchema], default: [] },
   mediaTriedAt: { type: Date, default: null },
+  mediaTries: { type: Number, default: 0 },
   watchIds: { type: [Schema.Types.ObjectId], default: [] },
   firstSeenAt: { type: Date, required: true },
   lastSeenAt: { type: Date, required: true },

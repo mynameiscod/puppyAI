@@ -130,6 +130,7 @@ function CompCard({ ad }: { ad: CompetitorAdDto }) {
     <article className="ad-card comp-card">
       <div className={`ad-pic ${ad.video ? 'is-video' : ''}`}>
         <Media ad={ad} />
+        {!ad.video && ad.format === 'video' && ad.sourceLink && <a className="play-btn" href={ad.sourceLink} target="_blank" rel="noreferrer" aria-label={`Watch this video from ${ad.advertiser} on the Ad Library`} title="Too large to keep. Opens the Ad Library."><Play size={30} aria-hidden /></a>}
         {!ad.video && ad.format !== 'image' && ad.format !== 'text' && <span className="ad-tag">{ad.format === 'video' ? <><Play size={13} aria-hidden /> Video</> : <><Layers size={13} aria-hidden /> Carousel</>}</span>}
         {ad.daysRunning !== null && ad.daysRunning >= 30 && <span className="ad-badge good">Running {ad.daysRunning} days</span>}
       </div>
@@ -162,7 +163,7 @@ function CompCard({ ad }: { ad: CompetitorAdDto }) {
 
 export function CompetitorsPage({ owner, admin }: { owner: boolean; admin: boolean }) {
   const { data: d, error, loading, reload } = useApi<CompetitorsDto>('/competitors');
-  usePolling(!!d?.running, reload, 5000);
+  usePolling(!!d?.running || !!d?.saving, reload, 5000);
   const [runError, setRunError] = useState('');
   const [started, setStarted] = useState(false);
   const [source, setSource] = useState<'' | 'meta' | 'google'>('');
@@ -212,7 +213,7 @@ export function CompetitorsPage({ owner, admin }: { owner: boolean; admin: boole
   return (
     <div className="page">
       <header className="page-head">
-        <div><h1>Competitor ads</h1><p className="muted">Ads your competitors run on Facebook, Instagram and Google in India. An ad that keeps running for 30 days or more is usually bringing them leads.{d.running ? ' Searching now…' : ''}</p></div>
+        <div><h1>Competitor ads</h1><p className="muted">Ads your competitors run on Facebook, Instagram and Google in India. An ad that keeps running for 30 days or more is usually bringing them leads.{d.running ? ' Searching now…' : d.saving ? ` Saving pictures and videos, ${count(d.saving)} left…` : ''}</p></div>
         {owner && d.ready && d.watches.length > 0 && (
           <div className="controls">
             <Button variant="outline-secondary" disabled={!d.canRun || d.running || started || loading} onClick={run} title={d.canRun ? undefined : 'Puppy searched less than 15 minutes ago'}><RefreshCw size={16} aria-hidden /> {d.running || started ? 'Searching…' : 'Search now'}</Button>

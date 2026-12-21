@@ -27,14 +27,15 @@ const failed = (res: Response, e: unknown) => {
 
 competitors.get('/', async (req, res) => {
   const { tenantId } = me(req);
-  const [watches, ads] = await Promise.all([
+  const [watches, ads, saving] = await Promise.all([
     Watch.find({ tenantId }).sort({ createdAt: 1 }),
     CompetitorAd.find({ tenantId }).sort({ lastSeenAt: -1 }).limit(SHOWN),
+    CompetitorAd.countDocuments({ tenantId, 'mediaUrls.0': { $exists: true }, mediaTriedAt: null }),
   ]);
   const last = Math.max(0, ...watches.map((w) => w.lastRunAt?.getTime() ?? 0));
   const dto: CompetitorsDto = {
     ready: !!env.key('SEARCHAPI_KEY'), canRun: Date.now() - last > COOLDOWN,
-    running: watches.some((w) => !w.lastRunAt && !w.lastError),
+    running: watches.some((w) => !w.lastRunAt && !w.lastError), saving,
     watches: watches.map(toWatchDto), ads: ads.map((a) => toAdDto(a)),
   };
   res.json(dto);
