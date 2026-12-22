@@ -251,7 +251,7 @@ export function AdsPage() {
               </div>
             ))}
             {(view === 'ads' ? ads.length : setRows.length) > SHOW && <button className="text-btn mt-3" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${view === 'ads' ? ads.length : setRows.length}`}</button>}
-            <p className="note">{view === 'sets' ? `Open ${one === 'ad set' ? 'an ad set' : 'an ad group'} to see its ads. ` : ''}{label === 'lead' ? 'Leads are counted by Meta. Ads with another goal, such as messages, can show 0.' : 'Conversions are counted by Google, as set up in your Google Ads account.'}</p>
+            <p className="note">{view === 'sets' ? `Open ${one === 'ad set' ? 'an ad set' : 'an ad group'} to see its ads. ` : ''}{net?.network === 'meta' ? 'Leads are counted by Meta. Ads with another goal, such as messages, can show 0.' : net?.network === 'openai' ? 'Conversions are counted by ChatGPT Ads, and only once conversion tracking is set up in ChatGPT Ads Manager.' : 'Conversions are counted by Google, as set up in your Google Ads account.'}</p>
           </section>
         </>}
       </div>

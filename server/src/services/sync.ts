@@ -92,7 +92,8 @@ async function syncAds(account: AccountDoc, connection: ConnectionDoc, campaignF
 }
 
 // Only the networks' own picture servers, so a strange link cannot make the server fetch something else.
-const PICTURE_HOSTS = ['fbcdn.net', 'facebook.com', 'fbsbx.com', 'googleusercontent.com', 'ggpht.com', 'googlesyndication.com', 'gstatic.com'];
+const PICTURE_HOSTS = ['fbcdn.net', 'facebook.com', 'fbsbx.com', 'googleusercontent.com', 'ggpht.com', 'googlesyndication.com', 'gstatic.com',
+  'openai.com', 'oaiusercontent.com', 'oaistatic.com'];
 const PICTURE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_PICTURE = 3 * 1024 * 1024;
 

@@ -127,8 +127,9 @@ export const openai: AdProvider = {
       const campaign = campaignOfGroup.get(gid) ?? campaignById.get(String(r.campaign_id ?? '')) ?? {};
       const name = String(r.ad_name || ad.name || `Ad ${id}`);
       const creative = ad.creative ?? {};
-      // ChatGPT ads are mostly words. Pictures stay with OpenAI; Puppy keeps the text only.
-      creatives.set(id, { creativeId: `ad-${id}`, kind: 'text', title: String(creative.title ?? name), body: String(creative.body ?? ''), cta: '', imageUrl: null });
+      // The picture link is OpenAI's own and may expire; sync copies the picture once.
+      const picture = creative.image_url || creative.images?.find((i: any) => i?.image_url)?.image_url || null;
+      creatives.set(id, { creativeId: `ad-${id}`, kind: picture ? 'image' : 'text', title: String(creative.title ?? name), body: String(creative.body ?? ''), cta: '', imageUrl: picture ? String(picture) : null });
       return {
         campaignId: String(campaign.id ?? r.campaign_id ?? ''), campaignName: String(campaign.name ?? r.campaign_name ?? ''),
         adsetId: gid, adsetName: String(group.name ?? ''), adsetStatus: String(group.status ?? ''),
