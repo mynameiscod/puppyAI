@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
+import { BarChart3, Eye, EyeOff, Lock, ShieldCheck, Sparkles } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Form } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
@@ -7,7 +7,16 @@ import { ProductShowcase } from './AuthShowcase';
 import { BrandLockup } from './Logo';
 
 function Brand({ tone = 'auto' }: { tone?: 'auto' | 'light' }) {
-  return <div className="auth-brand"><BrandLockup size={44} tone={tone} /></div>;
+  return (
+    <div className="auth-brand">
+      <BrandLockup size={44} tone={tone} />
+      <p className="auth-tagline">
+        <span><i><BarChart3 size={12} aria-hidden /></i>Analytics</span>
+        <span className="sep" aria-hidden>|</span>
+        <span><i><Sparkles size={12} aria-hidden /></i>AI Recommendations</span>
+      </p>
+    </div>
+  );
 }
 
 /** Sign in, sign up and account recovery share this full-screen frame: forest showcase on the left, the form on the right. */

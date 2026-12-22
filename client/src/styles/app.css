@@ -738,11 +738,6 @@ div.legend > span > i { margin: 0; width: 10px; height: 10px; border-radius: 3px
 .auth { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); background: var(--bg); }
 .auth-left { display: flex; flex-direction: column; gap: 32px; padding: 32px clamp(32px, 4.5vw, 72px) 40px; background: var(--puppy-forest); color: #fff; }
 .auth-brand { display: flex; align-items: center; gap: 12px; }
-.auth-brand b, .auth-brand small { display: block; }
-.auth-brand b { font-size: 16px; line-height: 22px; font-weight: 700; color: var(--puppy-heading); }
-.auth-brand small { color: var(--muted); }
-.auth-left .auth-brand b { color: #fff; }
-.auth-left .auth-brand small { color: #B4CCC1; }
 .showcase { flex: 1; width: 100%; max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; justify-content: center; gap: 24px; }
 .auth-side { display: flex; flex-direction: column; min-width: 0; padding: 32px clamp(24px, 4vw, 64px) 20px; }
 .auth-top { display: flex; justify-content: flex-end; align-items: center; gap: 12px; min-height: 40px; }
@@ -841,3 +836,13 @@ div.legend > span > i { margin: 0; width: 10px; height: 10px; border-radius: 3px
 .lockup-auto .wm-light { display: none; }
 [data-bs-theme='dark'] .lockup-auto .wm-light { display: block; }
 [data-bs-theme='dark'] .lockup-auto .wm-dark { display: none; }
+
+/* Tagline under the logo on the sign-in pages */
+.auth-brand { flex-direction: column; align-items: flex-start; gap: 6px; }
+.auth-tagline { display: flex; align-items: center; gap: 10px; margin: 0 0 0 54px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--muted); }
+.auth-tagline span { display: inline-flex; align-items: center; gap: 6px; }
+.auth-tagline i { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: #E8F1EB; color: var(--puppy-forest); }
+.auth-tagline .sep { opacity: 0.5; }
+.auth-left .auth-tagline { color: #B4CCC1; }
+.auth-left .auth-tagline i { background: rgba(255, 255, 255, 0.1); color: var(--sun); }
+[data-bs-theme='dark'] .auth-tagline i { background: rgba(255, 255, 255, 0.08); color: var(--sun); }
