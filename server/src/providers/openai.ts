@@ -43,17 +43,19 @@ const micros = (v: unknown) => Math.round(Number(v ?? 0) * 1e6);
 const num = (v: unknown) => Number(v ?? 0) || 0;
 
 /**
- * Daily insights at one level. Conversions need conversion tracking switched on for the account;
- * without it the API refuses the field, so the numbers are read again without it.
+ * Daily insights at one level. `extra` fields are nice to have: conversions need conversion tracking switched on,
+ * and a parent's id may not be offered at every level. When the API refuses the request, it is asked again
+ * with one fewer extra field, until only the required ones are left.
  */
-async function insights(key: string, level: 'campaign' | 'ad', fields: string[], from: string, to: string): Promise<any[]> {
+async function insights(key: string, level: 'campaign' | 'ad', fields: string[], extra: string[], from: string, to: string): Promise<any[]> {
   const base: Params = [['aggregation_level', level], ['time_granularity', 'daily'], ['limit', '2000'], ...range(from, to)];
   const ask = (f: string[]) => getAll('/ad_account/insights', [...base, ...f.map((x): [string, string] => ['fields[]', x])], key);
-  try {
-    return await ask([...fields, 'conversions']);
-  } catch (e) {
-    if (e instanceof ProviderError && e.kind === 'rejected') return ask(fields);
-    throw e;
+  for (let n = extra.length; ; n--) {
+    try {
+      return await ask([...fields, ...extra.slice(0, n)]);
+    } catch (e) {
+      if (!(e instanceof ProviderError && e.kind === 'rejected') || n === 0) throw e;
+    }
   }
 }
 
@@ -87,7 +89,7 @@ export const openai: AdProvider = {
 
   async fetchDaily({ accessToken }, _account, from, to) {
     const [rows, campaigns] = await Promise.all([
-      insights(accessToken, 'campaign', ['campaign_id', 'campaign_name', 'readable_time', 'spend', 'impressions', 'clicks'], from, to),
+      insights(accessToken, 'campaign', ['campaign_id', 'campaign_name', 'readable_time', 'spend', 'impressions', 'clicks'], ['conversions'], from, to),
       getAll('/campaigns', [['limit', '500']], accessToken),
     ]);
     const status = new Map(campaigns.map((c) => [String(c.id), String(c.status ?? '')]));
@@ -98,27 +100,38 @@ export const openai: AdProvider = {
   },
 
   async fetchAds({ accessToken }, _account, from, to) {
-    const [rows, ads, groups, campaigns] = await Promise.all([
-      insights(accessToken, 'ad', ['ad_id', 'ad_name', 'readable_time', 'spend', 'impressions', 'clicks'], from, to),
-      getAll('/ads', [['limit', '500']], accessToken),
-      getAll('/ad_groups', [['limit', '500']], accessToken),
+    // An ad does not name its ad group, nor an ad group its campaign, so the tree is read top down:
+    // each campaign's ad groups, then each ad group's ads.
+    const [rows, campaigns] = await Promise.all([
+      insights(accessToken, 'ad', ['ad_id', 'ad_name', 'readable_time', 'spend', 'impressions', 'clicks'], ['campaign_id', 'conversions'], from, to),
       getAll('/campaigns', [['limit', '500']], accessToken),
     ]);
-    const adOf = new Map(ads.map((a) => [String(a.id), a]));
-    const groupOf = new Map(groups.map((g) => [String(g.id), g]));
-    const campaignOf = new Map(campaigns.map((c) => [String(c.id), c]));
+    const groupInfo = new Map<string, any>(), campaignOfGroup = new Map<string, any>();
+    for (const c of campaigns) {
+      for (const g of await getAll('/ad_groups', [['campaign_id', String(c.id)], ['limit', '500']], accessToken)) {
+        if (!campaignOfGroup.has(String(g.id))) { campaignOfGroup.set(String(g.id), c); groupInfo.set(String(g.id), g); }
+      }
+    }
+    const adOf = new Map<string, any>(), groupOf = new Map<string, string>();
+    for (const gid of campaignOfGroup.keys()) {
+      for (const a of await getAll('/ads', [['ad_group_id', gid], ['limit', '500']], accessToken)) {
+        if (!adOf.has(String(a.id))) { adOf.set(String(a.id), a); groupOf.set(String(a.id), gid); }
+      }
+    }
+    const campaignById = new Map(campaigns.map((c) => [String(c.id), c]));
     const creatives = new Map<string, CreativeInfo>();
     const out = rows.filter((r) => r.ad_id && day(r)).map((r): AdDailyRow => {
       const id = String(r.ad_id), ad = adOf.get(id) ?? {};
-      const group = groupOf.get(String(ad.ad_group_id ?? r.ad_group_id ?? '')) ?? {};
-      const campaignId = String(group.campaign_id ?? r.campaign_id ?? '');
-      const campaign = campaignOf.get(campaignId) ?? {};
+      const gid = groupOf.get(id) ?? '';
+      const group = groupInfo.get(gid) ?? {};
+      const campaign = campaignOfGroup.get(gid) ?? campaignById.get(String(r.campaign_id ?? '')) ?? {};
       const name = String(r.ad_name || ad.name || `Ad ${id}`);
+      const creative = ad.creative ?? {};
       // ChatGPT ads are mostly words. Pictures stay with OpenAI; Puppy keeps the text only.
-      creatives.set(id, { creativeId: `ad-${id}`, kind: 'text', title: String(ad.title ?? ad.headline ?? name), body: String(ad.description ?? ad.body ?? ''), cta: String(ad.cta ?? ad.call_to_action ?? ''), imageUrl: null });
+      creatives.set(id, { creativeId: `ad-${id}`, kind: 'text', title: String(creative.title ?? name), body: String(creative.body ?? ''), cta: '', imageUrl: null });
       return {
-        campaignId, campaignName: String(campaign.name ?? r.campaign_name ?? ''),
-        adsetId: String(group.id ?? ad.ad_group_id ?? ''), adsetName: String(group.name ?? ''), adsetStatus: String(group.status ?? ''),
+        campaignId: String(campaign.id ?? r.campaign_id ?? ''), campaignName: String(campaign.name ?? r.campaign_name ?? ''),
+        adsetId: gid, adsetName: String(group.name ?? ''), adsetStatus: String(group.status ?? ''),
         adId: id, adName: name, adStatus: String(ad.status ?? ''), creativeId: `ad-${id}`,
         date: day(r), spendMicros: micros(r.spend), impressions: num(r.impressions), clicks: num(r.clicks), results: num(r.conversions),
       };

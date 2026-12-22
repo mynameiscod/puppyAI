@@ -105,7 +105,7 @@ export function AdsPage() {
   // A campaign link from the Overview decides the network, so the page opens on that campaign.
   const fromLink = d?.ads.find((a) => a.campaignKey === campaign)?.network;
   const net = d?.networks.find((n) => n.network === (focus ?? fromLink)) ?? [...(d?.networks ?? [])].sort((a, b) => b.spend - a.spend)[0];
-  const label = net?.network === 'google' ? 'conversion' : 'lead';
+  const label = net?.network === 'meta' ? 'lead' : 'conversion';
   const mine = useMemo(() => (d && net ? d.ads.filter((a) => a.network === net.network) : []), [d, net]);
   const campaigns = useMemo(() => {
     const seen = new Map<string, { name: string; spend: number }>();

@@ -1,4 +1,4 @@
-import type { AdKind, AdRow, AdsDto, AdsetRow, LiveNetwork } from '@puppy/shared';
+import { LIVE_NETWORKS, type AdKind, type AdRow, type AdsDto, type AdsetRow, type LiveNetwork } from '@puppy/shared';
 import { AdMetric, Creative, type Id } from '../models';
 import { addDays, todayIn } from './dates';
 import { isRunning, money, pickAccounts, ratio, RESULT_LABEL } from './dashboard';
@@ -68,7 +68,7 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
     name: ad.adset, status: r.adsetStatus, running: isRunning(r.adsetStatus), ads: count, images, ...numbers(sum),
   })).sort((a, b) => b.spend - a.spend);
 
-  const networks = (['meta', 'google'] as const).filter((n) => accounts.some((a) => a.network === n)).map((network) => {
+  const networks = LIVE_NETWORKS.filter((n) => accounts.some((a) => a.network === n)).map((network) => {
     const sum: Sum = { spend: 0, impressions: 0, clicks: 0, results: 0 };
     for (const p of pairs) if (p.ad.network === network) for (const k of ['spend', 'impressions', 'clicks', 'results'] as const) sum[k] += p.r[k];
     const n = numbers(sum);

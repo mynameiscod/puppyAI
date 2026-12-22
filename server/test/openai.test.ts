@@ -76,3 +76,24 @@ test('daily numbers read every page, turn spend into millionths, and work withou
   ]);
   expect(urls.some((u) => u.includes('"since":"2026-12-01","until":"2026-12-02"'))).toBe(true);
 });
+
+test('each ad is placed under its ad group and campaign, read top down, with its own words', async () => {
+  const urls: string[] = [];
+  jest.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = decodeURIComponent(String(input));
+    urls.push(url);
+    const list = (data: unknown[]) => new Response(JSON.stringify({ object: 'list', data, has_more: false }));
+    if (url.includes('/insights') && url.includes('fields[]=campaign_id')) return new Response(JSON.stringify({ error: { code: 'invalid_field' } }), { status: 400 });
+    if (url.includes('/insights')) return list([{ ad_id: 'ad_1', ad_name: 'Java with AI', readable_time: '2026-12-10', spend: 1000, impressions: 4070, clicks: 38 }]);
+    if (url.includes('/campaigns')) return list([{ id: 'cmpn_1', name: 'Java Dec', status: 'active' }, { id: 'cmpn_2', name: 'Empty', status: 'paused' }]);
+    if (url.includes('/ad_groups') && url.includes('campaign_id=cmpn_1')) return list([{ id: 'adgrp_1', name: 'Telugu', status: 'active' }]);
+    if (url.includes('/ad_groups')) return list([]);
+    if (url.includes('/ads?') && url.includes('ad_group_id=adgrp_1')) return list([{ id: 'ad_1', name: 'Java with AI', status: 'active', creative: { title: 'Become a developer', body: 'Learn Java with AI in Telugu', target_url: 'https://x.test' } }]);
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  const { rows, creatives } = await openai.fetchAds({ accessToken: KEY } as any, {} as any, '2026-12-10', '2026-12-10');
+  expect(rows).toEqual([expect.objectContaining({
+    adId: 'ad_1', campaignId: 'cmpn_1', campaignName: 'Java Dec', adsetId: 'adgrp_1', adsetName: 'Telugu', adsetStatus: 'active', spendMicros: 1_000_000_000,
+  })]);
+  expect(creatives).toEqual([expect.objectContaining({ creativeId: 'ad-ad_1', kind: 'text', title: 'Become a developer', body: 'Learn Java with AI in Telugu' })]);
+});
