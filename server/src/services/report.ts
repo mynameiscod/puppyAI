@@ -113,7 +113,8 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
   const ids = accounts.map((a) => a._id);
   const accountOf = new Map(accounts.map((a) => [String(a._id), a]));
 
-  const [byCampaign, lastWeek, crm, products, own, brief, notes, byAd, adsLastWeek] = await Promise.all([
+  const firstDay = (rows: { _id: Id; d: string }[]) => new Map(rows.map((x) => [String(x._id), x.d]));
+  const [byCampaign, lastWeek, crm, products, own, brief, notes, byAd, adsLastWeek, campFirst, adFirst] = await Promise.all([
     Metric.aggregate<{ _id: { a: Id; c: string }; name: string; s: number; r: number }>([
       { $match: { tenantId, accountId: { $in: ids }, date: { $gte: from, $lte: to } } },
       { $sort: { date: 1 } },
@@ -139,7 +140,14 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
       { $sort: { date: 1 } },
       { $group: { _id: '$adId', s: { $sum: '$spendMicros' }, status: { $last: '$adStatus' } } },
     ]),
+    // The first day Puppy has spend for each account: a lead from before it would be credited without its cost.
+    Metric.aggregate<{ _id: Id; d: string }>([{ $match: { tenantId, accountId: { $in: ids } } }, { $group: { _id: '$accountId', d: { $min: '$date' } } }]).then(firstDay),
+    AdMetric.aggregate<{ _id: Id; d: string }>([{ $match: { tenantId, accountId: { $in: ids } } }, { $group: { _id: '$accountId', d: { $min: '$date' } } }]).then(firstDay),
   ]);
+  const earliest = (m: Map<string, string>) => [...m.values()].sort()[0] ?? from;
+  const judgedFrom = earliest(campFirst) > from ? earliest(campFirst) : from;
+  const adFrom = earliest(adFirst) > from ? earliest(adFirst) : from;
+  const counts_ = (first: Map<string, string>, key: string, created: string) => created >= (first.get(key.split(':')[0]) ?? from);
   const rates = usedRates(plan, own);
   const recent = new Map(lastWeek.map((w) => [`${w._id.a}:${w._id.c}`, w]));
   const productOf = new Map<string, { name: string; affordable: number }>();
@@ -159,14 +167,17 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
       const name = campaignKey(c.name ?? '');
       if (name && !keyed.has(name)) keyed.set(name, k);
     }
-    const leads = await CrmLead.find({ tenantId, created: { $gte: from, $lte: to } }).select('campaignKey campaignId adId stage fee').lean();
+    const leads = await CrmLead.find({ tenantId, created: { $gte: from, $lte: to } }).select('created campaignKey campaignId adId stage fee').lean();
     for (const l of leads) {
       const step = steps.get(l.stage ?? '') ?? guessStep(l.stage ?? '');
       const ak = l.adId ? adKey.get(l.adId) : undefined;
-      if (ak) countAd(adCounts, ak, step); else withoutAd++;
-      adLeads++;
+      if (l.created >= adFrom) {
+        if (!ak) { withoutAd++; adLeads++; } else if (counts_(adFirst, ak, l.created)) { countAd(adCounts, ak, step); adLeads++; }
+      }
+      if (l.created < judgedFrom) continue;
       const k = (l.campaignId && byId.get(l.campaignId)) || (l.campaignKey && keyed.get(l.campaignKey));
       if (!k) { unmatched++; continue; }
+      if (!counts_(campFirst, k, l.created)) continue;
       const c = counts.get(k) ?? empty();
       c.leads++;
       if (reached(step, 'qualified')) c.qualified++;
@@ -282,8 +293,8 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
   });
 
   return {
-    currency, day, from, to, lagDays: plan.lagDays, crmConnected: !!crm, rates,
-    campaigns, ads: { ...ads, withoutAd, leads: adLeads }, funnel: { spend, platformLeads, fees: total.fees, steps, targetSource: plan.rateSource === 'estimate' ? 'estimate' : 'typed' }, accounts: accountsOut, issues,
+    currency, day, from: judgedFrom, to, lagDays: plan.lagDays, crmConnected: !!crm, rates,
+    campaigns, ads: { ...ads, withoutAd, leads: adLeads, from: adFrom }, funnel: { spend, platformLeads, fees: total.fees, steps, targetSource: plan.rateSource === 'estimate' ? 'estimate' : 'typed' }, accounts: accountsOut, issues,
     month: { budget: perf.monthlyBudget, projected: brief?.month.projected ?? 0 }, budgetStep: plan.budgetStep,
   };
 }

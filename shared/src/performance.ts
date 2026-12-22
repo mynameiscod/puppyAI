@@ -247,13 +247,14 @@ export interface ReportIssue {
 }
 export interface ReportDto {
   currency: string; day: string;
-  /** Leads created in this window are judged: old enough to have moved. Spend is from the same days. */
+  /** Leads created in this window are judged: old enough to have moved. Spend is from the same days.
+   * It starts no earlier than the first day Puppy has spend for an account, and each account's leads count from its own first day. */
   from: string; to: string; lagDays: number;
   crmConnected: boolean;
   rates: { used: FunnelRates; source: RateSource };
   campaigns: ReportCampaign[];
   /** Each ad with spend in the window. Only CRM leads that carry the ad's ID count towards it. */
-  ads: { rows: ReportAd[]; basis: AdBasis; average: number | null; withoutAd: number; leads: number };
+  ads: { rows: ReportAd[]; basis: AdBasis; average: number | null; withoutAd: number; leads: number; from: string };
   /** Steps are measured against the typed targets, or the starting estimates when those are chosen. */
   funnel: { spend: number; platformLeads: number; fees: number; steps: ReportStep[]; targetSource: 'typed' | 'estimate' };
   accounts: ReportAccount[];

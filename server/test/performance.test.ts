@@ -301,7 +301,8 @@ test('report: verdicts from old-enough leads against a product or the average, t
   await Product.create({ tenantId, name: 'FDE course', fee: 65000, deliveryCost: 20000, otherCost: 5000, profitWanted: 20000, campaigns: [{ id: 'c1', name: 'Alpha' }] });
 
   const r = (await viewer.get('/api/performance/report').expect(200)).body.report;
-  expect(r).toMatchObject({ from: '2026-09-01', to: '2026-11-29', lagDays: 21, crmConnected: true });
+  // The 90-day window would start on 1 Sep, but spend starts on 20 Oct: leads count from then.
+  expect(r).toMatchObject({ from: '2026-10-20', to: '2026-11-29', lagDays: 21, crmConnected: true });
   const by = Object.fromEntries(r.campaigns.map((c: any) => [c.name, c]));
   expect(by.Alpha).toMatchObject({ verdict: 'increase', spend: 40000, costPerAdmission: 8000, dailySpend: 1000, newDaily: 1200, product: 'FDE course', target: { value: 20000, basis: 'admission', from: 'product' }, crm: { leads: 40, joined: 5, fees: 325000 } });
   // Beta has no product: 26,667 per admission against the average of 15,000.
@@ -345,8 +346,10 @@ test('report: each ad is judged on leads spoken to against the average of all ad
     ...leads('a4', [['New Lead', 2]]),
     ...leads('zz', [['New Lead', 1]]), ...leads('', [['Enrolled', 1]]),
   ]);
+  // A lead from before Puppy has any spend for the account would be credited without its cost.
+  await CrmLead.create({ tenantId, externalId: 'early', created: addDays(when, -10), campaign: '', campaignKey: '', adId: 'a1', stage: 'Connected', syncedAt: NOW });
   const r = (await viewer.get('/api/performance/report').expect(200)).body.report;
-  expect(r.ads).toMatchObject({ basis: 'connected', average: 2000, withoutAd: 2, leads: 54 });
+  expect(r.ads).toMatchObject({ basis: 'connected', average: 2000, withoutAd: 2, leads: 54, from: when });
   const by = Object.fromEntries(r.ads.rows.map((a: any) => [a.name, a]));
   expect(r.ads.rows.map((a: any) => a.name)).toEqual(['Founder talk', 'Brand video', 'Static poster', 'Testimonial', 'Tiny test']);
   expect(by['Brand video']).toMatchObject({ verdict: 'increase', spend: 10000, platformLeads: 50, crm: { leads: 20, connected: 10, demo: 1, joined: 0 }, costPerConnected: 1000, running: true });

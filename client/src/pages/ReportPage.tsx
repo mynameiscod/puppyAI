@@ -90,7 +90,7 @@ const SHOWN = 12;
 function Ads({ r }: { r: ReportDto }) {
   const [all, setAll] = useState(false);
   const m = (n: number | null) => money(n, r.currency);
-  const { rows, basis, average, withoutAd, leads } = r.ads;
+  const { rows, basis, average, withoutAd, leads, from } = r.ads;
   const per = PER[basis];
   const shown = all ? rows : rows.slice(0, SHOWN);
   const tally = (Object.keys(VERDICTS) as Verdict[]).map((v) => [v, rows.filter((a) => a.verdict === v).length] as const).filter(([, n]) => n);
@@ -102,7 +102,7 @@ function Ads({ r }: { r: ReportDto }) {
       </div>
       {!rows.length ? <p className="muted mb-0">No ad spent in these days.</p> : (<>
         <p className="note mt-0 mb-3">
-          Ads are compared on cost per {per.word}{average ? <>: <b>{m(average)}</b> across your ads</> : ''}. Puppy moves to demos, then admissions, once there are enough of them.
+          Ads are compared on cost per {per.word}{average ? <>: <b>{m(average)}</b> across your ads</> : ''}. Puppy moves to demos, then admissions, once there are enough of them.{from > r.from && <> Ad-level spend starts on {shortDate(from)}, so ads count leads from that day.</>}
           {r.crmConnected && <> Stage meanings are under <Link to="/performance/settings">Performance settings</Link>.</>}
         </p>
         <div className="scroll">
