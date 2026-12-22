@@ -10,7 +10,7 @@ export function ForgotPage() {
   if (sentTo) {
     return (
       <AuthLayout>
-        <h2>Check your email</h2>
+        <h1>Check your email</h1>
         <p>If <b>{sentTo}</b> has a Puppy account, a link to choose a new password is on its way. It works for one hour.</p>
         <p className="muted">Nothing after a few minutes? Look in your spam folder, and check that you used the right email.</p>
         <Button variant="outline-secondary" onClick={() => setSentTo('')}>Try another email</Button>
@@ -21,9 +21,9 @@ export function ForgotPage() {
   return (
     <AuthLayout>
       <Form onSubmit={onSubmit}>
-        <h2>Forgot your password?</h2>
-        <p className="muted">Enter the email you use for Puppy. We will send you a link to choose a new one.</p>
-        <Form.Group className="mb-3" controlId="email"><Form.Label>Email</Form.Label><Form.Control name="email" type="email" required autoComplete="username" autoFocus /></Form.Group>
+        <h1>Forgot your password?</h1>
+        <p className="auth-sub">Enter the email you use for Puppy. We will send you a link to choose a new one.</p>
+        <Form.Group className="mb-3" controlId="email"><Form.Label>Work email</Form.Label><Form.Control name="email" type="email" required autoComplete="username" autoFocus placeholder="you@company.com" /></Form.Group>
         {alert}
         <Button type="submit" size="lg" className="w-100" disabled={busy}>{busy ? 'One moment…' : 'Send the link'}</Button>
         <p className="swap"><Link to="/">Back to sign in</Link></p>
@@ -43,8 +43,8 @@ export function ResetPage({ onDone }: { onDone: () => Promise<void> }) {
   return (
     <AuthLayout>
       <Form onSubmit={onSubmit}>
-        <h2>Choose a new password</h2>
-        <p className="muted">You will be signed out on every other device.</p>
+        <h1>Choose a new password</h1>
+        <p className="auth-sub">You will be signed out on every other device.</p>
         <PasswordField fresh label="New password" />
         {alert}
         <Button type="submit" size="lg" className="w-100" disabled={busy}>{busy ? 'One moment…' : 'Save and sign in'}</Button>
@@ -68,7 +68,7 @@ export function ConfirmPage({ onDone }: { onDone: () => Promise<void> }) {
   return (
     <AuthLayout>
       <div role="status">
-        <h2>{state === 'busy' ? 'Confirming your email…' : state === 'ok' ? 'Your email is confirmed' : 'We could not confirm your email'}</h2>
+        <h1>{state === 'busy' ? 'Confirming your email…' : state === 'ok' ? 'Your email is confirmed' : 'We could not confirm your email'}</h1>
         {state === 'ok' && <p>Thank you. You can now reset your password by email if you ever forget it.</p>}
         {state === 'failed' && <p>{problem}</p>}
       </div>

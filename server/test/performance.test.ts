@@ -269,6 +269,9 @@ test('planning: own funnel rates from old-enough ad leads, settings checked, pro
 });
 
 test('report: verdicts from old-enough leads against a product or the average, the weakest step, issues with owners', async () => {
+  // The report works back from today; pin only the date so the window is fixed.
+  jest.useFakeTimers({ now: NOW, doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+  try {
   const { tenantId, account } = await workspace();
   const owner = await userOf(tenantId), viewer = await userOf(tenantId, 'viewer');
   // Judged window ends 21 days before yesterday (29 Nov); the last 7 days give the daily budget.
@@ -314,6 +317,7 @@ test('report: verdicts from old-enough leads against a product or the average, t
   expect(again.issues.find((i: any) => i.key === 'cut')).toMatchObject({ owner: 'Ravi', due: '2026-12-24', done: true, role: 'Performance marketer' });
   const stranger = await userOf((await workspace()).tenantId);
   expect((await stranger.get('/api/performance/report').expect(200)).body.report.campaigns).toEqual([]);
+  } finally { jest.useRealTimers(); }
 });
 
 test('a CRM lead with only an ad ID is linked to that ad\'s campaign', async () => {
