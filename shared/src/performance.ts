@@ -219,7 +219,7 @@ export interface ReportStep { id: ReportStepId; label: string; from: number; to:
 export interface ReportCampaign {
   key: string; name: string; network: 'meta' | 'google'; account: string; running: boolean;
   spend: number; platformLeads: number; dailySpend: number;
-  crm: { leads: number; qualified: number; demoBooked: number; demoAttended: number; joined: number; fees: number };
+  crm: { leads: number; connected: number; qualified: number; demoBooked: number; demoAttended: number; joined: number; fees: number };
   costPerLead: number | null; costPerQualified: number | null; costPerAdmission: number | null;
   product: string | null;
   /** What the verdict compared against: an admission or a qualified lead, from a product's numbers or the client's own average. */
@@ -236,6 +236,8 @@ export interface ReportAd {
   crm: { leads: number; connected: number; demo: number; joined: number };
   costPerLead: number | null; costPerConnected: number | null; costPerDemo: number | null; costPerAdmission: number | null;
   verdict: Verdict; reason: string;
+  /** Why, for a plain sentence: cheap or costly against the average, leads leaking before the CRM, money spent for none, or too few to judge. */
+  why: 'cheap' | 'costly' | 'leak' | 'none' | 'few';
 }
 export interface ReportAccount { id: string; name: string; network: 'meta' | 'google'; spend: number; platformLeads: number; costPerLead: number | null; leads: number; qualified: number; joined: number; costPerAdmission: number | null }
 export type IssueOwner = 'Founder' | 'Performance marketer' | 'Sales manager' | 'Counselors' | 'Engineering';

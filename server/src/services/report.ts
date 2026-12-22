@@ -22,8 +22,8 @@ const STEP_LABEL: Record<ReportStepId, string> = {
 };
 const ROLE: Record<ReportStepId, IssueOwner> = { intake: 'Engineering', qualified: 'Performance marketer', demoBooked: 'Counselors', demoAttended: 'Counselors', joined: 'Sales manager' };
 
-interface Counts { leads: number; qualified: number; demoBooked: number; demoAttended: number; joined: number; fees: number }
-const empty = (): Counts => ({ leads: 0, qualified: 0, demoBooked: 0, demoAttended: 0, joined: 0, fees: 0 });
+interface Counts { leads: number; connected: number; qualified: number; demoBooked: number; demoAttended: number; joined: number; fees: number }
+const empty = (): Counts => ({ leads: 0, connected: 0, qualified: 0, demoBooked: 0, demoAttended: 0, joined: 0, fees: 0 });
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
 
 /** Each step's rate against the expected one; the weakest is the one furthest under it, with enough leads to say so. */
@@ -84,20 +84,21 @@ function judgeAds(
   const rows = list.map(({ a, key, spend, c }): ReportAd => {
     const account = accountOf.get(String(a._id.a))!, w = lastWeek.get(a._id.ad);
     const n = pick(c), cost = ratio(spend, n);
-    let verdict: ReportAd['verdict'] = 'wait', reason: string;
+    let verdict: ReportAd['verdict'] = 'wait', reason: string, why: ReportAd['why'] = 'few';
     if (!withCrm) reason = 'Connect your CRM to see what its leads became.';
-    else if (a.r >= 10 && c.leads < a.r * reach * 0.5) { verdict = 'fix'; reason = `${a.r} leads in the ad network but only ${c.leads} in the CRM carry this ad's ID.`; }
+    else if (a.r >= 10 && c.leads < a.r * reach * 0.5) { verdict = 'fix'; why = 'leak'; reason = `${a.r} leads in the ad network but only ${c.leads} in the CRM carry this ad's ID.`; }
     else if (n >= 3 && cost !== null && average) {
       const r = cost / average;
       verdict = r <= 0.8 ? 'increase' : r <= 1 ? 'keep' : r <= 1.5 ? 'fix' : 'cut';
+      why = r <= 1 ? 'cheap' : 'costly';
       reason = `${f(cost)} per ${one} (${n}), against ${f(average)} across your ads.`;
-    } else if (n === 0 && average && spend >= average * 2) { verdict = 'cut'; reason = `${f(spend)} spent and no ${many}.`; }
+    } else if (n === 0 && average && spend >= average * 2) { verdict = 'cut'; why = 'none'; reason = `${f(spend)} spent and no ${many}.`; }
     else reason = n ? `Only ${n} ${n === 1 ? one : many} so far: too few to judge.` : `No ${many} yet: too few leads to judge.`;
     return {
       key, name: (a.name || 'Unnamed ad').trim(), campaign: (a.campaign ?? '').trim(), network: account.network as 'meta' | 'google',
       running: !!w && w.s > 0 && isRunning(w.status), spend, platformLeads: a.r, crm: { ...c },
       costPerLead: ratio(spend, a.r), costPerConnected: ratio(spend, c.connected), costPerDemo: ratio(spend, c.demo), costPerAdmission: ratio(spend, c.joined),
-      verdict, reason,
+      verdict, reason, why,
     };
   });
   return { rows, basis, average };
@@ -147,7 +148,7 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
   const earliest = (m: Map<string, string>) => [...m.values()].sort()[0] ?? from;
   const judgedFrom = earliest(campFirst) > from ? earliest(campFirst) : from;
   const adFrom = earliest(adFirst) > from ? earliest(adFirst) : from;
-  const counts_ = (first: Map<string, string>, key: string, created: string) => created >= (first.get(key.split(':')[0]) ?? from);
+  const counts_ = (first: Map<string, string>, key: string, created: string) => created >= (first.get(key.slice(0, key.indexOf(':'))) ?? from);
   const rates = usedRates(plan, own);
   const recent = new Map(lastWeek.map((w) => [`${w._id.a}:${w._id.c}`, w]));
   const productOf = new Map<string, { name: string; affordable: number }>();
@@ -180,6 +181,7 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
       if (!counts_(campFirst, k, l.created)) continue;
       const c = counts.get(k) ?? empty();
       c.leads++;
+      if (reached(step, 'connected')) c.connected++;
       if (reached(step, 'qualified')) c.qualified++;
       if (reached(step, 'demo_booked')) c.demoBooked++;
       if (reached(step, 'demo_attended')) c.demoAttended++;
@@ -253,13 +255,13 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
     return {
       key, name: c.name || 'Unnamed campaign', network: account.network as 'meta' | 'google', account: account.name ?? '', running,
       spend, platformLeads, dailySpend,
-      crm: { leads: k.leads, qualified: k.qualified, demoBooked: k.demoBooked, demoAttended: k.demoAttended, joined: k.joined, fees: k.fees },
+      crm: { leads: k.leads, connected: k.connected, qualified: k.qualified, demoBooked: k.demoBooked, demoAttended: k.demoAttended, joined: k.joined, fees: k.fees },
       costPerLead: ratio(spend, platformLeads), costPerQualified: cpq, costPerAdmission: cpa,
       product: product?.name ?? null, target, verdict, reason, suggestion, newDaily,
     };
   });
 
-  const total = campaigns.reduce((t, c) => ({ leads: t.leads + c.crm.leads, qualified: t.qualified + c.crm.qualified, demoBooked: t.demoBooked + c.crm.demoBooked, demoAttended: t.demoAttended + c.crm.demoAttended, joined: t.joined + c.crm.joined, fees: t.fees + c.crm.fees }), empty());
+  const total = campaigns.reduce((t, c) => ({ leads: t.leads + c.crm.leads, connected: t.connected + c.crm.connected, qualified: t.qualified + c.crm.qualified, demoBooked: t.demoBooked + c.crm.demoBooked, demoAttended: t.demoAttended + c.crm.demoAttended, joined: t.joined + c.crm.joined, fees: t.fees + c.crm.fees }), empty());
   const spend = campaigns.reduce((t, c) => t + c.spend, 0), platformLeads = campaigns.reduce((t, c) => t + c.platformLeads, 0);
   // The whole funnel is measured against the client's targets, not its own average: comparing data with itself shows nothing.
   const targets = plan.rateSource === 'estimate' ? rates.used : plan.rates;
@@ -278,14 +280,14 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
 
   // The issues worth a founder's attention, biggest money first.
   const found: (Omit<ReportIssue, 'owner' | 'due' | 'done'> & { score: number })[] = [];
-  if (!crm) found.push({ key: 'no-crm', score: spend * 2, role: 'Founder', title: 'Your CRM is not connected', detail: `${f(spend)} was spent in these days, but Puppy cannot see which leads became admissions.`, action: 'Connect the CRM under Performance settings, by web address or a CSV file.' });
+  if (!crm) found.push({ key: 'no-crm', score: spend * 2, role: 'Founder', title: 'Connect your CRM', detail: `${f(spend)} was spent in these days, but Puppy cannot see which leads joined.`, action: 'Under Performance settings, connect your CRM by web address or upload a CSV file. Then Puppy can tell which ads bring students who join.' });
   const cut = campaigns.filter((c) => c.verdict === 'cut');
   if (cut.length) found.push({ key: 'cut', score: cut.reduce((t, c) => t + c.spend, 0), role: 'Performance marketer', title: `${cut.length} campaign${cut.length === 1 ? '' : 's'} cost far more than you can afford`, detail: `${cut.map((c) => c.name).slice(0, 3).join(', ')}: ${f(cut.reduce((t, c) => t + c.spend, 0))} in these days.`, action: 'Halve or pause them and move the money to campaigns marked Increase.' });
   const weakest = steps.find((s) => s.weakest);
   if (weakest) found.push({ key: `step:${weakest.id}`, score: spend * (1 - (weakest.rate ?? 0) / (weakest.target ?? 1)), role: ROLE[weakest.id], title: `Weakest step: ${weakest.label}`, detail: `${weakest.rate}% against your target of ${weakest.target}% (${weakest.to} of ${weakest.from}).`, action: weakest.fix });
-  if (crm && total.joined === 0 && total.qualified > 0) found.push({ key: 'no-admissions', score: spend * 1.5, role: 'Sales manager', title: 'No admissions from ad leads', detail: `${total.qualified} qualified leads and ${total.demoAttended} demo attendees from ${f(spend)} of ads, and none joined.`, action: 'Check that the CRM marks admissions, then review the demos and why people did not join.' });
-  if (crm && !products.length) found.push({ key: 'no-products', score: spend * 0.1, role: 'Founder', title: 'No product linked to campaigns', detail: 'Campaigns are judged against your own average, not against what a course can afford.', action: 'Add your courses with fee and costs under Performance settings, and link their campaigns.' });
-  if (crm && unmatched > total.leads && unmatched > 20) found.push({ key: 'unmatched', score: spend * 0.2, role: 'Engineering', title: 'Most CRM leads do not match a campaign', detail: `${unmatched} CRM leads in these days match no ad campaign, against ${total.leads} that do.`, action: 'Make sure the CRM keeps the ad campaign name or ID on each lead from ads.' });
+  if (crm && total.joined === 0 && total.qualified > 0) found.push({ key: 'no-admissions', score: spend * 1.5, role: 'Sales manager', title: 'No one from these ads has joined yet', detail: `${total.qualified} serious leads and ${total.demoAttended} who came to a demo, from ${f(spend)} of ads.`, action: 'Check that your CRM marks students who join, then ask those who came to a demo why they did not join.' });
+  if (crm && !products.length) found.push({ key: 'no-products', score: spend * 0.1, role: 'Founder', title: 'Add your courses and their fees', detail: 'Without them, ads are only compared with each other, not with what one student can cost you.', action: 'Under Performance settings, add each course with its fee and costs, and pick its campaigns.' });
+  if (crm && unmatched > total.leads && unmatched > 20) found.push({ key: 'unmatched', score: spend * 0.2, role: 'Engineering', title: 'Most CRM leads cannot be traced to an ad', detail: `${unmatched} CRM leads in these days match no ad campaign, against ${total.leads} that do.`, action: 'Ask whoever runs your CRM to keep the ad campaign name or ID on every lead that comes from ads.' });
   const noteOf = new Map(notes.map((n) => [n.key, n]));
   const issues = found.sort((a, b) => b.score - a.score).slice(0, 3).map(({ score: _s, ...i }): ReportIssue => {
     const n = noteOf.get(i.key);

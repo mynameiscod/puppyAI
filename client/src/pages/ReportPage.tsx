@@ -30,12 +30,15 @@ function Issue({ issue, owner }: { issue: ReportIssue; owner: boolean }) {
       <AlertTriangle size={18} aria-hidden />
       <div>
         <b>{issue.title}</b>
-        <p>{issue.detail}</p>
-        <p><span className="muted">Next action:</span> {issue.action}</p>
+        <p>{issue.action}</p>
         <div className="issue-own">
-          <label>Owner<input className="form-control form-control-sm" value={who} maxLength={80} disabled={!owner} placeholder={issue.role} onChange={(e) => setWho(e.target.value)} onBlur={() => who !== issue.owner && save({ owner: who, due, done })} /></label>
-          <label>Due<input className="form-control form-control-sm" type="date" value={due} disabled={!owner} onChange={(e) => { setDue(e.target.value); void save({ owner: who, due: e.target.value, done }); }} /></label>
           <label className="check"><input type="checkbox" checked={done} disabled={!owner} onChange={(e) => { setDone(e.target.checked); void save({ owner: who, due, done: e.target.checked }); }} /> Done</label>
+          <details>
+            <summary>{who ? `Owner: ${who}` : 'Give it an owner'}{due ? ` · due ${shortDate(due)}` : ''}</summary>
+            <p className="muted small">{issue.detail}</p>
+            <label>Owner<input className="form-control form-control-sm" value={who} maxLength={80} disabled={!owner} placeholder={issue.role} onChange={(e) => setWho(e.target.value)} onBlur={() => who !== issue.owner && save({ owner: who, due, done })} /></label>
+            <label>Due<input className="form-control form-control-sm" type="date" value={due} disabled={!owner} onChange={(e) => { setDue(e.target.value); void save({ owner: who, due: e.target.value, done }); }} /></label>
+          </details>
           {msg && <small className="muted" role="status">{msg}</small>}
         </div>
       </div>
@@ -147,56 +150,179 @@ function Step({ s }: { s: ReportStep }) {
   );
 }
 
+/** One ad or campaign in a plain list: a name, where it runs, and one sentence a founder can act on. */
+interface Item { key: string; name: string; sub: string; network: 'meta' | 'google'; running: boolean; text: string }
+const PERSON: Record<AdBasis, string> = { admission: 'student who joined', demo: 'demo booked', connected: 'person your team spoke to' };
+const GROUPS: { v: Verdict; title: string; hint: (step: number) => string; icon: typeof Check }[] = [
+  { v: 'increase', title: 'Put more money in', hint: (st) => `These bring people in cheaper than your average. Raise their budget by up to ${st}% a week.`, icon: TrendingUp },
+  { v: 'cut', title: 'Reduce or stop', hint: () => 'These cost far more than your average. Lower their budget or pause them.', icon: TrendingDown },
+  { v: 'fix', title: 'Fix first', hint: () => 'Something is wrong before the money question. Fix it, then judge again.', icon: Wrench },
+  { v: 'keep', title: 'Keep as they are', hint: () => 'Close to your average. No change needed.', icon: Check },
+];
+
+function itemsOf(r: ReportDto): { list: Item[]; verdict: Map<string, Verdict>; byAd: boolean } {
+  const m = (n: number | null) => money(n, r.currency);
+  const { rows, basis, average } = r.ads;
+  if (rows.some((a) => a.verdict !== 'wait')) {
+    const who = PERSON[basis];
+    const text = (a: ReportAd): string => {
+      const cost = basis === 'admission' ? a.costPerAdmission : basis === 'demo' ? a.costPerDemo : a.costPerConnected;
+      if (a.why === 'leak') return `${count(a.platformLeads)} people filled in its form, but only ${count(a.crm.leads)} reached your CRM. Check where its leads go.`;
+      if (a.why === 'none') return `${m(a.spend)} spent and no ${who} yet.`;
+      if (a.why === 'few') return `Only ${count(a.crm.leads)} lead${a.crm.leads === 1 ? '' : 's'} in your CRM so far.`;
+      const times = cost && average ? cost / average : 1;
+      const compare = times < 0.75 ? `about ${times < 0.4 ? 'a third' : 'half'} your average of ${m(average)}` : times > 1.4 ? `about ${Math.round(times * 10) / 10} times your average of ${m(average)}` : `your average is ${m(average)}`;
+      return `${m(cost)} for each ${who}: ${compare}.`;
+    };
+    return { list: rows.map((a) => ({ key: a.key, name: a.name, sub: a.campaign, network: a.network, running: a.running, text: text(a) })), verdict: new Map(rows.map((a) => [a.key, a.verdict])), byAd: true };
+  }
+  // No ad-level calls yet: fall back to campaigns.
+  return { list: r.campaigns.map((c) => ({ key: c.key, name: c.name, sub: c.account, network: c.network, running: c.running, text: c.suggestion })), verdict: new Map(r.campaigns.map((c) => [c.key, c.verdict])), byAd: false };
+}
+
+function ItemRow({ i }: { i: Item }) {
+  return (
+    <li>
+      <span className="camp-name"><Logo id={i.network} name={i.network} size={16} /> <b>{i.name}</b>{!i.running && <span className="pill">Paused</span>}</span>
+      {i.sub && <small className="muted d-block">{i.sub}</small>}
+      <p>{i.text}</p>
+    </li>
+  );
+}
+
+function Actions({ r }: { r: ReportDto }) {
+  const [early, setEarly] = useState(false);
+  const { list, verdict, byAd } = itemsOf(r);
+  const of = (v: Verdict) => list.filter((i) => verdict.get(i.key) === v);
+  const waiting = of('wait');
+  return (
+    <section className="panel" aria-label="What to do">
+      <h2>What to do with your ad money</h2>
+      <p className="muted small mt-1">{byAd ? 'Each ad' : 'Each campaign'} compared with your others. Puppy only advises: nothing changes in your ad accounts.</p>
+      <div className="action-groups">
+        {GROUPS.map(({ v, title, hint, icon: Icon }) => {
+          const items = of(v);
+          if (!items.length) return null;
+          return (
+            <div key={v} className={`action-group ${v}`}>
+              <h3><Icon size={18} aria-hidden /> {title} <span className="muted">({items.length})</span></h3>
+              <p className="muted small">{hint(r.budgetStep)}</p>
+              <ul>{items.map((i) => <ItemRow key={i.key} i={i} />)}</ul>
+            </div>
+          );
+        })}
+        {!list.some((i) => verdict.get(i.key) !== 'wait') && <p className="mb-0">{r.crmConnected ? 'Too early to say for every ad: leads need a few more weeks in your CRM.' : <>Connect your CRM so Puppy can see which ads bring people who join. <Link to="/performance/settings">Connect it</Link></>}</p>}
+      </div>
+      {waiting.length > 0 && (
+        <div className="action-group wait">
+          <Button variant="link" className="p-0" aria-expanded={early} onClick={() => setEarly(!early)}><Hourglass size={16} aria-hidden /> Too early to say: {waiting.length} {byAd ? 'ad' : 'campaign'}{waiting.length === 1 ? '' : 's'} {early ? '(hide)' : '(show)'}</Button>
+          {early && <ul>{waiting.map((i) => <ItemRow key={i.key} i={i} />)}</ul>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function DropOff({ r }: { r: ReportDto }) {
+  const t = r.campaigns.reduce((a, c) => ({ leads: a.leads + c.crm.leads, spoke: a.spoke + c.crm.connected, demo: a.demo + c.crm.demoBooked, joined: a.joined + c.crm.joined }), { leads: 0, spoke: 0, demo: 0, joined: 0 });
+  const stages: [string, number][] = [['Leads in your CRM', t.leads], ['Your team spoke to', t.spoke], ['Booked a demo', t.demo], ['Joined', t.joined]];
+  const drops = stages.slice(1).map(([label, n], i) => ({ label, from: stages[i]![0], lost: stages[i]![1] - n, rate: stages[i]![1] ? n / stages[i]![1] : 1 }));
+  const worst = drops.filter((d) => stages.find(([l]) => l === d.from)![1] >= 10).sort((a, b) => a.rate - b.rate)[0];
+  const words: Record<string, string> = {
+    'Your team spoke to': 'most leads are never spoken to. Call new leads within the hour, and try again at different times.',
+    'Booked a demo': 'people your team speaks to rarely book a demo. Offer two fixed demo times on the first call.',
+    Joined: 'people who book a demo rarely join. Review the demo and ask those who did not join why.',
+  };
+  const intake = r.funnel.steps.find((s) => s.id === 'intake');
+  if (!r.crmConnected || !t.leads) return null;
+  return (
+    <section className="panel" aria-label="Where people drop off">
+      <h2>Where people drop off</h2>
+      <ol className="dropoff">
+        {stages.map(([label, n], i) => (
+          <li key={label}><b>{count(n)}</b><span>{label}</span>{i > 0 && <small className="muted">{t.leads ? `${Math.round((n / t.leads) * 1000) / 10}% of leads` : ''}</small>}</li>
+        ))}
+      </ol>
+      {intake && intake.rate !== null && intake.rate < 70 && <p><b>Leads go missing:</b> only {count(intake.to)} of the {count(intake.from)} people who filled in your ad forms reached your CRM. Check that every ad form sends its leads to the CRM.</p>}
+      {worst && <p className="mb-0"><b>Biggest drop:</b> {words[worst.label]}</p>}
+    </section>
+  );
+}
+
+/** Money calls and drop-off are shown above; these are the other things worth a founder's time. */
+function Todo({ r, owner }: { r: ReportDto; owner: boolean }) {
+  const issues = r.issues.filter((i) => i.key !== 'cut' && !i.key.startsWith('step:'));
+  if (!issues.length) return null;
+  return (
+    <section className="panel" aria-label="Also worth fixing">
+      <h2 className="h-icon"><AlertTriangle size={18} aria-hidden /> Also worth fixing</h2>
+      <ul className="issues">{issues.map((i) => <Issue key={i.key} issue={i} owner={owner} />)}</ul>
+    </section>
+  );
+}
+
 export function ReportPage({ owner }: { owner: boolean }) {
   const { data, error, reload } = useApi<{ report: ReportDto | null }>('/performance/report');
   const head = (
     <header className="page-head">
-      <div><h1>Performance</h1><p className="muted">Where to put more money, where to cut, and what is happening between a lead and a paid admission.</p></div>
+      <div><h1>Performance</h1><p className="muted">Which ads to give more money, and which to cut.</p></div>
       {owner && <div className="controls"><Link className="btn btn-outline-secondary" to="/performance/settings"><Settings2 size={16} aria-hidden /> Settings and CRM</Link></div>}
     </header>
   );
   if (!data) return <div className="page">{head}<PerfTabs /><div className="panel empty">{error ? <><p>{error}</p><Button onClick={reload}>Try again</Button></> : <div className="spinner-border text-primary" role="status"><span className="visually-hidden">Loading</span></div>}</div></div>;
   const r = data.report;
   const m = (n: number | null) => money(n, r?.currency ?? 'INR');
+  const t = r?.campaigns.reduce((a, c) => ({ spoke: a.spoke + c.crm.connected, demo: a.demo + c.crm.demoBooked, joined: a.joined + c.crm.joined }), { spoke: 0, demo: 0, joined: 0 });
   return (
     <div className="page">
       {head}
       <PerfTabs />
       {!r ? <div className="panel empty"><p>Connect an ad account to get the report.</p><Link className="btn btn-primary" to="/networks">Connect ad accounts</Link></div> : (
         <div className="perf">
-          <p className="report-window">
-            Judging leads that came in from <b>{shortDate(r.from)}</b> to <b>{shortDate(r.to)}</b>, each at least {r.lagDays} days old, and the ad spend on the same days.
-            Expected rates come from {SOURCE[r.rates.source]}.{owner && <> <Link to="/performance/settings">Change</Link></>}
-          </p>
-          {r.issues.length > 0 && (
-            <section className="panel" aria-label="Top issues">
-              <h2 className="h-icon"><AlertTriangle size={18} aria-hidden /> Top {r.issues.length === 1 ? 'issue' : `${r.issues.length} issues`}</h2>
-              <ul className="issues">{r.issues.map((i) => <Issue key={i.key} issue={i} owner={owner} />)}</ul>
-            </section>
-          )}
-          <Campaigns r={r} />
-          <Ads r={r} />
-          <div className="report-two">
-            <section className="panel" aria-label="From lead to admission">
-              <h2 className="h-icon">From ad lead to admission</h2>
-              {r.funnel.steps.length > 0 && <p className="note mt-0 mb-3">Measured against {r.funnel.targetSource === 'typed' ? 'the target rates you set' : 'the starting estimates'} under Performance settings.</p>}
-              {r.funnel.steps.length ? <ul className="steps">{r.funnel.steps.map((s) => <Step key={s.id} s={s} />)}</ul> : <p className="muted mb-0">Connect your CRM to see where students drop off.</p>}
-              {r.funnel.fees > 0 && <p className="note">Fees collected from these leads: <b>{m(r.funnel.fees)}</b>, {(r.funnel.fees / r.funnel.spend).toFixed(1)} times the ad spend.</p>}
-              <p className="note">A lead marked lost counts only as a lead, even if it reached a demo first: the CRM shows only where each lead is now.</p>
-            </section>
-            <section className="panel" aria-label="Ad accounts">
-              <h2 className="h-icon">Each ad account</h2>
-              <div className="scroll">
-                <table className="data">
-                  <thead><tr><th scope="col">Account</th><th scope="col" className="num">Spent</th><th scope="col" className="num">Per lead</th><th scope="col" className="num">Qualified</th><th scope="col" className="num">Joined</th><th scope="col" className="num">Per admission</th></tr></thead>
-                  <tbody>{r.accounts.map((a) => (
-                    <tr key={a.id}><th scope="row"><span className="camp-name"><Logo id={a.network} name={a.network} size={16} /> {a.name}</span></th><td className="num">{m(a.spend)}</td><td className="num">{m(a.costPerLead)}</td><td className="num">{count(a.qualified)}</td><td className="num">{count(a.joined)}</td><td className="num">{m(a.costPerAdmission)}</td></tr>
-                  ))}</tbody>
-                  {r.accounts.length > 1 && <tfoot><tr><th scope="row">All accounts</th><td className="num">{m(r.funnel.spend)}</td><td className="num">{m(r.funnel.platformLeads ? r.funnel.spend / r.funnel.platformLeads : null)}</td><td className="num">{count(r.accounts.reduce((t, a) => t + a.qualified, 0))}</td><td className="num">{count(r.accounts.reduce((t, a) => t + a.joined, 0))}</td><td className="num">{m(r.accounts.reduce((t, a) => t + a.joined, 0) ? r.funnel.spend / r.accounts.reduce((t, a) => t + a.joined, 0) : null)}</td></tr></tfoot>}
-                </table>
-              </div>
-            </section>
-          </div>
+          <section className="report-sum" aria-label="Summary">
+            <p className="muted mb-1">Leads from {shortDate(r.from)} to {shortDate(r.to)}. Newer leads are left out: they need {r.lagDays} days to show whether they join.</p>
+            <dl>
+              <div><dt>Spent</dt><dd>{m(r.funnel.spend)}</dd></div>
+              <div><dt>Leads</dt><dd>{count(r.funnel.platformLeads)}</dd></div>
+              {r.crmConnected && t && <>
+                <div><dt>Spoken to</dt><dd>{count(t.spoke)}</dd></div>
+                <div><dt>Demos</dt><dd>{count(t.demo)}</dd></div>
+                <div><dt>Joined</dt><dd>{count(t.joined)}</dd></div>
+              </>}
+            </dl>
+          </section>
+          <Actions r={r} />
+          <DropOff r={r} />
+          <Todo r={r} owner={owner} />
+          <details className="all-numbers">
+            <summary>See all numbers</summary>
+            <p className="report-window">
+              Expected rates come from {SOURCE[r.rates.source]}.{owner && <> <Link to="/performance/settings">Change</Link></>}
+            </p>
+            <Campaigns r={r} />
+            <Ads r={r} />
+            <div className="report-two">
+              <section className="panel" aria-label="From lead to admission">
+                <h2 className="h-icon">From ad lead to admission</h2>
+                {r.funnel.steps.length > 0 && <p className="note mt-0 mb-3">Measured against {r.funnel.targetSource === 'typed' ? 'the target rates you set' : 'the starting estimates'} under Performance settings.</p>}
+                {r.funnel.steps.length ? <ul className="steps">{r.funnel.steps.map((s) => <Step key={s.id} s={s} />)}</ul> : <p className="muted mb-0">Connect your CRM to see where students drop off.</p>}
+                {r.funnel.fees > 0 && <p className="note">Fees collected from these leads: <b>{m(r.funnel.fees)}</b>, {(r.funnel.fees / r.funnel.spend).toFixed(1)} times the ad spend.</p>}
+                <p className="note">A lead marked lost counts only as a lead, even if it reached a demo first: the CRM shows only where each lead is now.</p>
+              </section>
+              <section className="panel" aria-label="Ad accounts">
+                <h2 className="h-icon">Each ad account</h2>
+                <div className="scroll">
+                  <table className="data">
+                    <thead><tr><th scope="col">Account</th><th scope="col" className="num">Spent</th><th scope="col" className="num">Per lead</th><th scope="col" className="num">Qualified</th><th scope="col" className="num">Joined</th><th scope="col" className="num">Per admission</th></tr></thead>
+                    <tbody>{r.accounts.map((a) => (
+                      <tr key={a.id}><th scope="row"><span className="camp-name"><Logo id={a.network} name={a.network} size={16} /> {a.name}</span></th><td className="num">{m(a.spend)}</td><td className="num">{m(a.costPerLead)}</td><td className="num">{count(a.qualified)}</td><td className="num">{count(a.joined)}</td><td className="num">{m(a.costPerAdmission)}</td></tr>
+                    ))}</tbody>
+                    {r.accounts.length > 1 && <tfoot><tr><th scope="row">All accounts</th><td className="num">{m(r.funnel.spend)}</td><td className="num">{m(r.funnel.platformLeads ? r.funnel.spend / r.funnel.platformLeads : null)}</td><td className="num">{count(r.accounts.reduce((t, a) => t + a.qualified, 0))}</td><td className="num">{count(r.accounts.reduce((t, a) => t + a.joined, 0))}</td><td className="num">{m(r.accounts.reduce((t, a) => t + a.joined, 0) ? r.funnel.spend / r.accounts.reduce((t, a) => t + a.joined, 0) : null)}</td></tr></tfoot>}
+                  </table>
+                </div>
+              </section>
+            </div>
+          </details>
         </div>
       )}
     </div>
