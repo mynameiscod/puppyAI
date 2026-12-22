@@ -16,10 +16,11 @@ export const CRM_CHOICES: CrmChoice[] = [
 ];
 
 /** Every client's stage names are mapped onto these, so one brief works for every business. In order, except lost. */
-export type FunnelStep = 'new' | 'contacted' | 'qualified' | 'demo_booked' | 'demo_attended' | 'reserved' | 'won' | 'lost';
+export type FunnelStep = 'new' | 'contacted' | 'connected' | 'qualified' | 'demo_booked' | 'demo_attended' | 'reserved' | 'won' | 'lost';
 export const FUNNEL_STEPS: { id: FunnelStep; label: string; hint: string }[] = [
   { id: 'new', label: 'New', hint: 'Not reached yet' },
-  { id: 'contacted', label: 'Contacted', hint: 'Called or messaged' },
+  { id: 'contacted', label: 'Contacted', hint: 'Called or messaged, not reached yet' },
+  { id: 'connected', label: 'Spoke to them', hint: 'Someone talked with the person' },
   { id: 'qualified', label: 'Qualified', hint: 'Serious: fits the course, interested, talked fees' },
   { id: 'demo_booked', label: 'Demo booked', hint: 'A demo, visit or session is booked' },
   { id: 'demo_attended', label: 'Demo attended', hint: 'Came to the demo, visit or session' },
@@ -27,7 +28,7 @@ export const FUNNEL_STEPS: { id: FunnelStep; label: string; hint: string }[] = [
   { id: 'won', label: 'Won', hint: 'Paid: admission or sale' },
   { id: 'lost', label: 'Lost', hint: 'Not interested or junk' },
 ];
-const RANK: Record<FunnelStep, number> = { new: 0, contacted: 1, qualified: 2, demo_booked: 3, demo_attended: 4, reserved: 5, won: 6, lost: -1 };
+const RANK: Record<FunnelStep, number> = { new: 0, contacted: 1, connected: 2, qualified: 3, demo_booked: 4, demo_attended: 5, reserved: 6, won: 7, lost: -1 };
 /**
  * Whether a lead now at `step` got at least as far as `target`. A CRM shows only where a lead is now,
  * so a lost lead counts only as a lead: how far it got before it was lost is not known.
@@ -43,8 +44,10 @@ export function guessStep(stage: string): FunnelStep {
   if (/(demo|trial|visit|session|webinar).*(done|attend|complet|visited)|attended/.test(s)) return 'demo_attended';
   if (/demo|trial|visit|session|webinar/.test(s)) return 'demo_booked';
   if (/qualif|interest|nurtur|counsel|meeting|hot|warm/.test(s)) return 'qualified';
+  // Someone picked up and talked. "Not connected" and "not picked" are only attempts.
+  if (/\b(connected|spoke|talked|picked)\b/.test(s) && !/\b(not|no|un|never|didn'?t)[ -]?(connected|picked)/.test(s)) return 'connected';
   // Tried but not reached yet: common Indian CRM shorthand like NRF, RNR, DNP and switched off.
-  if (/contact|connect|call|follow|reach|attempt|talk|answer|respon|switch(ed)? off|busy|ringing|\b(nrf|rnr|dnp|nr|cnr)\b/.test(s)) return 'contacted';
+  if (/contact|connect|call|follow|reach|attempt|talk|answer|respon|pick|switch(ed)? off|busy|ringing|\b(nrf|rnr|dnp|nr|cnr)\b/.test(s)) return 'contacted';
   return 'new';
 }
 
@@ -225,6 +228,15 @@ export interface ReportCampaign {
   /** A suggested new daily budget, only for Increase and Cut. */
   newDaily: number | null;
 }
+/** One ad, judged on the deepest step with enough leads across all ads: admission, demo, or spoke to. */
+export type AdBasis = 'admission' | 'demo' | 'connected';
+export interface ReportAd {
+  key: string; name: string; campaign: string; network: 'meta' | 'google'; running: boolean;
+  spend: number; platformLeads: number;
+  crm: { leads: number; connected: number; demo: number; joined: number };
+  costPerLead: number | null; costPerConnected: number | null; costPerDemo: number | null; costPerAdmission: number | null;
+  verdict: Verdict; reason: string;
+}
 export interface ReportAccount { id: string; name: string; network: 'meta' | 'google'; spend: number; platformLeads: number; costPerLead: number | null; leads: number; qualified: number; joined: number; costPerAdmission: number | null }
 export type IssueOwner = 'Founder' | 'Performance marketer' | 'Sales manager' | 'Counselors' | 'Engineering';
 export interface ReportIssue {
@@ -240,6 +252,8 @@ export interface ReportDto {
   crmConnected: boolean;
   rates: { used: FunnelRates; source: RateSource };
   campaigns: ReportCampaign[];
+  /** Each ad with spend in the window. Only CRM leads that carry the ad's ID count towards it. */
+  ads: { rows: ReportAd[]; basis: AdBasis; average: number | null; withoutAd: number; leads: number };
   /** Steps are measured against the typed targets, or the starting estimates when those are chosen. */
   funnel: { spend: number; platformLeads: number; fees: number; steps: ReportStep[]; targetSource: 'typed' | 'estimate' };
   accounts: ReportAccount[];

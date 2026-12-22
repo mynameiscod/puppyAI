@@ -1,8 +1,8 @@
 import {
   RATE_STEPS, reached, guessStep,
-  type FunnelRates, type IssueOwner, type ReportAccount, type ReportCampaign, type ReportDto, type ReportIssue, type ReportStep, type ReportStepId, type Verdict,
+  type AdBasis, type FunnelRates, type FunnelStep, type ReportAd, type IssueOwner, type ReportAccount, type ReportCampaign, type ReportDto, type ReportIssue, type ReportStep, type ReportStepId, type Verdict,
 } from '@puppy/shared';
-import { Crm, CrmLead, IssueNote, Metric, Product, type Id } from '../models';
+import { AdMetric, Crm, CrmLead, IssueNote, Metric, Product, type Id } from '../models';
 import { campaignKey, stageSteps } from './crm';
 import { isRunning, money, pickAccounts, ratio } from './dashboard';
 import { addDays, todayIn } from './dates';
@@ -45,6 +45,64 @@ function stepsOf(c: Counts, platformLeads: number, rates: FunnelRates, withIntak
   return steps;
 }
 
+interface AdCounts { leads: number; connected: number; demo: number; joined: number }
+function countAd(map: Map<string, AdCounts>, key: string, step: FunnelStep) {
+  const c = map.get(key) ?? { leads: 0, connected: 0, demo: 0, joined: 0 };
+  c.leads++;
+  if (reached(step, 'connected')) c.connected++;
+  if (reached(step, 'demo_booked')) c.demo++;
+  if (step === 'won') c.joined++;
+  map.set(key, c);
+}
+
+const BASIS: Record<AdBasis, { pick: (c: AdCounts) => number; one: string; many: string }> = {
+  admission: { pick: (c) => c.joined, one: 'admission', many: 'admissions' },
+  demo: { pick: (c) => c.demo, one: 'demo', many: 'demos' },
+  connected: { pick: (c) => c.connected, one: 'lead spoken to', many: 'leads spoken to' },
+};
+
+/**
+ * Each ad against the average of all ads, on the deepest step with enough leads to compare:
+ * admissions once there are 10, then demos once there are 20, otherwise leads someone spoke to.
+ */
+function judgeAds(
+  byAd: { _id: { a: Id; ad: string }; name: string; campaign: string; s: number; r: number }[],
+  counts: Map<string, AdCounts>, lastWeek: Map<string, { s: number; status: string }>,
+  accountOf: Map<string, { name?: string | null; network: string }>, withCrm: boolean, f: (n: number) => string,
+): { rows: ReportAd[]; basis: AdBasis; average: number | null } {
+  const zero: AdCounts = { leads: 0, connected: 0, demo: 0, joined: 0 };
+  const list = byAd.map((a) => ({ a, key: `${a._id.a}:${a._id.ad}`, spend: money(a.s), c: counts.get(`${a._id.a}:${a._id.ad}`) ?? zero }))
+    .filter((x) => x.spend > 0).sort((x, y) => y.spend - x.spend);
+  const total = (pick: (c: AdCounts) => number) => list.reduce((t, x) => t + pick(x.c), 0);
+  const basis: AdBasis = total((c) => c.joined) >= 10 ? 'admission' : total((c) => c.demo) >= 20 ? 'demo' : 'connected';
+  const { pick, one, many } = BASIS[basis];
+  const counted = list.filter((x) => pick(x.c) > 0);
+  // Share of ad-network leads that reach the CRM with an ad ID, across all ads: an ad far under it is leaking leads.
+  const reach = ratio(total((c) => c.leads), list.reduce((t, x) => t + x.a.r, 0)) ?? 0;
+  const average = ratio(counted.reduce((t, x) => t + x.spend, 0), counted.reduce((t, x) => t + pick(x.c), 0));
+
+  const rows = list.map(({ a, key, spend, c }): ReportAd => {
+    const account = accountOf.get(String(a._id.a))!, w = lastWeek.get(a._id.ad);
+    const n = pick(c), cost = ratio(spend, n);
+    let verdict: ReportAd['verdict'] = 'wait', reason: string;
+    if (!withCrm) reason = 'Connect your CRM to see what its leads became.';
+    else if (a.r >= 10 && c.leads < a.r * reach * 0.5) { verdict = 'fix'; reason = `${a.r} leads in the ad network but only ${c.leads} in the CRM carry this ad's ID.`; }
+    else if (n >= 3 && cost !== null && average) {
+      const r = cost / average;
+      verdict = r <= 0.8 ? 'increase' : r <= 1 ? 'keep' : r <= 1.5 ? 'fix' : 'cut';
+      reason = `${f(cost)} per ${one} (${n}), against ${f(average)} across your ads.`;
+    } else if (n === 0 && average && spend >= average * 2) { verdict = 'cut'; reason = `${f(spend)} spent and no ${many}.`; }
+    else reason = n ? `Only ${n} ${n === 1 ? one : many} so far: too few to judge.` : `No ${many} yet: too few leads to judge.`;
+    return {
+      key, name: (a.name || 'Unnamed ad').trim(), campaign: (a.campaign ?? '').trim(), network: account.network as 'meta' | 'google',
+      running: !!w && w.s > 0 && isRunning(w.status), spend, platformLeads: a.r, crm: { ...c },
+      costPerLead: ratio(spend, a.r), costPerConnected: ratio(spend, c.connected), costPerDemo: ratio(spend, c.demo), costPerAdmission: ratio(spend, c.joined),
+      verdict, reason,
+    };
+  });
+  return { rows, basis, average };
+}
+
 export async function buildReport(tenantId: Id, now = new Date()): Promise<ReportDto | null> {
   const { tenant, allAccounts, accounts, currency } = await pickAccounts(tenantId);
   if (!allAccounts.length) return null;
@@ -55,7 +113,7 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
   const ids = accounts.map((a) => a._id);
   const accountOf = new Map(accounts.map((a) => [String(a._id), a]));
 
-  const [byCampaign, lastWeek, crm, products, own, brief, notes] = await Promise.all([
+  const [byCampaign, lastWeek, crm, products, own, brief, notes, byAd, adsLastWeek] = await Promise.all([
     Metric.aggregate<{ _id: { a: Id; c: string }; name: string; s: number; r: number }>([
       { $match: { tenantId, accountId: { $in: ids }, date: { $gte: from, $lte: to } } },
       { $sort: { date: 1 } },
@@ -71,6 +129,16 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
     ownRates(tenantId, plan, now),
     buildBrief(tenantId, now),
     IssueNote.find({ tenantId }).lean(),
+    AdMetric.aggregate<{ _id: { a: Id; ad: string }; name: string; campaign: string; s: number; r: number }>([
+      { $match: { tenantId, accountId: { $in: ids }, date: { $gte: from, $lte: to } } },
+      { $sort: { date: 1 } },
+      { $group: { _id: { a: '$accountId', ad: '$adId' }, name: { $last: '$adName' }, campaign: { $last: '$campaignName' }, s: { $sum: '$spendMicros' }, r: { $sum: '$results' } } },
+    ]),
+    AdMetric.aggregate<{ _id: string; s: number; status: string }>([
+      { $match: { tenantId, accountId: { $in: ids }, date: { $gte: addDays(day, -6), $lte: day } } },
+      { $sort: { date: 1 } },
+      { $group: { _id: '$adId', s: { $sum: '$spendMicros' }, status: { $last: '$adStatus' } } },
+    ]),
   ]);
   const rates = usedRates(plan, own);
   const recent = new Map(lastWeek.map((w) => [`${w._id.a}:${w._id.c}`, w]));
@@ -79,9 +147,11 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
 
   // CRM leads old enough to judge, matched to campaigns by ID first, then by name.
   const counts = new Map<string, Counts>();
-  let unmatched = 0;
+  const adCounts = new Map<string, AdCounts>();
+  let unmatched = 0, adLeads = 0, withoutAd = 0;
   if (crm) {
     const steps = await stageSteps(tenantId);
+    const adKey = new Map(byAd.map((a) => [a._id.ad, `${a._id.a}:${a._id.ad}`]));
     const keyed = new Map<string, string>(), byId = new Map<string, string>();
     for (const c of byCampaign) {
       const k = `${c._id.a}:${c._id.c}`;
@@ -89,11 +159,14 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
       const name = campaignKey(c.name ?? '');
       if (name && !keyed.has(name)) keyed.set(name, k);
     }
-    const leads = await CrmLead.find({ tenantId, created: { $gte: from, $lte: to } }).select('campaignKey campaignId stage fee').lean();
+    const leads = await CrmLead.find({ tenantId, created: { $gte: from, $lte: to } }).select('campaignKey campaignId adId stage fee').lean();
     for (const l of leads) {
+      const step = steps.get(l.stage ?? '') ?? guessStep(l.stage ?? '');
+      const ak = l.adId ? adKey.get(l.adId) : undefined;
+      if (ak) countAd(adCounts, ak, step); else withoutAd++;
+      adLeads++;
       const k = (l.campaignId && byId.get(l.campaignId)) || (l.campaignKey && keyed.get(l.campaignKey));
       if (!k) { unmatched++; continue; }
-      const step = steps.get(l.stage ?? '') ?? guessStep(l.stage ?? '');
       const c = counts.get(k) ?? empty();
       c.leads++;
       if (reached(step, 'qualified')) c.qualified++;
@@ -181,6 +254,8 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
   const targets = plan.rateSource === 'estimate' ? rates.used : plan.rates;
   const steps = crm ? stepsOf(total, platformLeads, targets, true) : [];
 
+  const ads = judgeAds(byAd, adCounts, new Map(adsLastWeek.map((w) => [w._id, w])), accountOf, !!crm, f);
+
   const accountsOut: ReportAccount[] = accounts.map((a) => {
     const mine = campaigns.filter((c) => c.key.startsWith(`${a._id}:`));
     const s = mine.reduce((t, c) => t + c.spend, 0), pl = mine.reduce((t, c) => t + c.platformLeads, 0), joined = mine.reduce((t, c) => t + c.crm.joined, 0);
@@ -208,7 +283,7 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
 
   return {
     currency, day, from, to, lagDays: plan.lagDays, crmConnected: !!crm, rates,
-    campaigns, funnel: { spend, platformLeads, fees: total.fees, steps, targetSource: plan.rateSource === 'estimate' ? 'estimate' : 'typed' }, accounts: accountsOut, issues,
+    campaigns, ads: { ...ads, withoutAd, leads: adLeads }, funnel: { spend, platformLeads, fees: total.fees, steps, targetSource: plan.rateSource === 'estimate' ? 'estimate' : 'typed' }, accounts: accountsOut, issues,
     month: { budget: perf.monthlyBudget, projected: brief?.month.projected ?? 0 }, budgetStep: plan.budgetStep,
   };
 }

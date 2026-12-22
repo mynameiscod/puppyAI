@@ -1,4 +1,4 @@
-import { VERDICTS, type ReportDto, type ReportIssue, type ReportStep, type Verdict } from '@puppy/shared';
+import { VERDICTS, type AdBasis, type ReportAd, type ReportDto, type ReportIssue, type ReportStep, type Verdict } from '@puppy/shared';
 import { AlertTriangle, Check, Hourglass, Settings2, TrendingDown, TrendingUp, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from 'react-bootstrap';
@@ -80,6 +80,58 @@ function Campaigns({ r }: { r: ReportDto }) {
   );
 }
 
+const PER: Record<AdBasis, { head: string; word: string; value: (a: ReportAd) => number | null }> = {
+  admission: { head: 'Per admission', word: 'admission', value: (a) => a.costPerAdmission },
+  demo: { head: 'Per demo', word: 'demo', value: (a) => a.costPerDemo },
+  connected: { head: 'Per spoken to', word: 'lead someone spoke to', value: (a) => a.costPerConnected },
+};
+const SHOWN = 12;
+
+function Ads({ r }: { r: ReportDto }) {
+  const [all, setAll] = useState(false);
+  const m = (n: number | null) => money(n, r.currency);
+  const { rows, basis, average, withoutAd, leads } = r.ads;
+  const per = PER[basis];
+  const shown = all ? rows : rows.slice(0, SHOWN);
+  const tally = (Object.keys(VERDICTS) as Verdict[]).map((v) => [v, rows.filter((a) => a.verdict === v).length] as const).filter(([, n]) => n);
+  return (
+    <section className="panel" aria-label="Each ad">
+      <div className="panel-head">
+        <h2>Each ad</h2>
+        <span className="verdict-tally">{tally.map(([v, n]) => <span key={v}><VerdictPill v={v} /> {n}</span>)}</span>
+      </div>
+      {!rows.length ? <p className="muted mb-0">No ad spent in these days.</p> : (<>
+        <p className="note mt-0 mb-3">
+          Ads are compared on cost per {per.word}{average ? <>: <b>{m(average)}</b> across your ads</> : ''}. Puppy moves to demos, then admissions, once there are enough of them.
+          {r.crmConnected && <> Stage meanings are under <Link to="/performance/settings">Performance settings</Link>.</>}
+        </p>
+        <div className="scroll">
+          <table className="data report-table">
+            <thead><tr>
+              <th scope="col">Ad</th><th scope="col" className="num">Spent</th><th scope="col" className="num">Ad leads</th><th scope="col" className="num">In CRM</th>
+              <th scope="col" className="num">Spoke to</th><th scope="col" className="num">Demo</th><th scope="col" className="num">Joined</th><th scope="col" className="num">Per lead</th><th scope="col" className="num">{per.head}</th>
+            </tr></thead>
+            {shown.map((a) => (
+              <tbody key={a.key} className={`verdict-${a.verdict}`}>
+                <tr>
+                  <th scope="row"><span className="camp-name"><Logo id={a.network} name={a.network} size={16} /> {a.name}</span><small className="muted d-block">{a.campaign}{a.running ? '' : ' · not running'}</small></th>
+                  <td className="num" data-label="Spent">{m(a.spend)}</td><td className="num" data-label="Ad leads">{count(a.platformLeads)}</td><td className="num" data-label="In CRM">{count(a.crm.leads)}</td>
+                  <td className="num" data-label="Spoke to">{count(a.crm.connected)}</td><td className="num" data-label="Demo">{count(a.crm.demo)}</td><td className="num" data-label="Joined">{count(a.crm.joined)}</td>
+                  <td className="num" data-label="Per lead">{m(a.costPerLead)}</td><td className="num" data-label={per.head}>{m(per.value(a))}</td>
+                </tr>
+                <tr className="advice"><td colSpan={9}><VerdictPill v={a.verdict} /><span className="muted">{a.reason}</span></td></tr>
+              </tbody>
+            ))}
+          </table>
+        </div>
+        {rows.length > SHOWN && <Button variant="outline-secondary" size="sm" className="mt-2" onClick={() => setAll(!all)}>{all ? `Show the top ${SHOWN}` : `Show all ${rows.length} ads`}</Button>}
+      </>)}
+      {withoutAd > 0 && <p className="note">{count(withoutAd)} of {count(leads)} CRM leads in these days carry no ad ID that matches an ad, so they are not in this table. Ask your CRM to keep the ad ID on every lead from ads.</p>}
+      <p className="note">Spoke to counts leads at <i>Spoke to them</i> or further. A lead marked lost counts only as a lead, even if someone spoke to it first. Advice only: to give an ad more money, raise its ad set or campaign budget.</p>
+    </section>
+  );
+}
+
 function Step({ s }: { s: ReportStep }) {
   const at = (n: number | null) => `${Math.min(100, n ?? 0)}%`;
   return (
@@ -123,6 +175,7 @@ export function ReportPage({ owner }: { owner: boolean }) {
             </section>
           )}
           <Campaigns r={r} />
+          <Ads r={r} />
           <div className="report-two">
             <section className="panel" aria-label="From lead to admission">
               <h2 className="h-icon">From ad lead to admission</h2>

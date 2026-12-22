@@ -212,7 +212,7 @@ test('CRM by web address: tested, saved with the key sealed, read in the backgro
 
 test('funnel steps: stage names are guessed onto the longer funnel, and a lost lead counts only as a lead', () => {
   expect(['New Lead', 'Contacting', 'Connected', 'Interested', 'Demo Scheduled', 'Demo Done', 'Attended', 'Seat Reserved', 'Token paid', 'Admitted', 'Enrolled', 'Not Interested', 'Lost']
-    .map(guessStep)).toEqual(['new', 'contacted', 'contacted', 'qualified', 'demo_booked', 'demo_attended', 'demo_attended', 'reserved', 'reserved', 'won', 'won', 'lost', 'lost']);
+    .map(guessStep)).toEqual(['new', 'contacted', 'connected', 'qualified', 'demo_booked', 'demo_attended', 'demo_attended', 'reserved', 'reserved', 'won', 'won', 'lost', 'lost']);
   // Stage names from a real CRM, and common shorthand.
   const real = {
     'Not Eligible Lead': 'lost', 'Non-Eligible': 'lost', 'Ineligible': 'lost', 'Fake Lead': 'lost', 'Lead Lost': 'lost', 'Not Interested': 'lost',
@@ -220,6 +220,9 @@ test('funnel steps: stage names are guessed onto the longer funnel, and a lost l
     'Interested - Money Issue': 'qualified', Nurture: 'qualified', Demo: 'demo_booked', 'Seat Reserved': 'reserved', Enrolled: 'won', 'Fee Paid': 'won', 'New Lead': 'new', Eligible: 'new', 'Enquiry': 'new',
   };
   expect(Object.fromEntries(Object.keys(real).map((k) => [k, guessStep(k)]))).toEqual(real);
+  expect(['Spoke to student', 'Talked', 'Call picked', 'Not Connected', 'Not picked', 'Unconnected'].map(guessStep)).toEqual(['connected', 'connected', 'connected', 'contacted', 'contacted', 'contacted']);
+  expect(reached('qualified', 'connected')).toBe(true);
+  expect(reached('contacted', 'connected')).toBe(false);
   expect(reached('demo_attended', 'qualified')).toBe(true);
   expect(reached('reserved', 'won')).toBe(false);
   expect(reached('lost', 'new')).toBe(false);
@@ -317,6 +320,42 @@ test('report: verdicts from old-enough leads against a product or the average, t
   expect(again.issues.find((i: any) => i.key === 'cut')).toMatchObject({ owner: 'Ravi', due: '2026-12-24', done: true, role: 'Performance marketer' });
   const stranger = await userOf((await workspace()).tenantId);
   expect((await stranger.get('/api/performance/report').expect(200)).body.report.campaigns).toEqual([]);
+  } finally { jest.useRealTimers(); }
+});
+
+test('report: each ad is judged on leads spoken to against the average of all ads', async () => {
+  jest.useFakeTimers({ now: NOW, doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+  try {
+  const { tenantId, account } = await workspace();
+  const viewer = await userOf(tenantId, 'viewer');
+  const when = addDays(DAY, -40);
+  const ad = (adId: string, adName: string, spend: number, results: number, date = when, adStatus = 'PAUSED') =>
+    ({ tenantId, accountId: account._id, campaignId: 'c1', campaignName: 'Leads', adsetId: 's1', adId, adName, adStatus, date, spendMicros: spend * 1e6, impressions: 1, clicks: 1, results, syncId: 's' });
+  await AdMetric.insertMany([
+    ad('a1', 'Brand video', 10000, 50), ad('a1', 'Brand video', 700, 3, addDays(DAY, -2), 'ACTIVE'), // last week's spend is outside the window
+    ad('a2', 'Founder talk', 20000, 40), ad('a3', 'Static poster', 9000, 30), ad('a4', 'Testimonial', 3000, 20), ad('a5', 'Tiny test', 500, 2),
+  ]);
+  await Crm.create({ tenantId, provider: 'custom_api', mapping: {}, stageMap: [] });
+  let n = 0;
+  const leads = (adId: string, stages: [string, number][]) => stages.flatMap(([stage, k]) => Array.from({ length: k }, () => ({ tenantId, externalId: `A${n++}`, created: when, campaign: '', campaignKey: '', adId, stage, syncedAt: NOW })));
+  await CrmLead.insertMany([
+    ...leads('a1', [['Connected', 6], ['Interested', 3], ['Demo', 1], ['New Lead', 10]]),
+    ...leads('a2', [['Connected', 5], ['New Lead', 15]]),
+    ...leads('a3', [['New Lead', 10]]),
+    ...leads('a4', [['New Lead', 2]]),
+    ...leads('zz', [['New Lead', 1]]), ...leads('', [['Enrolled', 1]]),
+  ]);
+  const r = (await viewer.get('/api/performance/report').expect(200)).body.report;
+  expect(r.ads).toMatchObject({ basis: 'connected', average: 2000, withoutAd: 2, leads: 54 });
+  const by = Object.fromEntries(r.ads.rows.map((a: any) => [a.name, a]));
+  expect(r.ads.rows.map((a: any) => a.name)).toEqual(['Founder talk', 'Brand video', 'Static poster', 'Testimonial', 'Tiny test']);
+  expect(by['Brand video']).toMatchObject({ verdict: 'increase', spend: 10000, platformLeads: 50, crm: { leads: 20, connected: 10, demo: 1, joined: 0 }, costPerConnected: 1000, running: true });
+  expect(by['Founder talk']).toMatchObject({ verdict: 'cut', costPerConnected: 4000, running: false });
+  expect(by['Static poster'].verdict).toBe('cut');
+  expect(by['Static poster'].reason).toMatch(/no leads spoken to/);
+  expect(by.Testimonial.verdict).toBe('fix');
+  expect(by.Testimonial.reason).toMatch(/20 leads in the ad network but only 2/);
+  expect(by['Tiny test'].verdict).toBe('wait');
   } finally { jest.useRealTimers(); }
 });
 
