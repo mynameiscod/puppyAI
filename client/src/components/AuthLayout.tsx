@@ -6,37 +6,32 @@ import { errorText } from '../lib/api';
 import { ProductShowcase } from './AuthShowcase';
 import { Puppy } from './Logo';
 
-function AuthHeader() {
-  return (
-    <header className="auth-head">
-      <div className="auth-brand"><Puppy size={40} /><span><b>Puppy Ads AI</b><small>By CodeBegun</small></span></div>
-      <p className="auth-readonly"><ShieldCheck size={16} aria-hidden />Read-only ad account access</p>
-    </header>
-  );
+function Brand() {
+  return <div className="auth-brand"><Puppy size={40} /><span><b>Puppy Ads AI</b><small>By CodeBegun</small></span></div>;
 }
 
-function AuthFooter() {
-  return <footer className="auth-foot">© {new Date().getFullYear()} Puppy Ads AI · Savas Tech Solution Private Limited</footer>;
-}
-
-/** Sign in, sign up and account recovery share this frame: the form in a white card beside the product showcase. */
+/** Sign in, sign up and account recovery share this full-screen frame: forest showcase on the left, the form on the right. */
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <div className="auth">
-      <div className="auth-wrap">
-        <AuthHeader />
-        <div className="auth-grid">
-          <ProductShowcase />
-          <main className="auth-side">
-            <div className="auth-card">
-              {children}
-              <p className="auth-note"><Lock size={15} aria-hidden />Your campaigns remain unchanged.</p>
-            </div>
-            <nav className="auth-links" aria-label="Legal"><Link to="/privacy">Privacy policy</Link><Link to="/terms">Terms of service</Link></nav>
-          </main>
-        </div>
-        <AuthFooter />
+      <div className="auth-left">
+        <Brand />
+        <ProductShowcase />
       </div>
+      <main className="auth-side">
+        <div className="auth-top">
+          <span className="auth-top-brand"><Brand /></span>
+          <p className="auth-readonly"><ShieldCheck size={16} aria-hidden />Read-only ad account access</p>
+        </div>
+        <div className="auth-center">
+          <div className="auth-card">
+            {children}
+            <p className="auth-note"><Lock size={15} aria-hidden />Your campaigns remain unchanged.</p>
+          </div>
+          <nav className="auth-links" aria-label="Legal"><Link to="/privacy">Privacy policy</Link><Link to="/terms">Terms of service</Link></nav>
+        </div>
+        <footer className="auth-foot">© {new Date().getFullYear()} Puppy Ads AI · Savas Tech Solution Private Limited</footer>
+      </main>
     </div>
   );
 }
