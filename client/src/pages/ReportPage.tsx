@@ -1,4 +1,4 @@
-import { VERDICTS, type AdBasis, type ReportAd, type ReportDto, type ReportIssue, type ReportStep, type Verdict } from '@puppy/shared';
+import { VERDICTS, type AdBasis, type LiveNetwork, type ReportAd, type ReportDto, type ReportIssue, type ReportStep, type Verdict } from '@puppy/shared';
 import { AlertTriangle, Check, Hourglass, Settings2, TrendingDown, TrendingUp, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from 'react-bootstrap';
@@ -151,7 +151,7 @@ function Step({ s }: { s: ReportStep }) {
 }
 
 /** One ad or campaign in a plain list: a name, where it runs, and one sentence a founder can act on. */
-interface Item { key: string; name: string; sub: string; network: 'meta' | 'google'; running: boolean; text: string }
+interface Item { key: string; name: string; sub: string; network: LiveNetwork; running: boolean; text: string }
 const PERSON: Record<AdBasis, string> = { admission: 'student who joined', demo: 'demo booked', connected: 'person your team spoke to' };
 const GROUPS: { v: Verdict; title: string; hint: (step: number) => string; icon: typeof Check }[] = [
   { v: 'increase', title: 'Put more money in', hint: (st) => `These bring people in cheaper than your average. Raise their budget by up to ${st}% a week.`, icon: TrendingUp },

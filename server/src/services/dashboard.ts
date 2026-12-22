@@ -1,16 +1,16 @@
 import type { AccountDto, AccountRow, ActionItem, CampaignRow, DashboardDto, Insight, LiveNetwork, NetworkRow, Totals } from '@puppy/shared';
-import { networkName } from '@puppy/shared';
+import { LIVE_NETWORKS, networkName } from '@puppy/shared';
 import { Account, Connection, Metric, Tenant, type AccountDoc, type Id } from '../models';
 import { addDays, eachDay, todayIn } from './dates';
 
-export const RESULT_LABEL: Record<LiveNetwork, string> = { meta: 'Leads', google: 'Conversions' };
+export const RESULT_LABEL: Record<LiveNetwork, string> = { meta: 'Leads', google: 'Conversions', openai: 'Conversions' };
 export const money = (micros: number) => Math.round(micros / 10_000) / 100;
 export const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
 
 interface Sum { spend: number; impressions: number; clicks: number; results: number }
 const zero = (): Sum => ({ spend: 0, impressions: 0, clicks: 0, results: 0 });
 const add = (t: Sum, r: Sum) => { t.spend += r.spend; t.impressions += r.impressions; t.clicks += r.clicks; t.results += r.results; };
-export const isRunning = (status: string) => ['ACTIVE', 'ENABLED'].includes(status);
+export const isRunning = (status: string) => ['ACTIVE', 'ENABLED'].includes(String(status).toUpperCase());
 const totals = (s: Sum): Totals => ({
   spend: money(s.spend), impressions: s.impressions, clicks: s.clicks,
   ctr: ratio(s.clicks, s.impressions), cpc: ratio(money(s.spend), s.clicks),
@@ -104,17 +104,17 @@ export async function buildDashboard(tenantId: Id, days: number, wantedCurrency?
     c.name = r.name; c.status = r.status;
     add(c.sum, r);
     campaigns.set(key, c);
-    const d = perDay.get(date) ?? { meta: zero(), google: zero() };
+    const d = perDay.get(date) ?? { meta: zero(), google: zero(), openai: zero() };
     add(d[entry.doc.network], r);
     perDay.set(date, d);
   }
 
   const current = zero();
   const previous = zero();
-  const previousSpend: Record<LiveNetwork, number> = { meta: 0, google: 0 };
+  const previousSpend: Record<LiveNetwork, number> = { meta: 0, google: 0, openai: 0 };
   const networks: NetworkRow[] = [];
   const synced = new Set<LiveNetwork>();
-  for (const network of ['meta', 'google'] as const) {
+  for (const network of LIVE_NETWORKS) {
     const mine = [...byAccount.values()].filter((e) => e.doc.network === network);
     if (!mine.length) continue;
     if (mine.some((e) => e.doc.lastSyncedAt)) synced.add(network);
@@ -201,7 +201,7 @@ export async function buildDashboard(tenantId: Id, days: number, wantedCurrency?
     range: { days, from, to, previousFrom, previousTo }, currency, currencies,
     totals: totals(current), previous: totals(previous),
     series: eachDay(from, to).map((date) => ({
-      date, meta: onDay(date, 'meta'), google: onDay(date, 'google'),
+      date, meta: onDay(date, 'meta'), google: onDay(date, 'google'), openai: onDay(date, 'openai'),
     })),
     networks, accounts: accountRows,
     campaigns: campaignRows, insights: findInsights(networks, campaignRows, previousSpend, format),

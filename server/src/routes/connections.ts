@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { body, param, query, validationResult } from 'express-validator';
-import { isLiveNetwork, LIVE_NETWORKS, networkName, NETWORKS, type ActivityDto, type AvailableAccountsDto, type ConnectionDto, type Health, type NetworkDto } from '@puppy/shared';
+import { connectsWithKey, isLiveNetwork, LIVE_NETWORKS, networkName, NETWORKS, type ActivityDto, type AvailableAccountsDto, type ConnectionDto, type Health, type NetworkDto } from '@puppy/shared';
 import { env, missingKeys } from '../env';
 import { queueSync } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
@@ -52,8 +52,10 @@ oauth.get('/:network/callback', async (req, res) => {
   }
   if (error || typeof code !== 'string') return back('/networks?problem=cancelled');
   const { tenantId, name } = session;
+  const exchange = providers[network].exchange;
+  if (!exchange) return back('/networks?problem=failed');
   try {
-    const grant = await providers[network].exchange(code);
+    const grant = await exchange(code);
     const existing = await Connection.findOne({ tenantId, network, externalUserId: grant.externalUserId });
     const accounts = existing ? await Account.find({ tenantId, connectionId: existing._id }) : [];
     const connection = (await Connection.findOneAndUpdate(
@@ -115,11 +117,45 @@ api.get('/connections', async (req, res) => {
 api.post('/connections/:network/start', requireOwner, async (req, res) => {
   const { network } = req.params;
   if (!isLiveNetwork(network)) return void res.status(404).json({ error: 'This network cannot be connected yet.' });
+  const authUrl = providers[network].authUrl;
+  if (!authUrl) return void res.status(400).json({ error: `${networkName(network)} is connected with a key, not a sign-in.` });
   if (missingKeys(network).length) return void res.status(409).json({ error: `${networkName(network)} sign-in is not available yet.` });
   const state = randomBytes(32).toString('base64url');
   const { tenantId, userId } = me(req);
   await OAuthState.create({ _id: state, tenantId, userId, network, expiresAt: new Date(Date.now() + 10 * 60_000) });
-  res.json({ url: providers[network].authUrl(state) });
+  res.json({ url: authUrl(state) });
+});
+
+/**
+ * Networks without a sign-in for other tools (ChatGPT Ads): the owner pastes a read-only key for one ad account.
+ * The key is checked with the network, kept encrypted, and never sent back to the browser or written to logs.
+ */
+api.post('/connections/:network/key', requireOwner, body('key').isString().trim().isLength({ min: 20, max: 400 }).matches(/^\S+$/), async (req, res) => {
+  const { network } = req.params;
+  if (!isLiveNetwork(network) || !connectsWithKey(network) || !providers[network].checkKey) return void res.status(404).json({ error: 'This network is not connected with a key.' });
+  const checkKey = providers[network].checkKey!;
+  if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'Paste the whole key, with no spaces.' });
+  const key = String(req.body.key).trim();
+  const { tenantId, name } = me(req);
+  let found;
+  try {
+    found = await checkKey(key);
+  } catch (e) {
+    if (!(e instanceof ProviderError)) throw e;
+    const status = e.kind === 'temporary' ? 503 : 400;
+    return void res.status(status).json({ error: e.kind === 'reconnect' ? `${networkName(network)} did not accept this key. Check that you copied all of it.` : e.message });
+  }
+  const connection = (await Connection.findOneAndUpdate(
+    { tenantId, network, externalUserId: found.account.externalId },
+    {
+      login: found.login, status: 'choose_accounts', tokenExpiresAt: null, available: [found.account], warnings: [],
+      sealedToken: seal(JSON.stringify({ accessToken: key }), tokenContext({ tenantId, network })), connectedAt: new Date(),
+    },
+    { upsert: true, returnDocument: 'after' },
+  )) as ConnectionDoc;
+  await logActivity(tenantId, name, `Added a ${networkName(network)} key for ${found.login}`);
+  await useAccounts(connection, [found.account.externalId], name);
+  res.status(201).json({ ok: true, account: found.account.name });
 });
 
 async function findConnection(req: Request): Promise<ConnectionDoc | null> {
@@ -189,6 +225,7 @@ api.post('/demo', requireOwner, async (req, res) => {
   }
   const ids: Id[] = [];
   for (const network of LIVE_NETWORKS) {
+    if (!DEMO_ACCOUNTS.some((d) => d.network === network)) continue;
     const connection = await Connection.findOneAndUpdate(
       { tenantId, network, externalUserId: 'demo' },
       { login: 'Sample data', status: 'connected', isDemo: true, connectedAt: new Date() }, { upsert: true, returnDocument: 'after' });

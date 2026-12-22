@@ -1,3 +1,4 @@
+import type { LiveNetwork } from './networks';
 /** Performance: the daily brief, alerts, the budget ceiling and the client's CRM. Built for any client, not one business. */
 
 export type CrmProvider = 'custom_api' | 'csv' | 'leadsquared' | 'zoho' | 'hubspot' | 'salesforce' | 'meritto' | 'freshsales' | 'pipedrive';
@@ -108,7 +109,7 @@ export const DEFAULT_PERFORMANCE: PerformanceSettings = {
 export interface AlertDto { id: string; kind: AlertKind; urgent: boolean; title: string; detail: string; day: string; at: string; dismissed: boolean }
 
 export interface BriefCampaign {
-  key: string; name: string; network: 'meta' | 'google'; running: boolean;
+  key: string; name: string; network: LiveNetwork; running: boolean;
   spend: number; leads: number; costPerLead: number | null;
   /** From the CRM, matched by campaign. Null when no CRM is connected. */
   crm: { leads: number; qualified: number; won: number; lost: number; costPerQualified: number | null; costPerWon: number | null } | null;
@@ -200,7 +201,7 @@ export interface PlanningDto {
   own: OwnRates | null;
   products: ProductDto[];
   /** Campaigns from the last 90 days, to link to products. */
-  campaigns: { id: string; name: string; network: 'meta' | 'google' }[];
+  campaigns: { id: string; name: string; network: LiveNetwork }[];
   currency: string;
 }
 
@@ -217,7 +218,7 @@ export const VERDICTS: Record<Verdict, { label: string; hint: string }> = {
 export type ReportStepId = 'intake' | keyof FunnelRates;
 export interface ReportStep { id: ReportStepId; label: string; from: number; to: number; rate: number | null; target: number | null; weakest: boolean; fix: string }
 export interface ReportCampaign {
-  key: string; name: string; network: 'meta' | 'google'; account: string; running: boolean;
+  key: string; name: string; network: LiveNetwork; account: string; running: boolean;
   spend: number; platformLeads: number; dailySpend: number;
   crm: { leads: number; connected: number; qualified: number; demoBooked: number; demoAttended: number; joined: number; fees: number };
   costPerLead: number | null; costPerQualified: number | null; costPerAdmission: number | null;
@@ -231,7 +232,7 @@ export interface ReportCampaign {
 /** One ad, judged on the deepest step with enough leads across all ads: admission, demo, or spoke to. */
 export type AdBasis = 'admission' | 'demo' | 'connected';
 export interface ReportAd {
-  key: string; name: string; campaign: string; network: 'meta' | 'google'; running: boolean;
+  key: string; name: string; campaign: string; network: LiveNetwork; running: boolean;
   spend: number; platformLeads: number;
   crm: { leads: number; connected: number; demo: number; joined: number };
   costPerLead: number | null; costPerConnected: number | null; costPerDemo: number | null; costPerAdmission: number | null;
@@ -239,7 +240,7 @@ export interface ReportAd {
   /** Why, for a plain sentence: cheap or costly against the average, leads leaking before the CRM, money spent for none, or too few to judge. */
   why: 'cheap' | 'costly' | 'leak' | 'none' | 'few';
 }
-export interface ReportAccount { id: string; name: string; network: 'meta' | 'google'; spend: number; platformLeads: number; costPerLead: number | null; leads: number; qualified: number; joined: number; costPerAdmission: number | null }
+export interface ReportAccount { id: string; name: string; network: LiveNetwork; spend: number; platformLeads: number; costPerLead: number | null; leads: number; qualified: number; joined: number; costPerAdmission: number | null }
 export type IssueOwner = 'Founder' | 'Performance marketer' | 'Sales manager' | 'Counselors' | 'Engineering';
 export interface ReportIssue {
   key: string; title: string; detail: string; action: string;

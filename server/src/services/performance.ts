@@ -1,3 +1,4 @@
+import type { LiveNetwork } from '@puppy/shared';
 import {
   DEFAULT_PERFORMANCE, guessStep, reached,
   type AlertDto, type AlertKind, type BriefCampaign, type BriefDto, type BriefTotals, type PerformanceSettings,
@@ -41,7 +42,7 @@ export async function buildBrief(tenantId: Id, now = new Date()): Promise<BriefD
   const settings = settingsOf(tenant);
   const { day, today, from, monthStart } = windowFor(tenant?.timezone ?? 'Asia/Kolkata', now);
   const ids = accounts.map((a) => a._id);
-  const network = new Map(accounts.map((a) => [String(a._id), a.network as 'meta' | 'google']));
+  const network = new Map(accounts.map((a) => [String(a._id), a.network as LiveNetwork]));
 
   const [byDay, byCampaign] = await Promise.all([
     Metric.aggregate<{ _id: string; s: number; r: number }>([

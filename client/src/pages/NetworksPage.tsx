@@ -1,5 +1,5 @@
-import { CATEGORY_LABELS, INDIA_LABELS, networkName, REGION_LABELS, type Category, type ConnectionDto, type NetworkDto, type Region } from '@puppy/shared';
-import { ArrowRight, ArrowUpRight, Plus, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { CATEGORY_LABELS, connectsWithKey, INDIA_LABELS, networkName, REGION_LABELS, type Category, type ConnectionDto, type NetworkDto, type Region } from '@puppy/shared';
+import { ArrowRight, ArrowUpRight, KeyRound, Plus, RefreshCw, Search, ShieldCheck } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button, Modal } from 'react-bootstrap';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -27,6 +27,7 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState('');
   const [error, setError] = useState('');
+  const [key, setKey] = useState('');
 
   const links = connections.data ?? [];
   usePolling(links.some((c) => c.accounts.some((a) => a.syncState === 'queued' || a.syncState === 'syncing')), connections.reload);
@@ -59,6 +60,16 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
     setBusy(true);
     setError('');
     try { await run(); setRemoving(null); await connections.reload(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  const addKey = async (id: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      await http.post(`/connections/${id}/key`, { key: key.trim() });
+      setKey('');
+      setPicked(null);
+      await connections.reload();
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
   const problem = PROBLEMS[params.get('problem') ?? ''];
   const reset = () => { setText(''); setRegion('all'); setCategory('all'); setIndiaOnly(false); };
@@ -127,7 +138,7 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
           {live.map((n) => {
             const mine = links.filter((c) => c.network === n.id && !c.isDemo).length;
             return (
-              <button key={n.id} className="live-card" disabled={busy} onClick={() => { setError(''); if (owner && n.configured) void connect(n.id); else setPicked(n); }}>
+              <button key={n.id} className="live-card" disabled={busy} onClick={() => { setError(''); setKey(''); if (owner && n.configured && !connectsWithKey(n.id)) void connect(n.id); else setPicked(n); }}>
                 <Logo id={n.id} name={n.name} size={60} />
                 <span className="live-text"><strong>{n.name}</strong><span>{n.blurb}</span></span>
                 <span className="live-cta">{opening === n.id ? `Opening ${n.name.split(' ')[0]}…` : mine ? <><Plus size={17} /> Add another login</> : <>Connect {n.name.split(' ')[0]} <ArrowRight size={17} /></>}</span>
@@ -135,7 +146,7 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
             );
           })}
         </div>}
-        {live.length > 0 && <p className="safe"><ShieldCheck size={19} aria-hidden /><span>You sign in with your email and password on Meta’s or Google’s own page. Puppy never sees your password and cannot change your ads. Google’s page says “manage” because it has only one ads permission.</span></p>}
+        {live.length > 0 && <p className="safe"><ShieldCheck size={19} aria-hidden /><span>For Meta and Google you sign in on their own page, so Puppy never sees your password. For ChatGPT Ads you paste a read-only key. Puppy cannot change your ads either way. Google’s page says “manage” because it has only one ads permission.</span></p>}
 
         {later.length > 0 && <>
           <h3 className="sub-title">Not connectable yet</h3>
@@ -165,7 +176,19 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
                 <p className="mt-2 mb-0">Add {picked.missingKeys.map((k, i) => <span key={k}>{i > 0 && ', '}<code>{k}</code></span>)} to the <code>.env</code> file and restart. Steps are in <code>docs/CONNECT-ACCOUNTS.md</code>.</p>
               </details>}
             </>}
-            {picked.status === 'live' && picked.configured && <p className="mb-0">Ask the workspace owner to connect this.</p>}
+            {picked.status === 'live' && picked.configured && connectsWithKey(picked.id) && owner && <form className="key-form" onSubmit={(e) => { e.preventDefault(); void addKey(picked.id); }}>
+              <p>{picked.name} connects with a read-only key instead of a sign-in. It takes two minutes:</p>
+              <ol>
+                <li>Open <a href="https://ads.openai.com/settings" target="_blank" rel="noreferrer">ChatGPT Ads Manager settings <ArrowUpRight size={14} /></a>.</li>
+                <li>Create a new API key. Pick <b>read-only</b> if asked.</li>
+                <li>Copy the key and paste it below.</li>
+              </ol>
+              <label className="form-label" htmlFor="ads-key">API key</label>
+              <input id="ads-key" className="form-control" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} placeholder="Paste the key here" />
+              <p className="muted small mt-2 mb-0"><ShieldCheck size={14} aria-hidden /> Puppy stores the key locked and never shows it again. One key covers one ad account; add another key for each extra account.</p>
+              <Button type="submit" className="mt-3" disabled={busy || key.trim().length < 20}><KeyRound size={16} /> {busy ? 'Checking the key…' : `Connect ${picked.name}`}</Button>
+            </form>}
+            {picked.status === 'live' && picked.configured && !(connectsWithKey(picked.id) && owner) && <p className="mb-0">Ask the workspace owner to connect this.</p>}
             {error && <div className="alert alert-danger mt-3 mb-0" role="alert">{error}</div>}
           </Modal.Body>
           <Modal.Footer>
@@ -179,7 +202,9 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
           <Modal.Header closeButton><Modal.Title id="rm-title">Disconnect {networkName(removing.network)}?</Modal.Title></Modal.Header>
           <Modal.Body>
             <p>This deletes Puppy’s access key and the stored numbers for {removing.accounts.length === 1 ? 'this account' : `these ${removing.accounts.length} accounts`}. Your ads keep running.</p>
-            <p className="mb-0 muted">Puppy will still be listed under connected apps in your {removing.network === 'meta' ? 'Facebook' : 'Google'} settings. Remove it there too if no other tool of yours uses the same app.</p>
+            <p className="mb-0 muted">{connectsWithKey(removing.network)
+              ? 'The key still exists in ChatGPT Ads Manager. Delete it there too under Settings, API keys.'
+              : `Puppy will still be listed under connected apps in your ${removing.network === 'meta' ? 'Facebook' : 'Google'} settings. Remove it there too if no other tool of yours uses the same app.`}</p>
             {error && <div className="alert alert-danger mt-3 mb-0" role="alert">{error}</div>}
           </Modal.Body>
           <Modal.Footer>

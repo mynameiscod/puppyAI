@@ -24,7 +24,7 @@
   --pine: var(--puppy-primary); --pine-deep: var(--puppy-primary); --sun: var(--puppy-accent); --link: var(--puppy-link);
   --good-bg: var(--puppy-success-bg); --good: var(--puppy-success-text); --warn-bg: var(--puppy-warning-bg); --warn: var(--puppy-warning-text);
   --bad: var(--puppy-error-text); --bad-bg: var(--puppy-error-bg); --quiet-bg: var(--puppy-disabled-bg);
-  --net-meta: #257de0; --net-google: #f47230; --win: var(--puppy-chart-5); --rest: #b8c4be;
+  --net-meta: #257de0; --net-google: #f47230; --net-openai: #10a37f; --win: var(--puppy-chart-5); --rest: #b8c4be;
 
   --bs-body-bg: var(--bg); --bs-body-color: var(--ink); --bs-primary: #103D32; --bs-primary-rgb: 16, 61, 50;
   --bs-border-color: var(--line); --bs-body-font-family: var(--puppy-font); --bs-body-font-size: 0.875rem; --bs-body-line-height: 1.5715;
@@ -41,7 +41,7 @@
   --puppy-warning-bg: #46330C; --puppy-warning-text: #FFD68A; --puppy-info-bg: #172B4D; --puppy-info-text: #A9C7FF;
   --puppy-ai-bg: #3D2F0E; --puppy-ai-text: #FFD68A; --puppy-destructive: #B3261E; --puppy-destructive-hover: #C9372C;
   --puppy-chart-5: #36A88C;
-  --row-hover: #1A2824; --net-meta: #338ced; --net-google: #e76624; --rest: #5b6d66;
+  --row-hover: #1A2824; --net-meta: #338ced; --net-google: #e76624; --net-openai: #19c37d; --rest: #5b6d66;
   --bs-body-bg: var(--bg); --bs-body-color: var(--ink); --bs-border-color: var(--line); --bs-heading-color: var(--puppy-heading);
   --bs-link-color-rgb: 143, 211, 190; --bs-link-hover-color-rgb: 184, 230, 215; --bs-primary-rgb: 143, 211, 190;
 }

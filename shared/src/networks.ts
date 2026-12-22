@@ -49,7 +49,7 @@ const rows: Row[] = [
   ['google', 'Google Ads', 'Search, YouTube, Display, Demand Gen and Performance Max', 'search', 'global', 'strong', 'ads.google.com', 'live'],
   ['linkedin', 'LinkedIn Ads', 'Reach professionals by role, company and industry', 'social', 'global', 'strong', 'business.linkedin.com', 'next'],
   ['microsoft', 'Microsoft Advertising', 'Bing search and Microsoft audience placements', 'search', 'global', 'available', 'about.ads.microsoft.com', 'next'],
-  ['openai', 'ChatGPT Ads', 'Ads inside ChatGPT, where the programme is open', 'ai', 'global', 'limited', 'openai.com', 'next'],
+  ['openai', 'ChatGPT Ads', 'Ads inside ChatGPT answers', 'ai', 'global', 'available', 'ads.openai.com', 'live'],
   ['amazon', 'Amazon Ads', 'Sponsored products, display and streaming video', 'commerce', 'global', 'strong', 'advertising.amazon.com'],
   ['x', 'X Ads', 'Promoted posts and trends on X', 'social', 'global', 'available', 'ads.x.com'],
   ['snapchat', 'Snapchat Ads', 'Snap, Story and AR lens ads for younger audiences', 'social', 'global', 'strong', 'forbusiness.snapchat.com'],
@@ -127,7 +127,10 @@ export const NETWORKS: Network[] = rows.map(([id, name, blurb, category, region,
   id, name, blurb, category, region, india, status, site: `https://${site}`,
 }));
 
-export const LIVE_NETWORKS = ['meta', 'google'] as const;
+export const LIVE_NETWORKS = ['meta', 'google', 'openai'] as const;
 export type LiveNetwork = (typeof LIVE_NETWORKS)[number];
+/** Networks connected by pasting a read-only key from the network, not by signing in. */
+export const KEY_NETWORKS: readonly LiveNetwork[] = ['openai'];
+export const connectsWithKey = (id: string) => KEY_NETWORKS.includes(id as LiveNetwork);
 export const isLiveNetwork = (v: unknown): v is LiveNetwork => LIVE_NETWORKS.includes(v as LiveNetwork);
 export const networkName = (id: string) => NETWORKS.find((n) => n.id === id)?.name ?? id;

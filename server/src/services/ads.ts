@@ -3,7 +3,7 @@ import { AdMetric, Creative, type Id } from '../models';
 import { addDays, todayIn } from './dates';
 import { isRunning, money, pickAccounts, ratio, RESULT_LABEL } from './dashboard';
 
-const GROUP_LABEL: Record<LiveNetwork, string> = { meta: 'Ad sets', google: 'Ad groups' };
+const GROUP_LABEL: Record<LiveNetwork, string> = { meta: 'Ad sets', google: 'Ad groups', openai: 'Ad groups' };
 
 interface Sum { spend: number; impressions: number; clicks: number; results: number }
 const numbers = (s: Sum) => ({

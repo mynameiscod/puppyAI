@@ -1,3 +1,4 @@
+import type { LiveNetwork } from '@puppy/shared';
 import {
   DEFAULT_PLANNING, ESTIMATE_RATES, MIN_OWN_LEADS, RATE_STEPS, affordablePerAdmission, guessStep, reached,
   type FunnelRates, type OwnRates, type RateSource, type PlanningDto, type PlanningSettings, type ProductDto,
@@ -68,7 +69,7 @@ export function toProductDto(p: { _id: unknown; name: string; fee: number; deliv
 export async function buildPlanning(tenantId: Id, now = new Date()): Promise<PlanningDto> {
   const { tenant, accounts, currency } = await pickAccounts(tenantId);
   const settings = planningOf(tenant);
-  const network = new Map(accounts.map((a) => [String(a._id), a.network as 'meta' | 'google']));
+  const network = new Map(accounts.map((a) => [String(a._id), a.network as LiveNetwork]));
   const day = addDays(todayIn(tenant?.timezone ?? 'Asia/Kolkata', now), -1);
   const [own, products, campaigns] = await Promise.all([
     ownRates(tenantId, settings, now),

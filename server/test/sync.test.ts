@@ -92,7 +92,7 @@ test('zero denominators are null, and an unconnected network is null, not zero',
   const d = await buildDashboard(tenantId, 7);
   expect(d.totals).toMatchObject({ ctr: null, cpc: null });
   expect(d.networks[0]!.costPerResult).toBeNull();
-  expect(d.series.at(-1)).toEqual({ date: day(1), meta: { spend: 100, impressions: 0, clicks: 0, results: 0 }, google: null });
+  expect(d.series.at(-1)).toEqual({ date: day(1), meta: { spend: 100, impressions: 0, clicks: 0, results: 0 }, google: null, openai: null });
 });
 
 test('flags ads that stopped, but not when the data is simply old', async () => {

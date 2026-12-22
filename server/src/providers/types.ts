@@ -23,8 +23,11 @@ export interface AdsData { rows: AdDailyRow[]; creatives: CreativeInfo[] }
 
 /** Deliberately has no method that writes. Creating or changing ads needs a separate, approved connector. */
 export interface AdProvider {
-  authUrl(state: string): string;
-  exchange(code: string): Promise<Grant>;
+  /** Sign-in networks (Meta, Google). */
+  authUrl?(state: string): string;
+  exchange?(code: string): Promise<Grant>;
+  /** Key networks (ChatGPT Ads): the advertiser pastes a read-only key for one ad account. */
+  checkKey?(key: string): Promise<{ account: DiscoveredAccount; login: string }>;
   listAccounts(tokens: Tokens): Promise<{ accounts: DiscoveredAccount[]; warnings: string[] }>;
   fetchDaily(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string): Promise<DailyRow[]>;
   /** Ad sets (Google: ad groups) and ads, day by day, with what each ad looks like. `have` lists creatives already saved, which need no new read. */

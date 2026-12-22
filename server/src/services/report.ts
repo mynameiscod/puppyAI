@@ -1,3 +1,4 @@
+import type { LiveNetwork } from '@puppy/shared';
 import {
   RATE_STEPS, reached, guessStep,
   type AdBasis, type FunnelRates, type FunnelStep, type ReportAd, type IssueOwner, type ReportAccount, type ReportCampaign, type ReportDto, type ReportIssue, type ReportStep, type ReportStepId, type Verdict,
@@ -95,7 +96,7 @@ function judgeAds(
     } else if (n === 0 && average && spend >= average * 2) { verdict = 'cut'; why = 'none'; reason = `${f(spend)} spent and no ${many}.`; }
     else reason = n ? `Only ${n} ${n === 1 ? one : many} so far: too few to judge.` : `No ${many} yet: too few leads to judge.`;
     return {
-      key, name: (a.name || 'Unnamed ad').trim(), campaign: (a.campaign ?? '').trim(), network: account.network as 'meta' | 'google',
+      key, name: (a.name || 'Unnamed ad').trim(), campaign: (a.campaign ?? '').trim(), network: account.network as LiveNetwork,
       running: !!w && w.s > 0 && isRunning(w.status), spend, platformLeads: a.r, crm: { ...c },
       costPerLead: ratio(spend, a.r), costPerConnected: ratio(spend, c.connected), costPerDemo: ratio(spend, c.demo), costPerAdmission: ratio(spend, c.joined),
       verdict, reason, why,
@@ -253,7 +254,7 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
     else suggestion = crm ? 'Puppy judges again every day as leads get older.' : 'Connect your CRM under Performance settings.';
 
     return {
-      key, name: c.name || 'Unnamed campaign', network: account.network as 'meta' | 'google', account: account.name ?? '', running,
+      key, name: c.name || 'Unnamed campaign', network: account.network as LiveNetwork, account: account.name ?? '', running,
       spend, platformLeads, dailySpend,
       crm: { leads: k.leads, connected: k.connected, qualified: k.qualified, demoBooked: k.demoBooked, demoAttended: k.demoAttended, joined: k.joined, fees: k.fees },
       costPerLead: ratio(spend, platformLeads), costPerQualified: cpq, costPerAdmission: cpa,
@@ -273,7 +274,7 @@ export async function buildReport(tenantId: Id, now = new Date()): Promise<Repor
     const mine = campaigns.filter((c) => c.key.startsWith(`${a._id}:`));
     const s = mine.reduce((t, c) => t + c.spend, 0), pl = mine.reduce((t, c) => t + c.platformLeads, 0), joined = mine.reduce((t, c) => t + c.crm.joined, 0);
     return {
-      id: String(a._id), name: a.name ?? '', network: a.network as 'meta' | 'google', spend: s, platformLeads: pl, costPerLead: ratio(s, pl),
+      id: String(a._id), name: a.name ?? '', network: a.network as LiveNetwork, spend: s, platformLeads: pl, costPerLead: ratio(s, pl),
       leads: mine.reduce((t, c) => t + c.crm.leads, 0), qualified: mine.reduce((t, c) => t + c.crm.qualified, 0), joined, costPerAdmission: ratio(s, joined),
     };
   }).filter((a) => a.spend > 0);

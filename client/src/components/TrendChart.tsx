@@ -31,7 +31,7 @@ const margin = { top: 10, right: 8, bottom: 0, left: 0 };
 export function TrendChart({ series, networks, currency }: { series: DayPoint[]; networks: NetworkRow[]; currency: string }) {
   const [table, setTable] = useState(false);
   const [metric, setMetric] = useState<MetricId>('results');
-  const shown = (['meta', 'google'] as const).filter((n) => series.some((p) => p[n] !== null));
+  const shown = (['meta', 'google', 'openai'] as const).filter((n) => series.some((p) => p[n] !== null));
   const resultWord = networks.length === 1 ? networks[0]!.resultsLabel : 'Results';
   const labels: Record<MetricId, string> = {
     results: resultWord, cost: `Cost per ${networks.length === 1 ? resultWord.toLowerCase().replace(/s$/, '') : 'result'}`, clicks: 'Clicks', impressions: 'Views', ctr: 'Click rate',
@@ -39,7 +39,7 @@ export function TrendChart({ series, networks, currency }: { series: DayPoint[];
   const full = (v: number | null) => (v === null ? 'n/a' : metric === 'cost' ? money(v, currency) : metric === 'ctr' ? percent(v) : count(v));
   const short = (v: number) => (metric === 'cost' ? compactMoney(v, currency) : metric === 'ctr' ? `${(v * 100).toFixed(1)}%` : compactCount(v));
   const value = (s: DaySums | null) => (s ? VALUE[metric](s) : null);
-  const spend = (p: DayPoint) => money((p.meta?.spend ?? 0) + (p.google?.spend ?? 0), currency);
+  const spend = (p: DayPoint) => money((p.meta?.spend ?? 0) + (p.google?.spend ?? 0) + (p.openai?.spend ?? 0), currency);
 
   return (
     <section className="panel trend" aria-labelledby="trend-title">

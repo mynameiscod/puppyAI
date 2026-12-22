@@ -32,7 +32,7 @@ const availableSchema = new Schema({
 
 const connectionSchema = new Schema({
   tenantId,
-  network: { type: String, enum: ['meta', 'google'], required: true },
+  network: { type: String, enum: ['meta', 'google', 'openai'], required: true },
   externalUserId: { type: String, required: true },
   login: { type: String, default: '' },
   status: { type: String, enum: ['choose_accounts', 'connected', 'needs_reconnect'], required: true },
@@ -48,7 +48,7 @@ connectionSchema.index({ tenantId: 1, network: 1, externalUserId: 1 }, { unique:
 const accountSchema = new Schema({
   tenantId,
   connectionId: { type: Schema.Types.ObjectId, required: true, index: true },
-  network: { type: String, enum: ['meta', 'google'], required: true },
+  network: { type: String, enum: ['meta', 'google', 'openai'], required: true },
   externalId: { type: String, required: true },
   managerId: { type: String, default: null },
   name: { type: String, required: true },

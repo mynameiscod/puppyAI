@@ -30,6 +30,8 @@ if (env.production && !/^https:\/\/|^http:\/\/localhost(:|$)/.test(env.appUrl)) 
 const KEYS: Record<LiveNetwork, string[]> = {
   meta: ['META_APP_ID', 'META_APP_SECRET'],
   google: ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_ADS_DEVELOPER_TOKEN'],
+  // Each advertiser brings its own key, so Puppy needs none.
+  openai: [],
 };
 export const missingKeys = (network: LiveNetwork) => KEYS[network].filter((k) => !env.key(k));
 export const redirectUri = (network: LiveNetwork) => `${env.appUrl}/api/oauth/${network}/callback`;

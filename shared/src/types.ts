@@ -7,11 +7,11 @@ export interface SessionUser { id: string; name: string; email: string; role: Ro
   /** Runs this Puppy installation. Not the same as owning a workspace. */
   platformAdmin: boolean }
 
-export type SetupGroup = LiveNetwork | 'email' | 'research' | 'ai';
+export type SetupGroup = 'meta' | 'google' | 'email' | 'research' | 'ai';
 export interface SetupDto {
   /** Secrets are never sent back: `true` only says that one is saved. */
   groups: Record<SetupGroup, { ready: boolean; saved: Record<string, string | true> }>;
-  redirect: Record<LiveNetwork, string>;
+  redirect: Record<'meta' | 'google', string>;
   appUrl: string;
 }
 
@@ -48,7 +48,7 @@ export interface Totals {
 }
 export interface DaySums { spend: number; impressions: number; clicks: number; results: number }
 /** null when the network has not been read yet, which is different from a day without ads. */
-export interface DayPoint { date: string; meta: DaySums | null; google: DaySums | null }
+export interface DayPoint { date: string; meta: DaySums | null; google: DaySums | null; openai: DaySums | null }
 export interface NetworkRow extends Totals {
   network: LiveNetwork; accounts: number;
   /** As counted by the network itself. Never added together across networks. */
