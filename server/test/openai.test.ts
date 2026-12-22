@@ -88,7 +88,9 @@ test('each ad is placed under its ad group and campaign, read top down, with its
     if (url.includes('/campaigns')) return list([{ id: 'cmpn_1', name: 'Java Dec', status: 'active' }, { id: 'cmpn_2', name: 'Empty', status: 'paused' }]);
     if (url.includes('/ad_groups') && url.includes('campaign_id=cmpn_1')) return list([{ id: 'adgrp_1', name: 'Telugu', status: 'active' }]);
     if (url.includes('/ad_groups')) return list([]);
-    if (url.includes('/ads?') && url.includes('ad_group_id=adgrp_1')) return list([{ id: 'ad_1', name: 'Java with AI', status: 'active', creative: { title: 'Become a developer', body: 'Learn Java with AI in Telugu', target_url: 'https://x.test', image_url: 'https://files.openai.com/ad.png' } }]);
+    // The list leaves the picture link empty; the single ad fills it in.
+    if (url.includes('/ads?') && url.includes('ad_group_id=adgrp_1')) return list([{ id: 'ad_1', name: 'Java with AI', status: 'active', creative: { title: 'Become a developer', body: 'Learn Java with AI in Telugu', file_id: 'file_9', image_url: null } }]);
+    if (url.endsWith('/v1/ads/ad_1')) return new Response(JSON.stringify({ id: 'ad_1', name: 'Java with AI', status: 'active', creative: { title: 'Become a developer', body: 'Learn Java with AI in Telugu', file_id: 'file_9', image_url: 'https://files.openai.com/ad.png' } }));
     throw new Error(`Unexpected request: ${url}`);
   });
   const { rows, creatives } = await openai.fetchAds({ accessToken: KEY } as any, {} as any, '2026-12-10', '2026-12-10');

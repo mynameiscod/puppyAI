@@ -118,6 +118,13 @@ export const openai: AdProvider = {
         if (!adOf.has(String(a.id))) { adOf.set(String(a.id), a); groupOf.set(String(a.id), gid); }
       }
     }
+    // The ad list may leave picture links empty; a single ad comes back with its links filled in.
+    const pictureOf = (a: any) => a?.creative?.image_url || a?.creative?.images?.find((i: any) => i?.image_url)?.image_url || null;
+    const shown = new Set(rows.map((r) => String(r.ad_id ?? '')));
+    for (const [id, a] of adOf) {
+      if (!shown.has(id) || pictureOf(a)) continue;
+      try { adOf.set(id, await get(`/ads/${encodeURIComponent(id)}`, [], accessToken)); } catch { /* keep the words without a picture */ }
+    }
     const campaignById = new Map(campaigns.map((c) => [String(c.id), c]));
     const creatives = new Map<string, CreativeInfo>();
     const out = rows.filter((r) => r.ad_id && day(r)).map((r): AdDailyRow => {
@@ -128,7 +135,7 @@ export const openai: AdProvider = {
       const name = String(r.ad_name || ad.name || `Ad ${id}`);
       const creative = ad.creative ?? {};
       // The picture link is OpenAI's own and may expire; sync copies the picture once.
-      const picture = creative.image_url || creative.images?.find((i: any) => i?.image_url)?.image_url || null;
+      const picture = pictureOf(ad);
       creatives.set(id, { creativeId: `ad-${id}`, kind: picture ? 'image' : 'text', title: String(creative.title ?? name), body: String(creative.body ?? ''), cta: '', imageUrl: picture ? String(picture) : null });
       return {
         campaignId: String(campaign.id ?? r.campaign_id ?? ''), campaignName: String(campaign.name ?? r.campaign_name ?? ''),

@@ -101,7 +101,11 @@ export async function downloadPicture(link: string): Promise<{ data: Buffer; typ
   let url = link;
   for (let hop = 0; hop < 4; hop++) {
     const u = new URL(url);
-    if (u.protocol !== 'https:' || !PICTURE_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`))) return null;
+    if (u.protocol !== 'https:' || !PICTURE_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`))) {
+      // Only the host name is logged: the rest of a picture link can carry a signed token.
+      console.warn(`[pictures] not on the allowed list: ${u.protocol}//${u.hostname}`);
+      return null;
+    }
     const res = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(20_000) });
     if (res.status >= 300 && res.status < 400) {
       const next = res.headers.get('location');
