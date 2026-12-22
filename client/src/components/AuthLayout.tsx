@@ -6,19 +6,27 @@ import { Link } from 'react-router-dom';
 import { errorText } from '../lib/api';
 import { Logo, Puppy } from './Logo';
 
-const WALL = ['meta', 'google', 'linkedin', 'flipkart', 'snapchat', 'amazon', 'sharechat', 'x', 'jiohotstar', 'spotify', 'reddit', 'openai', 'zomato', 'pinterest', 'phonepe', 'quora', 'microsoft', 'telegram', 'swiggy', 'taboola']
+const LIVE = ['meta', 'google'].map((id) => NETWORKS.find((n) => n.id === id)!);
+const WALL = ['linkedin', 'flipkart', 'snapchat', 'amazon', 'sharechat', 'x', 'jiohotstar', 'spotify', 'reddit', 'openai', 'zomato', 'pinterest', 'phonepe', 'quora', 'microsoft', 'telegram', 'swiggy', 'taboola']
   .map((id) => NETWORKS.find((n) => n.id === id)!);
 
 export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <div className="signin">
       <section className="signin-art">
-        <div className="brand"><Puppy size={40} /><span>Puppy Ads <b>AI</b></span></div>
+        <div className="brand"><Puppy size={32} /><span>Puppy Ads <b>AI</b></span></div>
         <div>
           <h1>Every ad account you run, on one page.</h1>
-          <p>Connect Meta and Google today. {NETWORKS.length} networks from India and around the world are mapped out for what comes next.</p>
+          <p>See what you spend, what it brings back, and where to put money next. Puppy only reads your ad accounts; it never changes them.</p>
+          <div className="works">
+            <span>Works with</span>
+            <ul>{LIVE.map((n) => <li key={n.id}><Logo id={n.id} name={n.name} size={32} />{n.name}</li>)}</ul>
+          </div>
         </div>
-        <div className="wall" aria-hidden>{WALL.map((n) => <Logo key={n.id} id={n.id} name={n.name} size={52} />)}</div>
+        <div className="soon">
+          <span>Coming later</span>
+          <div className="wall" aria-label={`${NETWORKS.length - LIVE.length} more networks are planned`}>{WALL.map((n) => <Logo key={n.id} id={n.id} name={n.name} size={32} />)}</div>
+        </div>
       </section>
       <section className="signin-form"><div>{children}<p className="fine"><Link to="/privacy">Privacy policy</Link><Link to="/terms">Terms of service</Link></p></div></section>
     </div>
