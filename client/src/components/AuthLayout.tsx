@@ -4,10 +4,10 @@ import { Form } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
 import { errorText } from '../lib/api';
 import { ProductShowcase } from './AuthShowcase';
-import { Puppy } from './Logo';
+import { BrandLockup } from './Logo';
 
-function Brand() {
-  return <div className="auth-brand"><Puppy size={40} /><span><b>Puppy Ads AI</b><small>By CodeBegun</small></span></div>;
+function Brand({ tone = 'auto' }: { tone?: 'auto' | 'light' }) {
+  return <div className="auth-brand"><BrandLockup size={44} tone={tone} /></div>;
 }
 
 /** Sign in, sign up and account recovery share this full-screen frame: forest showcase on the left, the form on the right. */
@@ -15,7 +15,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   return (
     <div className="auth">
       <div className="auth-left">
-        <Brand />
+        <Brand tone="light" />
         <ProductShowcase />
       </div>
       <main className="auth-side">

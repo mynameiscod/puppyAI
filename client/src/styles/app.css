@@ -833,3 +833,11 @@ div.legend > span > i { margin: 0; width: 10px; height: 10px; border-radius: 3px
   .preview-bar { grid-column: 1 / -1; grid-row: 2; }
 }
 .auth-left > .auth-brand { width: 100%; max-width: 680px; margin: 0 auto; }
+
+/* Brand lockup: app icon + wordmark image */
+.lockup { display: inline-flex; align-items: center; gap: 10px; }
+.lockup img { display: block; height: auto; }
+.puppy-icon { border-radius: 22%; }
+.lockup-auto .wm-light { display: none; }
+[data-bs-theme='dark'] .lockup-auto .wm-light { display: block; }
+[data-bs-theme='dark'] .lockup-auto .wm-dark { display: none; }

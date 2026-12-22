@@ -37,5 +37,19 @@ export function Logo({ id, name, size = 44 }: { id: string; name: string; size?:
 }
 
 export function Puppy({ size = 34 }: { size?: number }) {
-  return <img src="/favicon.svg" width={size} height={size} alt="" />;
+  return <img className="puppy-icon" src="/brand/icon-64.png" srcSet="/brand/icon-64.png 1x, /brand/icon-192.png 3x" width={size} height={size} alt="" />;
+}
+
+/** The Puppy Ads AI logo: the app icon with the "Puppy Ads AI by CodeBegun" wordmark.
+ * tone "auto" follows the light or dark theme; "light" is for forest-green backgrounds. */
+export function BrandLockup({ size = 36, tone = 'auto' }: { size?: number; tone?: 'auto' | 'light' }) {
+  const h = Math.round(size * 0.82);
+  const w = Math.round(h * 612 / 144);
+  return (
+    <span className={`lockup lockup-${tone}`} role="img" aria-label="Puppy Ads AI by CodeBegun">
+      <Puppy size={size} />
+      {tone === 'auto' && <img className="wm-dark" src="/brand/wordmark.png" width={w} height={h} alt="" />}
+      <img className="wm-light" src="/brand/wordmark-light.png" width={w} height={h} alt="" />
+    </span>
+  );
 }

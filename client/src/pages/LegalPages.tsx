@@ -1,7 +1,7 @@
 import { COMPANY } from '@puppy/shared';
 import { useEffect, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Puppy } from '../components/Logo';
+import { BrandLockup } from '../components/Logo';
 
 const company = COMPANY.legalName || '[business name]';
 const Email = () => (COMPANY.email ? <a href={`mailto:${COMPANY.email}`}>{COMPANY.email}</a> : <>[contact email]</>);
@@ -13,7 +13,7 @@ function Legal({ title, children }: { title: string; children: ReactNode }) {
   }, [hash, title]);
   return (
     <div className="legal">
-      <header><Link className="brand" to="/"><Puppy /><span>Puppy Ads AI</span></Link><nav><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></nav></header>
+      <header><Link className="brand" to="/"><BrandLockup tone="light" /></Link><nav><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link></nav></header>
       <main>
         {!COMPANY.effectiveDate && <div className="alert alert-warning"><b>Draft.</b> This page is not in force yet. It is waiting for a legal review.</div>}
         <h1>{title}</h1>

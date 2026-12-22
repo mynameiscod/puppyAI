@@ -3,7 +3,7 @@ import { Gauge, History, Images, LayoutDashboard, LogOut, Moon, Plug, Settings, 
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { errorText, http } from '../lib/api';
-import { Puppy } from './Logo';
+import { BrandLockup } from './Logo';
 
 /** On a phone the bottom bar holds six; these move up beside the theme button. */
 const TOP_ON_PHONE = ['/activity', '/setup'];
@@ -45,7 +45,7 @@ export function Shell({ user, onSignOut, children }: { user: SessionUser; onSign
     <div className="shell">
       <a className="skip" href="#main">Skip to content</a>
       <aside className="side">
-        <div className="brand"><Puppy /><span>Puppy Ads <b>AI</b></span></div>
+        <div className="brand"><BrandLockup /></div>
         <nav aria-label="Main">
           {[...LINKS, ...(user.platformAdmin ? [{ to: '/setup', label: 'Setup', icon: Settings }] : [])].map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} end={to === '/'} className={`side-link${TOP_ON_PHONE.includes(to) ? ' wide-only' : ''}`}><Icon size={19} aria-hidden /><span>{label}</span></NavLink>
