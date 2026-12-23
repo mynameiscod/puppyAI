@@ -58,7 +58,8 @@ function Speed({ l, owner }: { l: LeaksDto; owner: boolean }) {
     <section className="panel" aria-label="Speed to first call">
       <h2 className="h-icon"><Clock size={18} aria-hidden /> How fast leads are called</h2>
       <p>In the last 30 days the first call came after <b>{waitText(s.median)}</b> for a typical lead, and <b>{pctText(s.under5)}</b> of leads were called within 5 minutes.</p>
-      {fast.leads >= 10 && slowLeads >= 10 && fastRate !== null && slowRate !== null && (
+      {/* Only with enough leads on both sides: a handful of fast calls says nothing. */}
+      {fast.leads >= 30 && slowLeads >= 30 && fast.joined + slowJoined >= 10 && fastRate !== null && slowRate !== null && (
         <p>Leads called within 5 minutes took a seat <b>{fastRate}%</b> of the time, against <b>{slowRate}%</b> for leads called later.</p>
       )}
       <div className="scroll">
