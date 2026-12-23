@@ -12,7 +12,7 @@ export class CrmError extends Error {}
 export const CRM_DAYS = 90;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_ROWS = 50_000;
-export const EMPTY_MAPPING: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', counselor: '', firstCall: '', lostReason: '' };
+export const EMPTY_MAPPING: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', source: '', counselor: '', firstCall: '', lostReason: '' };
 
 /** Campaign names match whatever the spaces or capitals. */
 export const campaignKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -110,6 +110,7 @@ export function toRows(records: Record<string, unknown>[], mapping: CrmMapping):
       id: clip(f[mapping.id], 100), created: clip(f[mapping.created], 40), campaign: clip(f[mapping.campaign], 200),
       campaignId: clip(f[mapping.campaignId], 40), adId: clip(f[mapping.adId], 40), stage: clip(f[mapping.stage], 80),
       fee: mapping.fee ? clip(f[mapping.fee], 40) : '',
+      source: mapping.source ? clip(f[mapping.source], 80) : '',
       counselor: mapping.counselor ? clip(f[mapping.counselor], 60) : '',
       firstCall: mapping.firstCall ? clip(f[mapping.firstCall], 40) : '',
       lostReason: mapping.lostReason ? clip(f[mapping.lostReason], 80) : '',
@@ -164,7 +165,7 @@ export async function saveRows(tenantId: Id, rows: CrmRow[], now = new Date()): 
         filter: { tenantId, externalId: r.id },
         update: { $set: {
           created: r.created, campaign: r.campaign, campaignKey: campaignKey(r.campaign), campaignId: r.campaignId, adId: r.adId, stage: r.stage, fee: toAmount(r.fee ?? ''),
-          createdAt: r.createdTime, firstCallAt: toTime(r.firstCall ?? ''), counselor: (r.counselor ?? '').trim().slice(0, 60), lostReason: (r.lostReason ?? '').trim().slice(0, 80), syncedAt: now,
+          createdAt: r.createdTime, firstCallAt: toTime(r.firstCall ?? ''), source: (r.source ?? '').trim().slice(0, 80), counselor: (r.counselor ?? '').trim().slice(0, 60), lostReason: (r.lostReason ?? '').trim().slice(0, 80), syncedAt: now,
         } },
         upsert: true,
       },

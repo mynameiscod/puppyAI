@@ -56,7 +56,7 @@ export async function buildLeaks(tenantId: Id, now = new Date()): Promise<LeaksD
     AdMetric.distinct('adId', { tenantId, accountId: { $in: ids } }) as Promise<string[]>,
     Metric.findOne({ tenantId, accountId: { $in: ids } }).sort({ date: 1 }).select('date').lean(),
     CrmLead.find({ tenantId, created: { $gte: from < recentFrom ? from : recentFrom } })
-      .select('created campaign campaignKey campaignId adId stage createdAt firstCallAt counselor lostReason').lean(),
+      .select('created source campaign campaignKey campaignId adId stage createdAt firstCallAt counselor lostReason').lean(),
   ]);
   const spendFrom = firstSpend?.date && firstSpend.date > from ? firstSpend.date : from;
   const byId = new Set(campaigns.map((c) => c._id));
@@ -69,6 +69,8 @@ export async function buildLeaks(tenantId: Id, now = new Date()): Promise<LeaksD
   const all = tally(), paid = tally();
   let notReached = 0, lost = 0;
   const sources = new Map<string, Tally>(), sourcePaid = new Map<string, boolean>();
+  const camps = new Map<string, Tally>(), campPaid = new Map<string, boolean>();
+  let anySource = false;
   const speed = new Map<SpeedBucket, Tally>(), counselors = new Map<string, Tally>(), counselorMinutes = new Map<string, number[]>();
   const reasons = new Map<string, number>();
   let withoutReason = 0, timed = 0, anyCounselor = false, anyReason = false;
@@ -86,9 +88,13 @@ export async function buildLeaks(tenantId: Id, now = new Date()): Promise<LeaksD
     if (step === 'lost') lost++; else if (!reached(step, 'connected')) notReached++;
     if (isPaid(l) && l.created >= spendFrom) add(paid, step);
 
-    const source = (l.campaign ?? '').trim() || 'No source in the CRM';
+    // With a source field, sources are where leads came from and campaigns are listed apart; without one, the campaign is the source.
+    const own = (l.source ?? '').trim(), campaign = (l.campaign ?? '').trim();
+    if (own) anySource = true;
+    const source = own || campaign || 'No source in the CRM';
     add(group(sources, source), step);
     if (isPaid(l)) sourcePaid.set(source, true);
+    if (campaign) { add(group(camps, campaign), step); if (isPaid(l)) campPaid.set(campaign, true); }
 
     if (l.firstCallAt) timed++;
     if (l.createdAt) add(group(speed, bucketOf(minutes)), step);
@@ -127,6 +133,7 @@ export async function buildLeaks(tenantId: Id, now = new Date()): Promise<LeaksD
     steps: leakSteps,
     money: { spend, paidLeads: paid.leads, perLead, perJoined: ratio(spend, paid.joined), joinedPaid: paid.joined },
     sources: out(sources, (name) => ({ paid: !!sourcePaid.get(name) })).slice(0, 15),
+    campaigns: anySource ? out(camps, (name) => ({ paid: !!campPaid.get(name) })).slice(0, 25) : null,
     speed: timed || recentCalled ? {
       recentFrom, median: median(recentMinutes), under5: pct(recentMinutes.filter((m) => m <= 5).length, recentTimed), called: recentCalled,
       buckets: (['under5', 'under60', 'sameDay', 'later', 'never'] as SpeedBucket[]).map((id) => ({ id, name: id, ...(speed.get(id) ?? tally()) })),

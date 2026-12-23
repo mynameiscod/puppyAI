@@ -75,6 +75,13 @@ test('the leak report follows every lead, shares out the ad money and shows spee
   expect(b).toEqual({ under5: [9, 3], under60: [15, 3], sameDay: [12, 0], later: [0, 0], never: [9, 0] });
   expect(r.counselors!.map((c) => [c.name, c.leads, c.joined, c.median])).toEqual([['Asha', 30, 3, 300], ['Ravi', 15, 3, 30]]);
   expect(r.lostReasons).toEqual({ reasons: [{ name: 'Fee too high', leads: 6 }], without: 6 });
+  expect(r.campaigns).toBeNull();
+
+  // With a source field, ad leads group as meta_form and their campaign is listed apart.
+  await saveRows(tenantId, rows.map((x) => ({ ...x, source: x.campaign === 'Java Leads' ? 'meta_form' : x.campaign, campaign: x.campaign === 'Java Leads' ? 'Java Leads' : '' })), NOW);
+  const s = (await buildLeaks(tenantId, NOW))!;
+  expect(s.sources.map((x) => [x.name, x.leads, x.paid])).toEqual([['meta_form', 30, true], ['walkin', 15, false]]);
+  expect(s.campaigns!.map((x) => [x.name, x.leads, x.joined, x.paid])).toEqual([['Java Leads', 30, 3, true]]);
 });
 
 test('without a CRM there is no leak report, and the page asks for it', async () => {

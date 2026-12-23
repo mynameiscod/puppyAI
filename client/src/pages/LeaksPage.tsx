@@ -147,12 +147,19 @@ export function LeaksPage({ owner }: { owner: boolean }) {
         </section>
 
         <details className="all-numbers">
-          <summary>See each source and counsellor</summary>
+          <summary>See each source, campaign and counsellor</summary>
           <section className="panel" aria-label="Each source">
             <h2>Each source</h2>
             <p className="note mt-0">Sources as your CRM names them. Marked "ad" when Puppy can tie the leads to your ad campaigns.</p>
             <Groups rows={l.sources.map((s) => ({ ...s, name: s.paid ? `${s.name} (ad)` : s.name }))} first="Source" />
           </section>
+          {l.campaigns && (
+            <section className="panel" aria-label="Each campaign">
+              <h2>Each campaign</h2>
+              <p className="note mt-0">Campaign names as your CRM keeps them. Leads with no campaign, like walk-ins, are left out.</p>
+              <Groups rows={l.campaigns.map((s) => ({ ...s, name: s.paid ? `${s.name} (ad)` : s.name }))} first="Campaign" />
+            </section>
+          )}
           <section className="panel" aria-label="Each counsellor">
             <h2>Each counsellor</h2>
             {l.counselors ? (

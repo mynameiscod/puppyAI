@@ -304,7 +304,7 @@ performance.post('/crm/import', requireOwner, body('rows').isArray({ min: 1, max
   const cell = (v: unknown, n: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, n) : '');
   const rows: CrmRow[] = (req.body.rows as Record<string, unknown>[]).map((r) => ({
     id: cell(r?.id, 100), created: cell(r?.created, 40), campaign: cell(r?.campaign, 200), campaignId: cell(r?.campaignId, 40), adId: cell(r?.adId, 40), stage: cell(r?.stage, 80), fee: cell(r?.fee, 40),
-    counselor: cell(r?.counselor, 60), firstCall: cell(r?.firstCall, 40), lostReason: cell(r?.lostReason, 80),
+    source: cell(r?.source, 80), counselor: cell(r?.counselor, 60), firstCall: cell(r?.firstCall, 40), lostReason: cell(r?.lostReason, 80),
   }));
   const result = await saveRows(tenantId, rows);
   await Crm.updateOne({ _id: crm._id }, { lastSyncAt: new Date(), lastError: null });

@@ -231,6 +231,8 @@ const crmLeadSchema = new Schema({
   // When the lead came in and was first called, to measure speed. Null when the CRM does not share the time.
   createdAt: { type: Date, default: null },
   firstCallAt: { type: Date, default: null },
+  // Where the lead came from (website, walk-in), when the CRM keeps it apart from the campaign.
+  source: { type: String, default: '' },
   // The staff member who handles the lead (never the lead's own name), and why a lost lead was lost.
   counselor: { type: String, default: '' },
   lostReason: { type: String, default: '' },

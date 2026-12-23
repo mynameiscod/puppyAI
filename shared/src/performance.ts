@@ -61,6 +61,7 @@ export const CRM_FIELDS = [
   { id: 'adId', label: 'Ad ID', need: false, hint: 'The ad network\'s ad ID, if your CRM keeps it' },
   { id: 'stage', label: 'Stage', need: true, hint: 'Where the lead is now, like "Demo" or "Admitted"' },
   { id: 'fee', label: 'Fee collected', need: false, hint: 'Amount the student has paid so far, if your CRM keeps it' },
+  { id: 'source', label: 'Source', need: false, hint: 'Where the lead came from, like website, walk-in or meta_form, if your CRM keeps it apart from the campaign' },
   { id: 'counselor', label: 'Counsellor', need: false, hint: 'Who handles the lead: the staff member\'s name only' },
   { id: 'firstCall', label: 'First call time', need: false, hint: 'Date and time of the first call to the lead, to measure speed' },
   { id: 'lostReason', label: 'Lost reason', need: false, hint: 'Why a lost lead was lost, like "Fee too high"' },
@@ -68,7 +69,7 @@ export const CRM_FIELDS = [
 export type CrmField = (typeof CRM_FIELDS)[number]['id'];
 export type CrmMapping = Record<CrmField, string>;
 /** One lead as Puppy keeps it. */
-export interface CrmRow { id: string; created: string; campaign: string; campaignId: string; adId: string; stage: string; fee: string; counselor?: string; firstCall?: string; lostReason?: string }
+export interface CrmRow { id: string; created: string; campaign: string; campaignId: string; adId: string; stage: string; fee: string; source?: string; counselor?: string; firstCall?: string; lostReason?: string }
 
 export interface CrmDto {
   provider: CrmProvider | null;
@@ -291,6 +292,8 @@ export interface LeaksDto {
   steps: LeakStep[];
   money: { spend: number; paidLeads: number; perLead: number | null; perJoined: number | null; joinedPaid: number };
   sources: (LeakGroup & { paid: boolean })[];
+  /** Each ad campaign as the CRM names it. Null when the CRM keeps no source apart from the campaign: then the sources are the campaigns. */
+  campaigns: (LeakGroup & { paid: boolean })[] | null;
   /** Null when the CRM does not share first call times. */
   speed: { recentFrom: string; median: number | null; under5: number | null; called: number; buckets: (LeakGroup & { id: SpeedBucket })[] } | null;
   /** Null when the CRM does not share who handles each lead. */
