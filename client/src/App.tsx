@@ -13,6 +13,7 @@ import { NetworksPage } from './pages/NetworksPage';
 import { PerformancePage } from './pages/PerformancePage';
 import { PerformanceSettingsPage } from './pages/PerformanceSettingsPage';
 import { PlanPage } from './pages/PlanPage';
+import { LeaksPage } from './pages/LeaksPage';
 import { ReportPage } from './pages/ReportPage';
 import { ConfirmPage, ForgotPage, ResetPage } from './pages/RecoverPages';
 import { SetupPage } from './pages/SetupPage';
@@ -46,6 +47,7 @@ export function App() {
         <Route path="/" element={<DashboardPage user={data.user} />} />
         <Route path="/ads" element={<AdsPage />} />
         <Route path="/performance" element={<PerformancePage owner={owner} />} />
+        <Route path="/performance/leaks" element={<LeaksPage owner={owner} />} />
         <Route path="/performance/report" element={<ReportPage owner={owner} />} />
         <Route path="/performance/plan" element={<PlanPage owner={owner} />} />
         <Route path="/performance/settings" element={owner ? <PerformanceSettingsPage /> : <Navigate to="/performance" replace />} />

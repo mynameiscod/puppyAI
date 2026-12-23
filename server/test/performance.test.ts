@@ -60,8 +60,8 @@ test('a CRM address must be public https, and a lead\'s fields are read without 
   expect(() => findRecords(body, 'data.items')).toThrow(CrmError);
   const records = findRecords(body, 'data.leads');
   expect(flatten(records[0]!)).toMatchObject({ 'utm.campaign': 'DA Ad Campaign', 'utm.ad': '555', stage: 'Demo' });
-  const [row] = toRows(records, { id: '_id', created: 'createdAt', campaign: 'utm.campaign', campaignId: '', adId: 'utm.ad', stage: 'stage', fee: 'paid' });
-  expect(row).toEqual({ id: 'L1', created: '2026-12-01T10:00:00Z', campaign: 'DA Ad Campaign', campaignId: '', adId: '555', stage: 'Demo', fee: 'Rs. 35,000/-' });
+  const [row] = toRows(records, { id: '_id', created: 'createdAt', campaign: 'utm.campaign', campaignId: '', adId: 'utm.ad', stage: 'stage', fee: 'paid', counselor: '', firstCall: '', lostReason: '' });
+  expect(row).toEqual({ id: 'L1', created: '2026-12-01T10:00:00Z', campaign: 'DA Ad Campaign', campaignId: '', adId: '555', stage: 'Demo', fee: 'Rs. 35,000/-', counselor: '', firstCall: '', lostReason: '' });
   expect(['Rs. 35,000/-', '₹1,200.50', '', 'n/a', '-5'].map(toAmount)).toEqual([35000, 1200.5, null, null, null]);
   expect(JSON.stringify(row)).not.toMatch(/Ravi|98480/);
   expect(findRecords([{ a: 1 }], '')).toHaveLength(1);

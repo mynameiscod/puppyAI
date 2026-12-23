@@ -10,11 +10,12 @@ import { errorText, http, useApi, usePolling } from '../lib/api';
 import { ago, count } from '../lib/format';
 import { PlanningPanel, ProductsPanel } from './PlanningSettings';
 
-const EMPTY: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '' };
+const EMPTY: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', counselor: '', firstCall: '', lostReason: '' };
 /** Header names that usually mean each field, to fill the mapping in for the owner. */
 const LIKELY: Record<CrmField, RegExp> = {
   id: /^(_?id|lead.?id|lead.?no|record.?id)$/i, created: /creat|date|added|time/i, campaign: /campaign(?!.?id)|utm.?campaign|^source$/i,
   campaignId: /campaign.?id/i, adId: /^ad.?id$|utm.?content|ad_id/i, stage: /stage|status/i, fee: /fee|paid|amount|payment|collected/i,
+  counselor: /counsel|assigned|owner|agent/i, firstCall: /first.?call/i, lostReason: /lost.?reason|reason/i,
 };
 const guess = (names: string[]): CrmMapping =>
   Object.fromEntries(CRM_FIELDS.map((f) => [f.id, names.find((n) => LIKELY[f.id].test(n.split('.').pop()!)) ?? ''])) as CrmMapping;

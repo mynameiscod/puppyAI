@@ -228,6 +228,12 @@ const crmLeadSchema = new Schema({
   stage: { type: String, default: '' },
   // Amount paid so far, when the client's CRM shares it. Null when unknown.
   fee: { type: Number, default: null },
+  // When the lead came in and was first called, to measure speed. Null when the CRM does not share the time.
+  createdAt: { type: Date, default: null },
+  firstCallAt: { type: Date, default: null },
+  // The staff member who handles the lead (never the lead's own name), and why a lost lead was lost.
+  counselor: { type: String, default: '' },
+  lostReason: { type: String, default: '' },
   syncedAt: { type: Date, required: true },
 });
 crmLeadSchema.index({ tenantId: 1, externalId: 1 }, { unique: true });

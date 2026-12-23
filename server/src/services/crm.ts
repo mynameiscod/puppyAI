@@ -12,7 +12,7 @@ export class CrmError extends Error {}
 export const CRM_DAYS = 90;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_ROWS = 50_000;
-const EMPTY_MAPPING: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '' };
+export const EMPTY_MAPPING: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', counselor: '', firstCall: '', lostReason: '' };
 
 /** Campaign names match whatever the spaces or capitals. */
 export const campaignKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -110,8 +110,37 @@ export function toRows(records: Record<string, unknown>[], mapping: CrmMapping):
       id: clip(f[mapping.id], 100), created: clip(f[mapping.created], 40), campaign: clip(f[mapping.campaign], 200),
       campaignId: clip(f[mapping.campaignId], 40), adId: clip(f[mapping.adId], 40), stage: clip(f[mapping.stage], 80),
       fee: mapping.fee ? clip(f[mapping.fee], 40) : '',
+      counselor: mapping.counselor ? clip(f[mapping.counselor], 60) : '',
+      firstCall: mapping.firstCall ? clip(f[mapping.firstCall], 40) : '',
+      lostReason: mapping.lostReason ? clip(f[mapping.lostReason], 80) : '',
     };
   });
+}
+
+/**
+ * A date with a time, as CRMs write it: ISO, "2026-12-23 08:13:38", "23/12/2026 8:13 pm" or a timestamp.
+ * Without a zone it is read as UTC: both times of a lead come from the same CRM, so the gap between them is right.
+ * A date alone has no time to measure speed with, so it gives null.
+ */
+export function toTime(value: string): Date | null {
+  const v = (value ?? '').trim();
+  if (!v) return null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(?::(\d{2})(\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(v);
+  if (iso) {
+    const [, y, mo, d, h, mi, se, frac, zone] = iso;
+    const ms = Date.UTC(+y!, +mo! - 1, +d!, +h!, +mi!, +(se ?? 0), Math.round(Number(frac ?? 0) * 1000));
+    if (!zone || /^z$/i.test(zone)) return new Date(ms);
+    const z = /([+-])(\d{2}):?(\d{2})/.exec(zone)!;
+    return new Date(ms - (z[1] === '-' ? -1 : 1) * (+z[2]! * 60 + +z[3]!) * 60_000);
+  }
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(v);
+  if (dmy) {
+    let h = +dmy[4]!;
+    if (dmy[7]) h = (h % 12) + (/pm/i.test(dmy[7]) ? 12 : 0);
+    return new Date(Date.UTC(+dmy[3]!, +dmy[2]! - 1, +dmy[1]!, h, +dmy[5]!, +(dmy[6] ?? 0)));
+  }
+  if (/^\d{10}(\d{3})?$/.test(v)) { const n = Number(v); return new Date(n < 1e12 ? n * 1000 : n); }
+  return null;
 }
 
 /** An amount as CRMs write it: "₹35,000", "35000.00", "Rs. 35,000/-". Null when there is none. */
@@ -127,13 +156,16 @@ export function toAmount(value: string): number | null {
 export async function saveRows(tenantId: Id, rows: CrmRow[], now = new Date()): Promise<{ saved: number; skipped: number }> {
   const good = rows.flatMap((r) => {
     const created = r.id ? toDay(r.created) : null;
-    return created ? [{ ...r, created }] : [];
+    return created ? [{ ...r, created, createdTime: toTime(r.created) }] : [];
   });
   for (let i = 0; i < good.length; i += 1000) {
     await CrmLead.bulkWrite(good.slice(i, i + 1000).map((r) => ({
       updateOne: {
         filter: { tenantId, externalId: r.id },
-        update: { $set: { created: r.created, campaign: r.campaign, campaignKey: campaignKey(r.campaign), campaignId: r.campaignId, adId: r.adId, stage: r.stage, fee: toAmount(r.fee ?? ''), syncedAt: now } },
+        update: { $set: {
+          created: r.created, campaign: r.campaign, campaignKey: campaignKey(r.campaign), campaignId: r.campaignId, adId: r.adId, stage: r.stage, fee: toAmount(r.fee ?? ''),
+          createdAt: r.createdTime, firstCallAt: toTime(r.firstCall ?? ''), counselor: (r.counselor ?? '').trim().slice(0, 60), lostReason: (r.lostReason ?? '').trim().slice(0, 80), syncedAt: now,
+        } },
         upsert: true,
       },
     })), { ordered: false });

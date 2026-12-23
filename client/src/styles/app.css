@@ -908,3 +908,15 @@ div.legend > span > i { margin: 0; width: 10px; height: 10px; border-radius: 3px
 .issue-own details[open] { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; }
 .issue-own details[open] > p { flex-basis: 100%; margin: 4px 0 0; }
 @media (max-width: 767px) { .dropoff { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Leak report: where students are lost. */
+.lead-line { font-size: 17px; line-height: 26px; margin: 4px 0 0; }
+.leak-main { border-left: 4px solid var(--puppy-warning); }
+.leak-steps { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 8px 0 0; padding: 0; }
+.leak-steps li { display: flex; flex-direction: column; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
+.leak-steps li.weak { border-color: var(--puppy-warning); background: var(--puppy-warning-bg); }
+.leak-steps span { font-size: 13px; font-weight: 500; }
+.leak-steps b { font-size: 22px; line-height: 30px; color: var(--puppy-heading); font-variant-numeric: tabular-nums; }
+.leak-steps li.weak b, .leak-steps li.weak span { color: var(--puppy-warning-text); }
+.leak-reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.leak-reasons b { display: inline-block; min-width: 3.5em; font-variant-numeric: tabular-nums; }

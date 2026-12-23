@@ -61,11 +61,14 @@ export const CRM_FIELDS = [
   { id: 'adId', label: 'Ad ID', need: false, hint: 'The ad network\'s ad ID, if your CRM keeps it' },
   { id: 'stage', label: 'Stage', need: true, hint: 'Where the lead is now, like "Demo" or "Admitted"' },
   { id: 'fee', label: 'Fee collected', need: false, hint: 'Amount the student has paid so far, if your CRM keeps it' },
+  { id: 'counselor', label: 'Counsellor', need: false, hint: 'Who handles the lead: the staff member\'s name only' },
+  { id: 'firstCall', label: 'First call time', need: false, hint: 'Date and time of the first call to the lead, to measure speed' },
+  { id: 'lostReason', label: 'Lost reason', need: false, hint: 'Why a lost lead was lost, like "Fee too high"' },
 ] as const;
 export type CrmField = (typeof CRM_FIELDS)[number]['id'];
 export type CrmMapping = Record<CrmField, string>;
 /** One lead as Puppy keeps it. */
-export interface CrmRow { id: string; created: string; campaign: string; campaignId: string; adId: string; stage: string; fee: string }
+export interface CrmRow { id: string; created: string; campaign: string; campaignId: string; adId: string; stage: string; fee: string; counselor?: string; firstCall?: string; lostReason?: string }
 
 export interface CrmDto {
   provider: CrmProvider | null;
@@ -264,4 +267,34 @@ export interface ReportDto {
   issues: ReportIssue[];
   month: { budget: number | null; projected: number };
   budgetStep: number;
+}
+
+/** Where leads and money are lost, across every lead in the CRM, not only ad leads. Diagnosis only: it changes nothing. */
+export type LeakStepId = 'spoke' | 'demo' | 'joined';
+export interface LeakStep {
+  id: LeakStepId; label: string;
+  /** Leads that reached the step before, and this one. */
+  from: number; to: number; rate: number | null;
+  /** Ad money spent on the paid leads that stopped before this step. Null without ad spend to share out. */
+  money: number | null;
+  /** The step with the lowest pass rate, among steps with enough leads to say so. */
+  weakest: boolean;
+}
+export type SpeedBucket = 'under5' | 'under60' | 'sameDay' | 'later' | 'never';
+export const SPEED_LABELS: Record<SpeedBucket, string> = {
+  under5: 'Within 5 minutes', under60: '5 to 60 minutes', sameDay: '1 to 24 hours', later: 'After a day', never: 'Never called',
+};
+export interface LeakGroup { name: string; leads: number; spoke: number; demo: number; joined: number }
+export interface LeaksDto {
+  currency: string; from: string; to: string; lagDays: number;
+  journey: { leads: number; notReached: number; lost: number; spoke: number; demo: number; joined: number };
+  steps: LeakStep[];
+  money: { spend: number; paidLeads: number; perLead: number | null; perJoined: number | null; joinedPaid: number };
+  sources: (LeakGroup & { paid: boolean })[];
+  /** Null when the CRM does not share first call times. */
+  speed: { recentFrom: string; median: number | null; under5: number | null; called: number; buckets: (LeakGroup & { id: SpeedBucket })[] } | null;
+  /** Null when the CRM does not share who handles each lead. */
+  counselors: (LeakGroup & { median: number | null })[] | null;
+  /** Null when the CRM does not share lost reasons. */
+  lostReasons: { reasons: { name: string; leads: number }[]; without: number } | null;
 }
