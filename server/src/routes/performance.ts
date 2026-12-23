@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { body, param, validationResult } from 'express-validator';
-import { computePlan, CRM_CHOICES, CRM_FIELDS, type PlanInput, FUNNEL_STEPS, RATE_STEPS, type CrmRow, type PerformanceDto, type PerformanceSettings, type PlanningSettings } from '@puppy/shared';
+import { computePlan, CRM_CHOICES, CRM_FIELDS, type PlanInput, FUNNEL_STEPS, RATE_STEPS, REASON_GROUPS, type CrmRow, type PerformanceDto, type PerformanceSettings, type PlanningSettings } from '@puppy/shared';
 import { queueCrm } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
 import { Alert, Crm, CrmLead, IssueNote, logActivity, Plan, Product, Tenant } from '../models';
@@ -290,7 +290,7 @@ performance.put('/crm', requireOwner, body('provider').isIn(READY), body('url').
     // A different CRM's leads would mix with the old ones.
     if (before && before.provider !== provider) await CrmLead.deleteMany({ tenantId });
     const same = before?.provider === provider;
-    await Crm.updateOne({ tenantId }, { $set: { ...update, ...(same ? {} : { stageMap: [], lastSyncAt: null, lastError: null }) } }, { upsert: true });
+    await Crm.updateOne({ tenantId }, { $set: { ...update, ...(same ? {} : { stageMap: [], reasonMap: [], lastSyncAt: null, lastError: null }) } }, { upsert: true });
     await logActivity(tenantId, name, `Set up the CRM connection (${CRM_CHOICES.find((c) => c.id === provider)!.name})`);
     if (provider === 'custom_api') await queueCrm(tenantId);
     res.json(await toCrmDto(tenantId));
@@ -304,7 +304,7 @@ performance.post('/crm/import', requireOwner, body('rows').isArray({ min: 1, max
   const cell = (v: unknown, n: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, n) : '');
   const rows: CrmRow[] = (req.body.rows as Record<string, unknown>[]).map((r) => ({
     id: cell(r?.id, 100), created: cell(r?.created, 40), campaign: cell(r?.campaign, 200), campaignId: cell(r?.campaignId, 40), adId: cell(r?.adId, 40), stage: cell(r?.stage, 80), fee: cell(r?.fee, 40),
-    source: cell(r?.source, 80), counselor: cell(r?.counselor, 60), firstCall: cell(r?.firstCall, 40), lostReason: cell(r?.lostReason, 80),
+    source: cell(r?.source, 80), counselor: cell(r?.counselor, 60), firstCall: cell(r?.firstCall, 40), lostReason: cell(r?.lostReason, 80), stageAt: cell(r?.stageAt, 40),
   }));
   const result = await saveRows(tenantId, rows);
   await Crm.updateOne({ _id: crm._id }, { lastSyncAt: new Date(), lastError: null });
@@ -319,6 +319,17 @@ performance.put('/crm/stages', requireOwner, body('stages').isArray({ max: 300 }
   const stages = (req.body.stages as { name?: unknown; step?: unknown }[]).filter((s) => typeof s?.name === 'string' && steps.includes(String(s.step)))
     .map((s) => ({ name: String(s.name).slice(0, 80), step: s.step }));
   const done = await Crm.updateOne({ tenantId }, { stageMap: stages });
+  if (!done.matchedCount) return void res.status(404).json({ error: 'Set up a CRM first.' });
+  res.json(await toCrmDto(tenantId));
+});
+
+performance.put('/crm/reasons', requireOwner, body('reasons').isArray({ max: 300 }), async (req: Request, res: Response) => {
+  if (bad(req, res, 'Check the reasons and try again.')) return;
+  const { tenantId } = me(req);
+  const groups = REASON_GROUPS.map((g) => g.id) as string[];
+  const reasons = (req.body.reasons as { name?: unknown; group?: unknown }[]).filter((r) => typeof r?.name === 'string' && groups.includes(String(r.group)))
+    .map((r) => ({ name: String(r.name).slice(0, 80), group: r.group }));
+  const done = await Crm.updateOne({ tenantId }, { reasonMap: reasons });
   if (!done.matchedCount) return void res.status(404).json({ error: 'Set up a CRM first.' });
   res.json(await toCrmDto(tenantId));
 });

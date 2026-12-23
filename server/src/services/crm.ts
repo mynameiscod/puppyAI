@@ -1,7 +1,7 @@
 import dns from 'node:dns';
 import https from 'node:https';
 import net from 'node:net';
-import { guessStep, type CrmDto, type CrmMapping, type CrmRow, type CrmTestDto, type FunnelStep } from '@puppy/shared';
+import { guessReason, guessStep, type CrmDto, type CrmMapping, type CrmRow, type CrmTestDto, type FunnelStep, type ReasonGroup } from '@puppy/shared';
 import { AdMetric, Crm, CrmLead, Metric, type Id } from '../models';
 import { open, seal } from './crypto';
 import { addDays, todayIn } from './dates';
@@ -12,7 +12,7 @@ export class CrmError extends Error {}
 export const CRM_DAYS = 90;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_ROWS = 50_000;
-export const EMPTY_MAPPING: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', source: '', counselor: '', firstCall: '', lostReason: '' };
+export const EMPTY_MAPPING: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', source: '', counselor: '', firstCall: '', lostReason: '', stageAt: '' };
 
 /** Campaign names match whatever the spaces or capitals. */
 export const campaignKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -114,6 +114,7 @@ export function toRows(records: Record<string, unknown>[], mapping: CrmMapping):
       counselor: mapping.counselor ? clip(f[mapping.counselor], 60) : '',
       firstCall: mapping.firstCall ? clip(f[mapping.firstCall], 40) : '',
       lostReason: mapping.lostReason ? clip(f[mapping.lostReason], 80) : '',
+      stageAt: mapping.stageAt ? clip(f[mapping.stageAt], 40) : '',
     };
   });
 }
@@ -159,17 +160,27 @@ export async function saveRows(tenantId: Id, rows: CrmRow[], now = new Date()): 
     const created = r.id ? toDay(r.created) : null;
     return created ? [{ ...r, created, createdTime: toTime(r.created) }] : [];
   });
+  // A pipeline update, so each lead's stage time and the stages seen can be worked out from what was saved before.
+  // Every value from the CRM goes in as a literal: a value starting with "$" must never be read as a field.
+  const lit = (v: unknown) => ({ $literal: v });
   for (let i = 0; i < good.length; i += 1000) {
-    await CrmLead.bulkWrite(good.slice(i, i + 1000).map((r) => ({
-      updateOne: {
-        filter: { tenantId, externalId: r.id },
-        update: { $set: {
-          created: r.created, campaign: r.campaign, campaignKey: campaignKey(r.campaign), campaignId: r.campaignId, adId: r.adId, stage: r.stage, fee: toAmount(r.fee ?? ''),
-          createdAt: r.createdTime, firstCallAt: toTime(r.firstCall ?? ''), source: (r.source ?? '').trim().slice(0, 80), counselor: (r.counselor ?? '').trim().slice(0, 60), lostReason: (r.lostReason ?? '').trim().slice(0, 80), syncedAt: now,
-        } },
-        upsert: true,
-      },
-    })), { ordered: false });
+    await CrmLead.collection.bulkWrite(good.slice(i, i + 1000).map((r) => {
+      const stage = r.stage, crmTime = toTime(r.stageAt ?? '');
+      const moved = { $or: [{ $ne: ['$stage', lit(stage)] }, { $eq: [{ $ifNull: ['$stageAt', null] }, null] }] };
+      return {
+        updateOne: {
+          filter: { tenantId, externalId: r.id },
+          update: [{ $set: {
+            created: lit(r.created), campaign: lit(r.campaign), campaignKey: lit(campaignKey(r.campaign)), campaignId: lit(r.campaignId), adId: lit(r.adId), stage: lit(stage), fee: lit(toAmount(r.fee ?? '')),
+            createdAt: lit(r.createdTime), firstCallAt: lit(toTime(r.firstCall ?? '')), source: lit((r.source ?? '').trim().slice(0, 80)), counselor: lit((r.counselor ?? '').trim().slice(0, 60)), lostReason: lit((r.lostReason ?? '').trim().slice(0, 80)),
+            stageAt: crmTime ? lit(crmTime) : { $cond: [moved, lit(now), '$stageAt'] },
+            stagesSeen: stage ? { $slice: [{ $setUnion: [{ $ifNull: ['$stagesSeen', []] }, lit([stage])] }, 30] } : { $ifNull: ['$stagesSeen', []] },
+            syncedAt: lit(now),
+          } }],
+          upsert: true,
+        },
+      };
+    }), { ordered: false });
   }
   await learnStages(tenantId);
   await linkAdCampaigns(tenantId);
@@ -238,22 +249,48 @@ export const sealToken = (tenantId: Id, token: string) => seal(token, tokenConte
 
 export async function toCrmDto(tenantId: Id): Promise<CrmDto> {
   const crm = await Crm.findOne({ tenantId }).select('+sealedToken');
-  const [counts, campaigns] = await Promise.all([
+  const [counts, campaigns, lostPairs, groupOf] = await Promise.all([
     CrmLead.aggregate<{ _id: string; n: number }>([{ $match: { tenantId } }, { $group: { _id: '$stage', n: { $sum: 1 } } }]),
     Metric.distinct('campaignName', { tenantId }),
+    CrmLead.aggregate<{ _id: { r: string; s: string }; n: number }>([{ $match: { tenantId } }, { $group: { _id: { r: '$lostReason', s: '$stage' }, n: { $sum: 1 } } }]),
+    reasonGroups(tenantId),
   ]);
   const keys = new Set((campaigns as string[]).map(campaignKey));
   const ids = new Set((await Metric.distinct('campaignId', { tenantId })) as string[]);
   const matched = await CrmLead.countDocuments({ tenantId, $or: [{ campaignKey: { $in: [...keys] } }, { campaignId: { $in: [...ids].filter(Boolean) } }] });
   const map = (crm?.stageMap ?? []) as StageMap;
+  const stepOf = (stage: string) => map.find((m) => m.name === stage)?.step ?? guessStep(stage);
+  const reasons = new Map<string, number>();
+  for (const p of lostPairs) {
+    const r = reasonOf(p._id.r, p._id.s, stepOf(p._id.s ?? ''));
+    if (r) reasons.set(r, (reasons.get(r) ?? 0) + p.n);
+  }
   return {
     provider: (crm?.provider as CrmDto['provider']) ?? null,
     url: crm?.url ?? '', authHeader: crm?.authHeader ?? '', tokenSaved: !!crm?.sealedToken, recordsPath: crm?.recordsPath ?? '',
     mapping: { ...EMPTY_MAPPING, ...((crm?.mapping ?? {}) as CrmMapping) },
     stages: counts.filter((c) => c._id).sort((a, b) => b.n - a.n).map((c) => ({ name: c._id, leads: c.n, step: map.find((m) => m.name === c._id)?.step ?? guessStep(c._id) })),
+    reasons: [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([name, leads]) => ({ name, leads, group: groupOf(name) })),
     leads: counts.reduce((s, c) => s + c.n, 0), matched,
     lastSyncAt: crm?.lastSyncAt?.toISOString() ?? null, lastError: crm?.lastError ?? null, syncing: !!crm?.syncing,
   };
+}
+
+/** A lost lead's reason: the reason field, or the stage itself when it says more than "lost", like "Not eligible". Empty when unknown. */
+const GENERIC_LOST = /^\s*(lead\s+)?(lost|dead|closed[\s-]*lost|dropped)\s*$/i;
+export function reasonOf(lostReason: string | null | undefined, stage: string | null | undefined, step: FunnelStep): string {
+  if (step !== 'lost') return '';
+  const r = (lostReason ?? '').trim();
+  if (r) return r;
+  const s = (stage ?? '').trim();
+  return s && !GENERIC_LOST.test(s) ? s : '';
+}
+
+/** Lost reason -> group: the owner's choice, else Puppy's guess. */
+export async function reasonGroups(tenantId: Id): Promise<(reason: string) => ReasonGroup> {
+  const crm = await Crm.findOne({ tenantId });
+  const chosen = new Map(((Array.isArray(crm?.reasonMap) ? crm.reasonMap : []) as { name: string; group: ReasonGroup }[]).map((m) => [m.name, m.group]));
+  return (reason) => chosen.get(reason) ?? guessReason(reason);
 }
 
 /** Stage name -> step, for the brief. */

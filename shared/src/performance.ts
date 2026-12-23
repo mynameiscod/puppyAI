@@ -52,6 +52,23 @@ export function guessStep(stage: string): FunnelStep {
   return 'new';
 }
 
+/** Whose part of the journey a lost reason points at. */
+export type ReasonGroup = 'wrongPeople' | 'noReach' | 'saidNo' | 'other';
+export const REASON_GROUPS: { id: ReasonGroup; label: string; who: string; hint: string }[] = [
+  { id: 'wrongPeople', label: 'Wrong people', who: 'Ads and the form', hint: 'Not eligible, wrong audience, fake or invalid: they could never join' },
+  { id: 'noReach', label: 'Could not reach', who: 'Calling', hint: 'Never picked up, switched off, no response' },
+  { id: 'saidNo', label: 'Said no', who: 'Pitch and offer', hint: 'Not interested, fee, timing, parents, joined elsewhere' },
+  { id: 'other', label: 'Other or unclear', who: 'Recording', hint: '"Other", and reasons that say nothing' },
+];
+/** A first guess from the words of a reason. The owner can change it. */
+export function guessReason(reason: string): ReasonGroup {
+  const s = reason.toLowerCase();
+  if (/eligib|wrong|audience|invalid|fake|junk|spam|duplicate|test lead|relevant|no requirement|not required|disqualif/.test(s)) return 'wrongPeople';
+  if (/reach|respon|answer|pick|switch|busy|ring|tried|not connect|\b(nrf|rnr|dnp|cnr)\b/.test(s)) return 'noReach';
+  if (/interest|fee|price|cost|expens|afford|money|budget|competitor|elsewhere|joined|institute|college|timing|time|later|parent|family|job|guarantee|placement|trust|distance|location|online|offline|batch|course/.test(s)) return 'saidNo';
+  return 'other';
+}
+
 /** Fields Puppy reads from each lead. No names, phone numbers or emails are ever read or kept. */
 export const CRM_FIELDS = [
   { id: 'id', label: 'Lead ID', need: true, hint: 'Unique for each lead' },
@@ -65,11 +82,12 @@ export const CRM_FIELDS = [
   { id: 'counselor', label: 'Counsellor', need: false, hint: 'Who handles the lead: the staff member\'s name only' },
   { id: 'firstCall', label: 'First call time', need: false, hint: 'Date and time of the first call to the lead, to measure speed' },
   { id: 'lostReason', label: 'Lost reason', need: false, hint: 'Why a lost lead was lost, like "Fee too high"' },
+  { id: 'stageAt', label: 'Stage change time', need: false, hint: 'When the lead moved to its stage. Without it, Puppy notes each change it sees when it reads the CRM' },
 ] as const;
 export type CrmField = (typeof CRM_FIELDS)[number]['id'];
 export type CrmMapping = Record<CrmField, string>;
 /** One lead as Puppy keeps it. */
-export interface CrmRow { id: string; created: string; campaign: string; campaignId: string; adId: string; stage: string; fee: string; source?: string; counselor?: string; firstCall?: string; lostReason?: string }
+export interface CrmRow { id: string; created: string; campaign: string; campaignId: string; adId: string; stage: string; fee: string; source?: string; counselor?: string; firstCall?: string; lostReason?: string; stageAt?: string }
 
 export interface CrmDto {
   provider: CrmProvider | null;
@@ -77,6 +95,8 @@ export interface CrmDto {
   mapping: CrmMapping;
   /** Stage names found in the client's leads, with how many leads are in each, and the step each counts as. */
   stages: { name: string; leads: number; step: FunnelStep }[];
+  /** Why lost leads were lost, with the group each counts in. A specific lost stage, like "Not eligible", counts as a reason. */
+  reasons: { name: string; leads: number; group: ReasonGroup }[];
   leads: number;
   /** Leads whose campaign matches a campaign in the connected ad accounts. */
   matched: number;
@@ -298,6 +318,24 @@ export interface LeaksDto {
   speed: { recentFrom: string; median: number | null; under5: number | null; called: number; buckets: (LeakGroup & { id: SpeedBucket })[] } | null;
   /** Null when the CRM does not share who handles each lead. */
   counselors: (LeakGroup & { median: number | null })[] | null;
-  /** Null when the CRM does not share lost reasons. */
-  lostReasons: { reasons: { name: string; leads: number }[]; without: number } | null;
+  /** Null when no lost lead has a reason, neither in a reason field nor in a specific lost stage. */
+  lostReasons: {
+    reasons: { name: string; leads: number; group: ReasonGroup }[];
+    groups: { id: ReasonGroup; leads: number }[];
+    /** Lost leads with no reason at all. */
+    without: number;
+    /** How far lost leads had got before they were lost, from the stages Puppy has seen. Unknown when Puppy only ever saw them lost. */
+    stoppedAt: { notSpoke: number; spoke: number; demo: number; unknown: number };
+    /** Campaigns with the most lost leads, and why. */
+    campaigns: ({ name: string; lost: number; without: number } & Record<ReasonGroup, number>)[];
+    /** Each counsellor's lost leads and how many have no reason. */
+    counselors: { name: string; lost: number; without: number }[];
+  } | null;
+  /** Open leads that have sat in one stage too long, by where they are. */
+  stuck: {
+    /** The oldest stage time Puppy knows, so the owner sees how long it has been watching. Null before any. */
+    since: string | null; fromCrm: boolean; days: number; total: number;
+    steps: { id: 'notReached' | 'spoke' | 'demo'; leads: number }[];
+    counselors: { name: string; notReached: number; spoke: number; demo: number }[];
+  };
 }

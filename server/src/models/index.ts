@@ -211,6 +211,8 @@ const crmSchema = new Schema({
   mapping: { type: Schema.Types.Mixed, default: {} },
   // Stage name as the client writes it -> funnel step.
   stageMap: { type: Schema.Types.Mixed, default: {} },
+  // The owner's choice of group for lost reasons, where it differs from Puppy's guess.
+  reasonMap: { type: Schema.Types.Mixed, default: [] },
   syncing: { type: Boolean, default: false },
   lastSyncAt: { type: Date, default: null },
   lastError: { type: String, default: null },
@@ -236,6 +238,10 @@ const crmLeadSchema = new Schema({
   // The staff member who handles the lead (never the lead's own name), and why a lost lead was lost.
   counselor: { type: String, default: '' },
   lostReason: { type: String, default: '' },
+  // Since when the lead is in its stage: the CRM's own time when it shares one, otherwise the first CRM read that saw the stage.
+  stageAt: { type: Date, default: null },
+  // Every stage Puppy has seen the lead in, to tell how far a lost lead had got.
+  stagesSeen: { type: [String], default: [] },
   syncedAt: { type: Date, required: true },
 });
 crmLeadSchema.index({ tenantId: 1, externalId: 1 }, { unique: true });

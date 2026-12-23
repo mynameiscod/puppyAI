@@ -1,6 +1,6 @@
 import {
-  ALERT_KINDS, CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS,
-  type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type PerformanceSettings, type PlanningDto,
+  ALERT_KINDS, CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS, REASON_GROUPS,
+  type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type ReasonGroup, type PerformanceSettings, type PlanningDto,
 } from '@puppy/shared';
 import { ArrowLeft, Check, FileUp, Lock, RefreshCw, Trash2, Webhook } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -10,12 +10,13 @@ import { errorText, http, useApi, usePolling } from '../lib/api';
 import { ago, count } from '../lib/format';
 import { PlanningPanel, ProductsPanel } from './PlanningSettings';
 
-const EMPTY: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', source: '', counselor: '', firstCall: '', lostReason: '' };
+const EMPTY: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', source: '', counselor: '', firstCall: '', lostReason: '', stageAt: '' };
 /** Header names that usually mean each field, to fill the mapping in for the owner. */
 const LIKELY: Record<CrmField, RegExp> = {
   id: /^(_?id|lead.?id|lead.?no|record.?id)$/i, created: /creat|date|added|time/i, campaign: /campaign(?!.?id)|utm.?campaign|^source$/i,
-  campaignId: /campaign.?id/i, adId: /^ad.?id$|utm.?content|ad_id/i, stage: /stage|status/i, fee: /fee|paid|amount|payment|collected/i,
+  campaignId: /campaign.?id/i, adId: /^ad.?id$|utm.?content|ad_id/i, stage: /^(?!.*(updated|changed|time|date)).*(stage|status)/i, fee: /fee|paid|amount|payment|collected/i,
   source: /^(lead.?)?source$|^channel$/i, counselor: /counsel|assigned|owner|agent/i, firstCall: /first.?call/i, lostReason: /lost.?reason|reason/i,
+  stageAt: /(stage|status).?(updated|changed|time|date)/i,
 };
 const guess = (names: string[]): CrmMapping =>
   Object.fromEntries(CRM_FIELDS.map((f) => [f.id, names.find((n) => LIKELY[f.id].test(n.split('.').pop()!)) ?? ''])) as CrmMapping;
@@ -202,6 +203,34 @@ function CsvUpload({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
   );
 }
 
+function Reasons({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
+  const [groups, setGroups] = useState<Record<string, ReasonGroup>>(Object.fromEntries(crm.reasons.map((r) => [r.name, r.group])));
+  const [msg, setMsg] = useState('');
+  useEffect(() => setGroups(Object.fromEntries(crm.reasons.map((r) => [r.name, r.group]))), [crm.reasons]);
+  const save = async () => {
+    try { await http.put('/crm/reasons', { reasons: Object.entries(groups).map(([name, group]) => ({ name, group })) }); setMsg('Saved.'); onSaved(); } catch (e) { setMsg(errorText(e)); }
+  };
+  if (!crm.reasons.length) return null;
+  return (
+    <div className="mt-4">
+      <h3>What each lost reason means</h3>
+      <p className="muted small">Puppy sorts lost leads by whose part of the journey lost them. A lost stage that says why, like "Not eligible", counts as a reason too. Puppy guessed from the words.</p>
+      <div className="scroll">
+        <table className="data stage-table">
+          <thead><tr><th scope="col">Reason in your CRM</th><th scope="col" className="num">Leads</th><th scope="col">Counts as</th></tr></thead>
+          <tbody>{crm.reasons.map((r) => (
+            <tr key={r.name}><th scope="row">{r.name}</th><td className="num">{count(r.leads)}</td>
+              <td><select className="form-select form-select-sm" aria-label={`${r.name} counts as`} value={groups[r.name] ?? r.group} onChange={(e) => setGroups({ ...groups, [r.name]: e.target.value as ReasonGroup })}>
+                {REASON_GROUPS.map((g) => <option key={g.id} value={g.id}>{g.label}: {g.hint}</option>)}
+              </select></td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <div className="set-save"><Button onClick={save}>Save reasons</Button>{msg && <span role="status">{msg}</span>}</div>
+    </div>
+  );
+}
+
 function Stages({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
   const [steps, setSteps] = useState<Record<string, FunnelStep>>(Object.fromEntries(crm.stages.map((s) => [s.name, s.step])));
   const [msg, setMsg] = useState('');
@@ -271,6 +300,7 @@ function CrmSetup() {
       {picked === 'custom_api' && <CustomApi crm={crm} onSaved={reload} />}
       {picked === 'csv' && <CsvUpload crm={crm} onSaved={reload} />}
       {crm.provider && <Stages crm={crm} onSaved={reload} />}
+      {crm.provider && <Reasons crm={crm} onSaved={reload} />}
     </section>
   );
 }
