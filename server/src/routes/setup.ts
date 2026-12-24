@@ -8,6 +8,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { client, IDEA_MODEL } from '../services/ideas';
 import { mailReady, resetMail, sendMail } from '../services/mail';
 import { saveSettings } from '../services/settings';
+import { speech, SpeechError } from '../services/speech';
 
 /** Keys for the whole installation, entered by the person who runs it. Customers never reach this. */
 export const setup = Router();
@@ -101,6 +102,20 @@ const GROUPS: Record<SetupGroup, Group> = {
         if (e instanceof Anthropic.NotFoundError) throw new NotAccepted('The key works, but this Anthropic account cannot use Claude Opus 5.5 yet. Check the account in the Anthropic Console.');
         if (e instanceof Anthropic.APIError && e.status === 429) throw new NotAccepted('The key works, but Anthropic is busy for it right now. Try saving again in a minute.');
         throw new NotAccepted('Puppy could not reach Anthropic to check the key. Try again in a minute.');
+      }
+    },
+  },
+  speech: {
+    name: 'Call analysis',
+    fields: { SARVAM_API_KEY: { label: 'Sarvam API key', secret: true, shape: /^[\w-]{16,200}$/, hint: 'Copy it again from the Sarvam dashboard, under API keys.' } },
+    ready: () => !!env.key('SARVAM_API_KEY'),
+    async check(key) {
+      // One second of silence turned into text: a fraction of a paisa.
+      try {
+        await speech.check(key('SARVAM_API_KEY'));
+      } catch (e) {
+        if (e instanceof SpeechError) throw new NotAccepted(/accept/.test(e.message) ? 'Sarvam did not accept this key. Copy it again from the Sarvam dashboard.' : e.message.replace(/ Puppy tries again later\./, ' Try saving again in a minute.'));
+        throw e;
       }
     },
   },

@@ -1,5 +1,5 @@
 import type { SetupDto, SetupGroup } from '@puppy/shared';
-import { Check, Copy, Eye, EyeOff, Mail, Sparkles, Telescope } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Headphones, Mail, Sparkles, Telescope } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Button, Form } from 'react-bootstrap';
 import { Logo } from '../components/Logo';
@@ -161,6 +161,19 @@ export function SetupPage() {
             <p className="note mb-3">Checking the key is free. Each set of 4 ideas costs about 15 to 30 rupees, and owners can ask for up to 10 sets a day.</p>
           </>}>
           <Field name="ANTHROPIC_API_KEY" label="Anthropic API key" saved={data.groups.ai.saved} secret />
+        </Group>
+        <Group id="speech" title="Call analysis" purpose="Sarvam turns recorded counsellor calls in Telugu and English into text, for Claude to review" icon={<span className="mail-icon"><Headphones size={24} aria-hidden /></span>} ready={data.groups.speech.ready} onSaved={reload}
+          done="Sarvam accepted the key. Owners can now add their calls address under Performance, Settings and CRM."
+          steps={<>
+            <ol>
+              <li><Out to="https://dashboard.sarvam.ai/">Open the Sarvam dashboard</Out> and sign in or create an account. New accounts get ₹100 of free credit.</li>
+              <li>Add credit. Speech to text with the two speakers told apart costs about ₹0.65 a minute of audio.</li>
+              <li>In the account settings, <b>turn off the use of your data to train Sarvam's models</b>, and set your data to be kept for the shortest time offered. Calls hold students' voices, so do this before the first call is sent.</li>
+              <li>Open <b>API keys</b>, create a key named "Puppy", and copy it.</li>
+            </ol>
+            <p className="note mb-3">Checking the key turns one second of silence into text, which costs a fraction of a paisa. Claude's review of each call uses the Anthropic key above, at about ₹0.8 a minute of call.</p>
+          </>}>
+          <Field name="SARVAM_API_KEY" label="Sarvam API key" saved={data.groups.speech.saved} secret />
         </Group>
         <p className="muted small mt-4">Keys are stored encrypted. Saved secrets are never shown again, not even to you.</p>
       </>}

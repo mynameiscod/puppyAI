@@ -2,6 +2,7 @@ import { Queue, UnrecoverableError, Worker, type ConnectionOptions } from 'bullm
 import { Types } from 'mongoose';
 import { env } from '../env';
 import { Account, Crm, Watch, type Id } from '../models';
+import { POLL_DELAY, runCalls } from '../services/calls';
 import { syncCrm } from '../services/crm';
 import { checkAlerts, emailAlerts, sendBriefIfDue } from '../services/performance';
 import { ProviderError } from '../providers';
@@ -45,6 +46,13 @@ export async function queueCrm(tenantId: Id): Promise<void> {
   await getQueue().add('crm', { tenantId: String(tenantId) }, { jobId: `crm-${tenantId}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
 }
 
+/** Call recordings: read the CRM's list of calls, collect what Sarvam finished, send the next batch. A check while Sarvam works carries no read. */
+export async function queueCalls(tenantId: Id, read = true, delay = 0): Promise<void> {
+  // A check has its own id for each 2-minute slot: a job cannot add itself again under the id it is running with.
+  const jobId = read ? `calls-${tenantId}` : `calls-check-${tenantId}-${Math.floor((Date.now() + delay) / POLL_DELAY)}`;
+  await getQueue().add('calls', { tenantId: String(tenantId), read }, { jobId, delay, attempts: 1, removeOnComplete: true, removeOnFail: true });
+}
+
 /** Every hour, after the sync: alerts, the morning brief, and a fresh read of the CRM every 6 hours. */
 export async function runPerformance(now = new Date()): Promise<void> {
   for (const tenantId of await Account.distinct('tenantId')) {
@@ -57,6 +65,7 @@ export async function runPerformance(now = new Date()): Promise<void> {
   }
   const stale = await Crm.find({ provider: 'custom_api', $or: [{ lastSyncAt: null }, { lastSyncAt: { $lt: new Date(now.getTime() - 6 * 3600_000) } }] });
   for (const c of stale) await queueCrm(c.tenantId);
+  for (const c of await Crm.find({ provider: 'custom_api', 'calls.url': { $nin: ['', null] } }).select('tenantId')) await queueCalls(c.tenantId);
 }
 
 export async function queueIdeas(setId: Id): Promise<void> {
@@ -85,6 +94,11 @@ export async function startWorker(): Promise<() => Promise<void>> {
     }
     if (job.name === 'crm') {
       await syncCrm(new Types.ObjectId(String(job.data.tenantId)));
+      return;
+    }
+    if (job.name === 'calls') {
+      const tenantId = new Types.ObjectId(String(job.data.tenantId));
+      if (await runCalls(tenantId, new Date(), job.data.read !== false)) await queueCalls(tenantId, false, POLL_DELAY);
       return;
     }
     if (job.name === 'ideas') {

@@ -40,35 +40,43 @@ const safeLookup: net.LookupFunction = (host, options, done) => {
   });
 };
 
-/** One GET to the client's CRM: https only, public addresses only, no redirects, size and time limits. Kept on an object so tests can replace it. */
-export const crmHttp = {
-  get(address: string, headers: Record<string, string>): Promise<unknown> {
-    let url: URL;
-    try { url = new URL(address); } catch { return Promise.reject(new CrmError('The address does not look right. It should start with https://')); }
-    if (url.protocol !== 'https:') return Promise.reject(new CrmError('The address must start with https://, so your leads travel encrypted.'));
-    if (url.username || url.password) return Promise.reject(new CrmError('Put the key in the key box, not in the address.'));
-    if (net.isIP(url.hostname.replace(/^\[|\]$/g, '')) && isPrivate(url.hostname.replace(/^\[|\]$/g, ''))) return Promise.reject(new CrmError('That address points to a private network. Use your CRM\'s public web address.'));
-    return new Promise((resolve, reject) => {
-      const req = https.get(url, { headers: { Accept: 'application/json', 'User-Agent': 'PuppyAds/1.0', ...headers }, lookup: safeLookup, timeout: 60_000 }, (res) => {
-        const status = res.statusCode ?? 0;
-        if (status >= 300 && status < 400) { res.resume(); return reject(new CrmError('The CRM sent Puppy to another address. Use the final address instead.')); }
-        if (status === 401 || status === 403) { res.resume(); return reject(new CrmError('The CRM did not accept the key. Check the key and the header name.')); }
-        if (status === 404) { res.resume(); return reject(new CrmError('The CRM says this address does not exist. Check it.')); }
-        if (status >= 400) { res.resume(); return reject(new CrmError(`The CRM answered with an error (${status}). Try again later, or check the address.`)); }
-        const chunks: Buffer[] = [];
-        let size = 0;
-        res.on('data', (c: Buffer) => {
-          size += c.length;
-          if (size > MAX_BYTES) { req.destroy(); reject(new CrmError('The CRM sent more than 20 MB. Ask for fewer days with {from} and {to} in the address.')); }
-          else chunks.push(c);
-        });
-        res.on('end', () => {
-          try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { reject(new CrmError('The CRM did not answer with JSON. Check that the address returns leads as JSON.')); }
-        });
+/** One GET: https only, public addresses only, no redirects, size and time limits. */
+function fetchSafe(address: string, headers: Record<string, string>, maxBytes: number, tooBig: string, timeout = 60_000): Promise<{ body: Buffer; type: string }> {
+  let url: URL;
+  try { url = new URL(address); } catch { return Promise.reject(new CrmError('The address does not look right. It should start with https://')); }
+  if (url.protocol !== 'https:') return Promise.reject(new CrmError('The address must start with https://, so your leads travel encrypted.'));
+  if (url.username || url.password) return Promise.reject(new CrmError('Put the key in the key box, not in the address.'));
+  if (net.isIP(url.hostname.replace(/^\[|\]$/g, '')) && isPrivate(url.hostname.replace(/^\[|\]$/g, ''))) return Promise.reject(new CrmError('That address points to a private network. Use your CRM\'s public web address.'));
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'PuppyAds/1.0', ...headers }, lookup: safeLookup, timeout }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400) { res.resume(); return reject(new CrmError('The CRM sent Puppy to another address. Use the final address instead.')); }
+      if (status === 401 || status === 403) { res.resume(); return reject(new CrmError('The CRM did not accept the key. Check the key and the header name.')); }
+      if (status === 404) { res.resume(); return reject(new CrmError('The CRM says this address does not exist. Check it.')); }
+      if (status >= 400) { res.resume(); return reject(new CrmError(`The CRM answered with an error (${status}). Try again later, or check the address.`)); }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on('data', (c: Buffer) => {
+        size += c.length;
+        if (size > maxBytes) { req.destroy(); reject(new CrmError(tooBig)); }
+        else chunks.push(c);
       });
-      req.on('timeout', () => req.destroy(new CrmError('The CRM took longer than a minute to answer. Try again, or ask for fewer days.')));
-      req.on('error', (e) => reject(e instanceof CrmError ? e : new CrmError('Puppy could not reach the CRM at that address. Check it, and that it is open to the internet.')));
+      res.on('end', () => resolve({ body: Buffer.concat(chunks), type: String(res.headers['content-type'] ?? '') }));
     });
+    req.on('timeout', () => req.destroy(new CrmError('The CRM took too long to answer. Try again later.')));
+    req.on('error', (e) => reject(e instanceof CrmError ? e : new CrmError('Puppy could not reach the CRM at that address. Check it, and that it is open to the internet.')));
+  });
+}
+
+/** Calls to the client's CRM. Kept on an object so tests can replace them. */
+export const crmHttp = {
+  async get(address: string, headers: Record<string, string>): Promise<unknown> {
+    const { body } = await fetchSafe(address, { Accept: 'application/json', ...headers }, MAX_BYTES, 'The CRM sent more than 20 MB. Ask for fewer days with {from} and {to} in the address.');
+    try { return JSON.parse(body.toString('utf8')); } catch { throw new CrmError('The CRM did not answer with JSON. Check that the address returns leads as JSON.'); }
+  },
+  /** A call recording: at most 100 MB, which is hours of phone audio. */
+  audio(address: string, headers: Record<string, string>): Promise<{ body: Buffer; type: string }> {
+    return fetchSafe(address, headers, 100 * 1024 * 1024, 'The recording is bigger than 100 MB.', 5 * 60_000);
   },
 };
 
@@ -214,11 +222,11 @@ async function learnStages(tenantId: Id) {
   if (fresh.length) await Crm.updateOne({ _id: crm._id }, { stageMap: [...known, ...fresh] });
 }
 
-export function fillAddress(url: string, now: Date, timezone = 'Asia/Kolkata') {
+export function fillAddress(url: string, now: Date, timezone = 'Asia/Kolkata', days = CRM_DAYS) {
   const to = todayIn(timezone, now);
-  return url.replace(/\{from\}/g, encodeURIComponent(addDays(to, -CRM_DAYS))).replace(/\{to\}/g, encodeURIComponent(to));
+  return url.replace(/\{from\}/g, encodeURIComponent(addDays(to, -days))).replace(/\{to\}/g, encodeURIComponent(to));
 }
-const headersFor = (authHeader: string, token: string): Record<string, string> =>
+export const headersFor = (authHeader: string, token: string): Record<string, string> =>
   authHeader && token ? { [authHeader]: /^authorization$/i.test(authHeader) && !/\s/.test(token) ? `Bearer ${token}` : token } : {};
 
 /** Tries an address before it is saved, and lists the fields of its leads with a short example each. */
