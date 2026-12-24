@@ -221,6 +221,7 @@ const crmSchema = new Schema({
     url: { type: String, default: '' },
     recordsPath: { type: String, default: '' },
     mapping: { type: Schema.Types.Mixed, default: {} },
+    source: { type: String, enum: ['auto', 'recording'], default: 'auto' },
     monthlyMinutes: { type: Number, default: 1000 },
     minSeconds: { type: Number, default: 60 },
     lastReadAt: { type: Date, default: null },
@@ -237,8 +238,11 @@ const callSchema = new Schema({
   counselor: { type: String, default: '' },
   at: { type: Date, required: true },
   seconds: { type: Number, default: null },
-  // Kept only until the audio is fetched.
+  // Kept only until the review is done: the link to the audio, and the CRM's transcript when it gives one.
   recordingUrl: { type: String, default: '', select: false },
+  transcript: { type: String, default: '', select: false },
+  // Where the words came from: the CRM's transcript, or Sarvam from the recording.
+  via: { type: String, default: '' },
   state: { type: String, enum: ['waiting', 'sent', 'done', 'skipped', 'failed'], default: 'waiting' },
   note: { type: String, default: '' },
   batchId: { type: Schema.Types.ObjectId, default: null },
@@ -251,6 +255,7 @@ const callSchema = new Schema({
   tip: { type: String, default: '' },
   objections: { type: [callObjectionSchema], default: [] },
   checks: { type: Schema.Types.Mixed, default: {} },
+  // Length of the call reviewed, counted against the month's minutes.
   speechSeconds: { type: Number, default: 0 },
   // Rupees.
   cost: { type: Number, default: 0 },

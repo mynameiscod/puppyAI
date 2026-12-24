@@ -1,5 +1,5 @@
 import {
-  ALERT_KINDS, CALL_FIELDS, EMPTY_CALL_MAPPING, type CallField, type CallMapping, type CallsSetupDto, CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS, REASON_GROUPS,
+  ALERT_KINDS, CALL_FIELDS, CALL_SOURCES, EMPTY_CALL_MAPPING, REVIEW_RATE, type CallField, type CallMapping, type CallSource, type CallsSetupDto, CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS, REASON_GROUPS,
   type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type ReasonGroup, type PerformanceSettings, type PlanningDto,
 } from '@puppy/shared';
 import { ArrowLeft, Check, FileUp, Headphones, Lock, RefreshCw, Trash2, Webhook } from 'lucide-react';
@@ -261,7 +261,7 @@ function Stages({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
 
 /** Header names that usually mean each call field. */
 const CALL_LIKELY: Record<CallField, RegExp> = {
-  id: /^(_?id|call.?id|call.?sid|uuid)$/i, at: /start|created|call.?(time|date|at)|^(time|date)$/i, recording: /record|audio|file|url|link/i,
+  id: /^(_?id|call.?id|call.?sid|uuid)$/i, at: /start|created|call.?(time|date|at)|^(time|date)$/i, transcript: /transcri|conversation|dialogue/i, recording: /record|audio|file|url|link/i,
   leadId: /lead.?id|lead$/i, counselor: /counsel|agent|caller|user|staff|owner/i, seconds: /duration|length|seconds|secs/i,
 };
 const guessCalls = (names: string[]): CallMapping =>
@@ -274,11 +274,12 @@ function CallsSetup() {
   const [mapping, setMapping] = useState<CallMapping>(EMPTY_CALL_MAPPING);
   const [minutes, setMinutes] = useState(1000);
   const [minSeconds, setMinSeconds] = useState(60);
+  const [source, setSource] = useState<CallSource>('auto');
   const [test, setTest] = useState<CrmTestDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<[string, boolean] | null>(null);
   useEffect(() => {
-    if (c && url === null) { setUrl(c.url); setPath(c.recordsPath); setMapping(c.mapping); setMinutes(c.monthlyMinutes); setMinSeconds(c.minSeconds); }
+    if (c && url === null) { setUrl(c.url); setPath(c.recordsPath); setMapping(c.mapping); setMinutes(c.monthlyMinutes); setMinSeconds(c.minSeconds); setSource(c.source); }
   }, [c, url]);
   if (!c || url === null) return <section className="panel">{error || 'Loading…'}</section>;
   const names = test?.fields.map((f) => f.name) ?? Object.values(c.mapping).filter(Boolean);
@@ -294,17 +295,19 @@ function CallsSetup() {
   const save = async (off = false) => {
     setBusy(true); setMsg(null);
     try {
-      await http.put('/calls/setup', { url: off ? '' : url, recordsPath: path, mapping, monthlyMinutes: minutes, minSeconds });
+      await http.put('/calls/setup', { url: off ? '' : url, recordsPath: path, mapping, source, monthlyMinutes: minutes, minSeconds });
       if (off) setUrl('');
       setMsg([off ? 'Call analysis is off.' : 'Saved. Puppy reads the calls now, and then every hour.', true]); void reload();
     } catch (e) { setMsg([errorText(e), false]); } finally { setBusy(false); }
   };
-  const cost = Math.round(minutes * 1.4);
+  const both = !!mapping.transcript && !!mapping.recording;
+  const rate = mapping.transcript && (source === 'auto' || !mapping.recording) ? REVIEW_RATE.transcript : REVIEW_RATE.recording;
   return (
     <section className="panel" aria-label="Call recordings">
       <div className="panel-head"><h2 className="h-icon"><Headphones size={18} aria-hidden /> Call recordings</h2>{c.url && <span className="pill good">On</span>}</div>
-      <p className="muted">Give Puppy the address in your CRM that lists recorded calls, each with a link to its audio. Puppy uses the same key as your leads. Each new call is turned into text by Sarvam and reviewed by Claude. Puppy keeps only the review: never the recording or the words said.</p>
-      {(!c.speechReady || !c.aiReady) && <p className="alert alert-warning">{!c.speechReady ? 'The Sarvam key is not set up yet. ' : ''}{!c.aiReady ? 'The Anthropic key is not set up yet. ' : ''}Ask the person who runs Puppy to add it on the Setup page. Calls wait until then.</p>}
+      <p className="muted">Give Puppy the address in your CRM that lists recorded calls, with each call's transcript, a link to its recording, or both. Puppy uses the same key as your leads. Claude reviews each new call from the CRM's transcript; when there is none, Sarvam first turns the recording into text. Puppy keeps only the review: never the recording or the words said.</p>
+      {!c.aiReady && <p className="alert alert-warning">The Anthropic key is not set up yet. Ask the person who runs Puppy to add it on the Setup page. Calls wait until then.</p>}
+      {c.aiReady && !c.speechReady && mapping.recording && <p className="alert alert-info">Sarvam is not set up, so calls with only a recording wait. Calls with a transcript are reviewed. Ask the person who runs Puppy to add the Sarvam key on the Setup page.</p>}
       {c.url && (
         <div className="crm-status">
           <span><b>{count(c.counts.done)}</b> reviewed · <b>{count(c.counts.waiting + c.counts.sent)}</b> waiting · {count(c.counts.skipped)} skipped as too short or too old{c.counts.failed ? ` · ${count(c.counts.failed)} could not be reviewed` : ''} · <b>{count(c.minutesThisMonth)}</b> of {count(c.monthlyMinutes)} minutes used this month{c.lastReadAt ? ` · read ${ago(c.lastReadAt)}` : ''}</span>
@@ -317,7 +320,7 @@ function CallsSetup() {
         <label>Where the list sits <small className="muted">(optional)</small><input className="form-control" value={path} onChange={(e) => setPath(e.target.value)} placeholder="For example: data or data.calls" /></label>
         <label>Most minutes to review each month
           <input className="form-control" type="number" min={0} step={100} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
-          <small className="muted">About ₹{count(cost)} a month at most: roughly ₹1.4 a minute for speech to text and Claude. Newest calls go first.</small>
+          <small className="muted">About ₹{count(Math.round(minutes * rate))} a month at most: about ₹{REVIEW_RATE.transcript} a minute from a transcript, ₹{REVIEW_RATE.recording} from a recording. Newest calls go first.</small>
         </label>
         <label>Skip calls shorter than (seconds)
           <input className="form-control" type="number" min={0} max={600} value={minSeconds} onChange={(e) => setMinSeconds(Number(e.target.value))} />
@@ -341,6 +344,13 @@ function CallsSetup() {
           ))}
         </div>
       </>}
+      {both && (
+        <fieldset className="mt-3"><legend>When a call has both a transcript and a recording, use</legend>
+          <div className="set-checks">{CALL_SOURCES.map((o) => (
+            <label key={o.id} className="check"><input type="radio" name="call-source" checked={source === o.id} onChange={() => setSource(o.id)} /> <span><b>{o.label}</b><small className="muted">{o.hint}</small></span></label>
+          ))}</div>
+        </fieldset>
+      )}
       <div className="set-save">
         <Button disabled={busy || !url || !names.length} onClick={() => save()}>Save and read calls</Button>
         {c.url && <Button variant="outline-secondary" disabled={busy} onClick={() => save(true)}>Turn off</Button>}

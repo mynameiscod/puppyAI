@@ -38,8 +38,8 @@ function NotReady({ d, owner }: { d: CallsDto; owner: boolean }) {
       <h2 className="h-icon"><Headphones size={18} aria-hidden /> Learn from your counsellors' calls</h2>
       <p>Puppy can listen to the calls your counsellors record. It finds what makes students hesitate, how each call ended, and one thing each counsellor can do better. It keeps only what it found: never the recording or the words said.</p>
       <ol className="mb-0">
-        {!d.setup.connected && <li>Your CRM needs to share a list of calls, each with a link to its recording. Ask your CRM provider for it{owner ? <>, then add it under <Link to="/performance/settings">Settings and CRM</Link></> : ', and ask the owner to add it under Settings and CRM'}.</li>}
-        {!d.setup.speechReady && <li>The person who runs Puppy adds a Sarvam key on the Setup page. Sarvam turns Telugu and English speech into text.</li>}
+        {!d.setup.connected && <li>Your CRM needs to share a list of calls, each with its transcript or a link to its recording. Ask your CRM provider for it{owner ? <>, then add it under <Link to="/performance/settings">Settings and CRM</Link></> : ', and ask the owner to add it under Settings and CRM'}.</li>}
+        {!d.setup.speechReady && <li>If your CRM gives recordings without transcripts, the person who runs Puppy adds a Sarvam key on the Setup page. Sarvam turns Telugu and English speech into text.</li>}
         {!d.setup.aiReady && <li>The person who runs Puppy adds an Anthropic key on the Setup page, so Claude can review the calls.</li>}
       </ol>
     </section>
@@ -55,7 +55,8 @@ export function CallsPage({ owner }: { owner: boolean }) {
     </header>
   );
   if (!d) return <div className="page">{head}<PerfTabs /><div className="panel empty">{error ? <><p>{error}</p><Button onClick={reload}>Try again</Button></> : <div className="spinner-border text-primary" role="status"><span className="visually-hidden">Loading</span></div>}</div></div>;
-  const ready = d.setup.connected && d.setup.speechReady && d.setup.aiReady;
+  // Sarvam is needed only for calls without a transcript, so the page works without it.
+  const ready = d.setup.connected && d.setup.aiReady;
   if (!ready || !d.calls) return (
     <div className="page">{head}<PerfTabs />
       {!ready ? <NotReady d={d} owner={owner} /> : (
@@ -158,7 +159,7 @@ export function CallsPage({ owner }: { owner: boolean }) {
             </div>
           </section>
         </details>
-        <p className="note">These reviews cost about {money(d.cost, 'INR')} for speech to text and Claude.{d.failed ? ` ${d.failed === 1 ? '1 call' : `${count(d.failed)} calls`} could not be reviewed.` : ''} Puppy keeps only what is shown here: the recordings and the words said are not stored.</p>
+        <p className="note">These reviews cost about {money(d.cost, 'INR')}.{d.failed ? ` ${d.failed === 1 ? '1 call' : `${count(d.failed)} calls`} could not be reviewed.` : ''} Puppy keeps only what is shown here: the recordings and the words said are not stored.</p>
       </div>
     </div>
   );

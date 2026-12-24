@@ -371,7 +371,7 @@ performance.post('/calls/test', requireOwner, body('url').isString().isLength({ 
 
 performance.put('/calls/setup', requireOwner, body('url').isString().isLength({ max: 500 }), body('recordsPath').optional().isString().isLength({ max: 120 }),
   body('mapping').isObject(), ...CALL_FIELDS.map((f) => body(`mapping.${f.id}`).optional().isString().isLength({ max: 120 })),
-  body('monthlyMinutes').isInt({ min: 0, max: 100_000 }), body('minSeconds').isInt({ min: 0, max: 600 }),
+  body('monthlyMinutes').isInt({ min: 0, max: 100_000 }), body('minSeconds').isInt({ min: 0, max: 600 }), body('source').optional().isIn(['auto', 'recording']),
   async (req: Request, res: Response) => {
     if (bad(req, res, 'Check the call settings and try again.')) return;
     const { tenantId, name } = me(req);
@@ -380,10 +380,11 @@ performance.put('/calls/setup', requireOwner, body('url').isString().isLength({ 
     const url = String(req.body.url).trim();
     const mapping = Object.fromEntries(CALL_FIELDS.map((f) => [f.id, String(req.body.mapping[f.id] ?? '').trim()]));
     if (url && !/^https:\/\//.test(url)) return void res.status(400).json({ error: 'The address must start with https://' });
-    if (url && (!mapping.id || !mapping.at || !mapping.recording)) return void res.status(400).json({ error: 'Pick the fields for Call ID, Call time and Recording link.' });
+    if (url && (!mapping.id || !mapping.at)) return void res.status(400).json({ error: 'Pick the fields for Call ID and Call time.' });
+    if (url && !mapping.recording && !mapping.transcript) return void res.status(400).json({ error: 'Pick the field for the Transcript, the Recording link, or both.' });
     await Crm.updateOne({ _id: crm._id }, { $set: {
       'calls.url': url, 'calls.recordsPath': String(req.body.recordsPath ?? '').trim(), 'calls.mapping': mapping,
-      'calls.monthlyMinutes': Number(req.body.monthlyMinutes), 'calls.minSeconds': Number(req.body.minSeconds), ...(url ? {} : { 'calls.lastError': null }),
+      'calls.source': req.body.source === 'recording' ? 'recording' : 'auto', 'calls.monthlyMinutes': Number(req.body.monthlyMinutes), 'calls.minSeconds': Number(req.body.minSeconds), ...(url ? {} : { 'calls.lastError': null }),
     } });
     await logActivity(tenantId, name, url ? 'Set up call recordings' : 'Turned off call recordings');
     if (url) await queueCalls(tenantId);

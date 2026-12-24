@@ -1,15 +1,28 @@
-/** Fields Puppy reads from each call in the CRM. The recording is fetched once, analysed and thrown away. */
+/**
+ * Fields Puppy reads from each call in the CRM. A call needs a transcript or a recording link, or both.
+ * The transcript or recording is used once for the review and then thrown away.
+ */
 export const CALL_FIELDS = [
   { id: 'id', label: 'Call ID', need: true, hint: 'Unique for each call' },
   { id: 'at', label: 'Call time', need: true, hint: 'When the call happened' },
-  { id: 'recording', label: 'Recording link', need: true, hint: 'A web link to the call\'s audio file' },
+  { id: 'transcript', label: 'Transcript', need: false, hint: 'The words of the call, if your CRM writes them. Then Puppy needs no recording' },
+  { id: 'recording', label: 'Recording link', need: false, hint: 'A web link to the call\'s audio file. Puppy turns it into text when there is no transcript' },
   { id: 'leadId', label: 'Lead ID', need: false, hint: 'The lead the call was with: the same ID as in your leads' },
   { id: 'counselor', label: 'Counsellor', need: false, hint: 'Who made the call: the staff member\'s name only' },
   { id: 'seconds', label: 'Call length', need: false, hint: 'How long the call was, in seconds' },
 ] as const;
 export type CallField = (typeof CALL_FIELDS)[number]['id'];
 export type CallMapping = Record<CallField, string>;
-export const EMPTY_CALL_MAPPING: CallMapping = { id: '', at: '', recording: '', leadId: '', counselor: '', seconds: '' };
+export const EMPTY_CALL_MAPPING: CallMapping = { id: '', at: '', transcript: '', recording: '', leadId: '', counselor: '', seconds: '' };
+
+/** Where the words of a call come from when the CRM gives both. */
+export type CallSource = 'auto' | 'recording';
+export const CALL_SOURCES: { id: CallSource; label: string; hint: string }[] = [
+  { id: 'auto', label: 'The CRM\'s transcript, when there is one', hint: 'Cheaper: Claude reads the transcript your CRM wrote. Calls without one use the recording.' },
+  { id: 'recording', label: 'Always the recording', hint: 'Puppy turns each recording into text with Sarvam. Choose this if the CRM\'s transcripts miss much of the Telugu.' },
+];
+/** Rupees a minute of call: Claude's review alone, and with Sarvam's speech to text first. */
+export const REVIEW_RATE = { transcript: 0.8, recording: 1.45 };
 
 /** What made the student or parent hesitate. A fixed list, so calls can be counted together. */
 export const OBJECTIONS = [
@@ -58,7 +71,7 @@ export type CheckAnswer = 'yes' | 'no' | 'na';
 
 /** The owner's settings for call recordings, and where things stand. */
 export interface CallsSetupDto {
-  url: string; recordsPath: string; mapping: CallMapping;
+  url: string; recordsPath: string; mapping: CallMapping; source: CallSource;
   /** Most minutes of audio Puppy analyses in a calendar month, to cap the cost. */
   monthlyMinutes: number;
   /** Shorter calls are skipped: they are usually no answer or a wrong number. */

@@ -21,7 +21,7 @@ import { savedKeys } from '../src/env';
 import { queueCalls } from '../src/jobs/queue';
 import { signIn } from '../src/middleware/auth';
 import { Call, CallBatch, Crm, Tenant, User } from '../src/models';
-import { buildCalls, collectCalls, readCalls, runCalls, scrub, sendCalls, toSeconds } from '../src/services/calls';
+import { buildCalls, collectCalls, readCalls, reviewTranscripts, runCalls, scrub, sendCalls, toSeconds, transcriptText } from '../src/services/calls';
 import { crmHttp, sealToken } from '../src/services/crm';
 import { audioExt, readTranscript, speech } from '../src/services/speech';
 
@@ -32,7 +32,7 @@ beforeEach(() => { savedKeys.set('ANTHROPIC_API_KEY', 'sk-ant-test-key-012345678
 afterEach(async () => { jest.restoreAllMocks(); mockStream.mockReset(); (queueCalls as jest.Mock).mockClear(); savedKeys.clear(); await clearDb(); });
 
 const NOW = new Date('2026-12-24T06:00:00Z');
-const MAPPING = { id: 'callId', at: 'startedAt', recording: 'recordingUrl', leadId: 'leadId', counselor: 'counsellor', seconds: 'duration' };
+const MAPPING = { id: 'callId', at: 'startedAt', transcript: '', recording: 'recordingUrl', leadId: 'leadId', counselor: 'counsellor', seconds: 'duration' };
 
 async function workspace(calls: Record<string, unknown> = {}) {
   const tenant = await Tenant.create({ name: 'Rival Academy' });
@@ -187,6 +187,58 @@ test('Puppy talks to Sarvam the way its API asks', async () => {
   expect([start![0], start![1]!.method]).toEqual(['https://api.sarvam.ai/speech-to-text/job/v1/job-9/start', 'POST']);
 });
 
+test('transcripts as CRMs write them', () => {
+  expect(transcriptText('  Hello there  ')).toBe('Hello there');
+  expect(transcriptText([{ speaker: 'Agent', text: 'Namaste' }, { speaker: 'Customer', text: 'Fee entha?' }, { speaker: 'Agent', text: '' }])).toBe('Agent: Namaste\nCustomer: Fee entha?');
+  expect(transcriptText({ segments: [{ speaker_id: 0, transcript: 'Hi' }, { speaker_id: 1, transcript: 'Hello' }] })).toBe('0: Hi\n1: Hello');
+  expect(transcriptText(['Line one', 'Line two'])).toBe('Line one\nLine two');
+  expect(transcriptText({ utterances: [{ role: 'counsellor', content: 'Demo on Monday?' }] })).toBe('counsellor: Demo on Monday?');
+  expect([transcriptText(null), transcriptText(42), transcriptText({ other: 1 })]).toEqual(['', '', '']);
+});
+
+test('a CRM that writes transcripts needs no Sarvam: Claude reviews them straight away, and "always the recording" is the owner\'s choice', async () => {
+  const tenantId = await workspace({ mapping: { ...MAPPING, transcript: 'analysis.transcript' } });
+  savedKeys.delete('SARVAM_API_KEY');
+  const words = [{ speaker: 'Agent', text: 'Namaste, Java Full Stack course gurinchi call chestunnanu.' }, { speaker: 'Customer', text: 'Fee entha? Placement guarantee unda?' }];
+  const list = { data: [
+    { callId: 'T1', startedAt: '2026-12-23 10:00:00', counsellor: 'Swarna', duration: '300', analysis: { transcript: words } },
+    { callId: 'T2', startedAt: '2026-12-23 11:00:00', counsellor: 'Kavitha', duration: '200', recordingUrl: 'https://crm.example.com/rec/2.mp3', analysis: { transcript: words } },
+    { callId: 'T3', startedAt: '2026-12-23 12:00:00', counsellor: 'Kavitha', duration: '200', recordingUrl: 'https://crm.example.com/rec/3.mp3' },
+  ] };
+  jest.spyOn(crmHttp, 'get').mockResolvedValue(list);
+  const createJob = jest.spyOn(speech, 'createJob');
+  mockStream.mockResolvedValue(review());
+
+  expect(await runCalls(tenantId, NOW)).toBe(false);
+  expect(createJob).not.toHaveBeenCalled();
+  expect(mockStream).toHaveBeenCalledTimes(2);
+  expect(mockStream.mock.calls[0][0].messages[0].content).toContain('Agent: Namaste, Java Full Stack');
+  const t1 = await Call.findOne({ tenantId, externalId: 'T1' }).select('+transcript +recordingUrl');
+  // The CRM's transcript is used once and not kept.
+  expect(t1).toMatchObject({ state: 'done', via: 'crm', speechSeconds: 300, transcript: '', recordingUrl: '' });
+  // No Sarvam cost: only Claude's 5,000 + 1,000 tokens.
+  expect(t1!.cost).toBeCloseTo(0.04 * 88, 1);
+  // Only a recording and no Sarvam key: it waits.
+  expect(await Call.findOne({ tenantId, externalId: 'T3' })).toMatchObject({ state: 'waiting' });
+
+  // With "always the recording" and Sarvam set up, a call with both goes to Sarvam.
+  await Call.deleteMany({ tenantId });
+  await Crm.updateOne({ tenantId }, { 'calls.source': 'recording' });
+  savedKeys.set('SARVAM_API_KEY', 'sk_test_sarvam_0123456789');
+  mockStream.mockClear();
+  jest.spyOn(crmHttp, 'audio').mockResolvedValue({ body: Buffer.alloc(5000, 1), type: 'audio/mpeg' });
+  createJob.mockResolvedValue('job-3');
+  const upload = jest.spyOn(speech, 'upload').mockResolvedValue();
+  jest.spyOn(speech, 'start').mockResolvedValue();
+  await readCalls(tenantId, NOW);
+  expect(await reviewTranscripts(tenantId, NOW)).toBe(false);
+  // T1 has no recording, so its transcript is used.
+  expect(mockStream).toHaveBeenCalledTimes(1);
+  expect(await sendCalls(tenantId, NOW)).toBe(true);
+  expect(upload.mock.calls[0]![2]).toHaveLength(2);
+  expect((await Call.find({ tenantId, state: 'sent' }).select('+transcript')).map((c) => [c.externalId, c.transcript]).sort()).toEqual([['T2', ''], ['T3', '']]);
+});
+
 test('owners set up the calls address; everyone sees the Calls page', async () => {
   const tenantId = await workspace({ url: '' });
   const user = async (role: 'owner' | 'viewer') => {
@@ -203,7 +255,7 @@ test('owners set up the calls address; everyone sees the Calls page', async () =
   expect((await viewer(request(app).put('/api/calls/setup').send({ url: '', mapping: {}, monthlyMinutes: 10, minSeconds: 60 }))).status).toBe(403);
 
   const body = { url: 'https://crm.example.com/api/calls', recordsPath: 'data', mapping: { ...MAPPING, recording: '' }, monthlyMinutes: 600, minSeconds: 45 };
-  expect((await owner(request(app).put('/api/calls/setup').send(body))).body.error).toMatch(/Recording link/);
+  expect((await owner(request(app).put('/api/calls/setup').send(body))).body.error).toMatch(/Transcript, the Recording link, or both/);
   expect((await owner(request(app).put('/api/calls/setup').send({ ...body, url: 'http://crm.example.com/x', mapping: MAPPING }))).body.error).toMatch(/https/);
   const saved = await owner(request(app).put('/api/calls/setup').send({ ...body, mapping: MAPPING }));
   expect(saved.status).toBe(200);
@@ -214,4 +266,10 @@ test('owners set up the calls address; everyone sees the Calls page', async () =
   const test_ = await owner(request(app).post('/api/calls/test').send({ url: 'https://crm.example.com/api/calls', recordsPath: 'data' }));
   expect(test_.body.count).toBe(5);
   expect(test_.body.fields.map((f: { name: string }) => f.name)).toContain('recordingUrl');
+  jest.spyOn(crmHttp, 'get').mockResolvedValue({ data: [{ callId: 'X', analysis: { transcript: [{ speaker: 'A', text: 'hi' }], score: 25 } }] });
+  const nested = await owner(request(app).post('/api/calls/test').send({ url: 'https://crm.example.com/api/calls', recordsPath: 'data' }));
+  expect(nested.body.fields).toEqual(expect.arrayContaining([{ name: 'analysis.transcript', example: 'a list of 1 parts' }, { name: 'analysis.score', example: '25' }]));
+  const onlyWords = await owner(request(app).put('/api/calls/setup').send({ ...body, mapping: { ...MAPPING, recording: '', transcript: 'analysis.transcript' }, source: 'auto' }));
+  expect(onlyWords.status).toBe(200);
+  expect(onlyWords.body).toMatchObject({ source: 'auto', mapping: { transcript: 'analysis.transcript', recording: '' } });
 });

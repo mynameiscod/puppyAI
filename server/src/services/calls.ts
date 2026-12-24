@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import {
   CALL_CHECKS, CALL_FIELDS, CALL_OUTCOMES, EMPTY_CALL_MAPPING, GOOD_OUTCOMES, OBJECTIONS,
-  type CallCheck, type CallMapping, type CallOutcome, type CallsDto, type CallsSetupDto, type CheckAnswer, type Objection,
+  type CallCheck, type CallMapping, type CallOutcome, type CallsDto, type CallsSetupDto, type CallSource, type CheckAnswer, type Objection,
 } from '@puppy/shared';
 import { env } from '../env';
 import { Call, CallBatch, Crm, type Id } from '../models';
@@ -39,6 +39,55 @@ export function toSeconds(value: string): number | null {
   return m ? Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
 }
 
+/** A field as the CRM sent it, read as "a.b.c". */
+function rawAt(record: Record<string, unknown>, path: string): unknown {
+  if (!path) return undefined;
+  if (path in record) return record[path];
+  let at: unknown = record;
+  for (const part of path.split('.')) at = at && typeof at === 'object' ? (at as Record<string, unknown>)[part] : undefined;
+  return at;
+}
+
+const SPEAKER_KEYS = ['speaker', 'speaker_label', 'speakerLabel', 'speaker_id', 'speakerId', 'role', 'channel', 'from', 'who'];
+const TEXT_KEYS = ['text', 'transcript', 'content', 'utterance', 'sentence', 'message', 'words'];
+const PART_KEYS = ['entries', 'segments', 'utterances', 'turns', 'parts', 'lines', 'sentences', 'messages'];
+/**
+ * A transcript as CRMs write it: plain text, a list of lines, or a list of parts such as
+ * { speaker: "Agent", text: "..." }, possibly inside { segments: [...] }. Speaker labels are kept.
+ */
+export function transcriptText(value: unknown, depth = 0): string {
+  if (typeof value === 'string') return value.trim();
+  if (depth > 3 || value == null) return '';
+  if (Array.isArray(value)) {
+    return value.map((part) => {
+      if (typeof part === 'string') return part.trim();
+      if (!part || typeof part !== 'object') return '';
+      const o = part as Record<string, unknown>;
+      const text = TEXT_KEYS.map((k) => o[k]).find((v) => typeof v === 'string' || Array.isArray(v));
+      if (text === undefined) return transcriptText(o, depth + 1);
+      const who = SPEAKER_KEYS.map((k) => o[k]).find((v) => typeof v === 'string' || typeof v === 'number');
+      const words = transcriptText(text, depth + 1);
+      return words && who !== undefined && who !== '' ? `${String(who).slice(0, 30)}: ${words}` : words;
+    }).filter(Boolean).join('\n');
+  }
+  if (typeof value === 'object') {
+    const o = value as Record<string, unknown>;
+    const inner = [...PART_KEYS, ...TEXT_KEYS].map((k) => o[k]).find((v) => v != null);
+    return inner === undefined ? '' : transcriptText(inner, depth + 1);
+  }
+  return '';
+}
+
+/** Every field of a call, for matching: plain values with an example, and lists (like a transcript in parts) with their size. */
+function listFields(record: Record<string, unknown>, out: Map<string, string>, prefix = '', depth = 0) {
+  for (const [k, v] of Object.entries(record)) {
+    const name = prefix ? `${prefix}.${k}` : k;
+    if (Array.isArray(v)) { if (!out.get(name)) out.set(name, v.length ? `a list of ${v.length} parts` : ''); }
+    else if (v && typeof v === 'object' && depth < 2) listFields(v as Record<string, unknown>, out, name, depth + 1);
+    else if (v != null && typeof v !== 'object' && !out.get(name)) out.set(name, String(v).slice(0, 40));
+  }
+}
+
 const mappingOf = (crm: { calls?: { mapping?: unknown } | null }): CallMapping => ({ ...EMPTY_CALL_MAPPING, ...((crm.calls?.mapping ?? {}) as CallMapping) });
 const sameHost = (a: string, b: string) => { try { return new URL(a).host === new URL(b).host; } catch { return false; } };
 
@@ -61,11 +110,11 @@ export async function testCalls(tenantId: Id, url: string, recordsPath: string, 
   const token = crm.sealedToken ? open(crm.sealedToken, tokenContext(tenantId)) : '';
   const records = findRecords(await crmHttp.get(fillAddress(url, now, 'Asia/Kolkata', READ_DAYS), headersFor(crm.authHeader, token)), recordsPath);
   const fields = new Map<string, string>();
-  for (const r of records.slice(0, 20)) for (const [k, v] of Object.entries(flatten(r))) if (!fields.has(k) || (!fields.get(k) && v)) fields.set(k, v.slice(0, 40));
+  for (const r of records.slice(0, 20)) listFields(r, fields);
   return { count: records.length, fields: [...fields].slice(0, 80).map(([name, example]) => ({ name, example })) };
 }
 
-/** Reads the list of calls from the CRM and notes new ones. Recordings are fetched later, in batches. */
+/** Reads the list of calls from the CRM and notes new ones. They are reviewed later: transcripts straight away, recordings in batches. */
 export async function readCalls(tenantId: Id, now = new Date()): Promise<void> {
   const crm = await Crm.findOne({ tenantId }).select('+sealedToken');
   if (!crm || crm.provider !== 'custom_api' || !crm.calls?.url) return;
@@ -77,16 +126,19 @@ export async function readCalls(tenantId: Id, now = new Date()): Promise<void> {
     const oldest = new Date(now.getTime() - FRESH_DAYS * 86_400_000);
     const ops = findRecords(body, crm.calls.recordsPath ?? '').slice(0, 20_000).flatMap((r) => {
       const f = flatten(r);
-      const id = clip(f[m.id], 100), at = toTime(f[m.at] ?? ''), link = clip(f[m.recording], 2000);
-      // A call with no recording yet may get one by the next read.
-      if (!id || !at || !/^https:\/\//i.test(link)) return [];
+      const id = clip(f[m.id], 100), at = toTime(f[m.at] ?? '');
+      const link = m.recording ? clip(f[m.recording], 2000) : '';
+      const words = m.transcript ? transcriptText(rawAt(r, m.transcript)).slice(0, MAX_TRANSCRIPT) : '';
+      const hasLink = /^https:\/\//i.test(link);
+      // A call with neither yet may get one by the next read.
+      if (!id || !at || (!hasLink && !words)) return [];
       const seconds = m.seconds ? toSeconds(f[m.seconds] ?? '') : null;
       const skip = seconds !== null && seconds < minSeconds ? `Shorter than ${minSeconds} seconds` : at < oldest ? `Older than ${FRESH_DAYS} days when Puppy first saw it` : '';
       const filter = { tenantId, externalId: id };
       return [
-        { updateOne: { filter, update: { $set: { leadId: clip(f[m.leadId], 100), counselor: clip(f[m.counselor], 60), at, seconds }, $setOnInsert: { state: skip ? 'skipped' : 'waiting', note: skip, recordingUrl: skip ? '' : link } }, upsert: true } },
-        // Links to recordings often expire, so a waiting call keeps the newest one.
-        ...(skip ? [] : [{ updateOne: { filter: { ...filter, state: 'waiting' }, update: { $set: { recordingUrl: link } } } }]),
+        { updateOne: { filter, update: { $set: { leadId: clip(f[m.leadId], 100), counselor: clip(f[m.counselor], 60), at, seconds }, $setOnInsert: { state: skip ? 'skipped' : 'waiting', note: skip, recordingUrl: skip || !hasLink ? '' : link, transcript: skip ? '' : words } }, upsert: true } },
+        // Links to recordings often expire, and a transcript may arrive after the call, so a waiting call keeps the newest of each.
+        ...(skip ? [] : [{ updateOne: { filter: { ...filter, state: 'waiting' }, update: { $set: { recordingUrl: hasLink ? link : '', transcript: words } } } }]),
       ];
     });
     for (let i = 0; i < ops.length; i += 1000) await Call.bulkWrite(ops.slice(i, i + 1000) as any, { ordered: true });
@@ -106,7 +158,10 @@ export async function sendCalls(tenantId: Id, now = new Date()): Promise<boolean
   const crm = await Crm.findOne({ tenantId }).select('+sealedToken');
   if (!crm?.calls?.url) return false;
   let left = (crm.calls.monthlyMinutes ?? 0) * 60 - (await minutesThisMonth(tenantId, now)) * 60;
-  const waiting = await Call.find({ tenantId, state: 'waiting' }).select('+recordingUrl').sort({ at: -1 }).limit(FILES_PER_JOB * 2);
+  // Calls with a CRM transcript are reviewed from it, unless the owner chose the recording.
+  const source = (crm.calls.source ?? 'auto') as CallSource;
+  const waiting = await Call.find({ tenantId, state: 'waiting', recordingUrl: { $nin: ['', null] }, ...(source === 'auto' ? { transcript: { $in: ['', null] } } : {}) })
+    .select('+recordingUrl').sort({ at: -1 }).limit(FILES_PER_JOB * 2);
   const token = crm.sealedToken ? open(crm.sealedToken, tokenContext(tenantId)) : '';
   const files: (SpeechFile & { callId: Id })[] = [];
   for (const c of waiting) {
@@ -130,7 +185,7 @@ export async function sendCalls(tenantId: Id, now = new Date()): Promise<boolean
     await speech.upload(key, jobId, files);
     await speech.start(key, jobId);
     const batch = await CallBatch.create({ tenantId, jobId });
-    await Call.bulkWrite(files.map((f) => ({ updateOne: { filter: { _id: f.callId }, update: { $set: { state: 'sent', batchId: batch._id, fileName: f.name, recordingUrl: '' } } } })));
+    await Call.bulkWrite(files.map((f) => ({ updateOne: { filter: { _id: f.callId }, update: { $set: { state: 'sent', batchId: batch._id, fileName: f.name, recordingUrl: '', transcript: '' } } } })));
     await Crm.updateOne({ _id: crm._id }, { 'calls.lastError': null });
     return true;
   } catch (e) {
@@ -171,7 +226,7 @@ export async function collectCalls(tenantId: Id, now = new Date()): Promise<bool
         const result = results[f.output];
         if (result == null) { retry = true; continue; }
         try {
-          await analyse(c._id, readTranscript(result), c.seconds ?? null, now);
+          await analyse(c._id, readTranscript(result), c.seconds ?? null, now, 'sarvam');
         } catch (e) {
           // Sarvam keeps the text, so a call Claude could not read is tried again with the next check.
           if (e instanceof CallError) await Call.updateOne({ _id: c._id }, { state: 'failed', note: e.message });
@@ -239,11 +294,12 @@ const SCHEMA = {
 export const scrub = (s: string) => s.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]').replace(/\+?\d[\d\s-]{6,}\d/g, '[number]');
 const quote = (s: string) => s.replace(/<\/?transcript>/gi, ' ');
 
-/** The finished text of one call: Claude reads it, Puppy keeps what it found, and the words are not stored. */
-async function analyse(callId: Id, transcript: { text: string; seconds: number | null }, knownSeconds: number | null, now: Date): Promise<void> {
-  const seconds = transcript.seconds ?? knownSeconds ?? 0;
-  const speechCost = (seconds / 60) * SPEECH_PER_MINUTE;
-  const base = { state: 'done', speechSeconds: seconds, doneAt: now, note: '' };
+/** The words of one call: Claude reads them, Puppy keeps what it found, and the words are not stored. */
+async function analyse(callId: Id, transcript: { text: string; seconds: number | null }, knownSeconds: number | null, now: Date, via: 'crm' | 'sarvam'): Promise<void> {
+  // A transcript from the CRM has no length of its own: the call's length, or a guess, counts against the month.
+  const seconds = transcript.seconds ?? knownSeconds ?? (via === 'crm' ? GUESS_SECONDS : 0);
+  const speechCost = via === 'sarvam' ? (seconds / 60) * SPEECH_PER_MINUTE : 0;
+  const base = { state: 'done', speechSeconds: seconds, doneAt: now, note: '', via, transcript: '', recordingUrl: '' };
   if (transcript.text.replace(/Speaker \S+:/g, '').trim().length < 40) {
     await Call.updateOne({ _id: callId }, { ...base, talkedTo: 'nobody', outcome: 'noTalk', score: 0, summary: 'There was no real conversation on this call.', tip: '', objections: [], checks: {}, cost: round(speechCost) });
     return;
@@ -293,12 +349,46 @@ function explain(e: unknown): string {
   return (e as Error)?.message?.slice(0, 200) ?? 'unknown';
 }
 
-/** One run for a workspace: read new calls when due, collect finished text, send the next batch. True when Sarvam is still working. */
+/** Claude reviews up to this many CRM transcripts in one run; the rest follow in the next run, 2 minutes later. */
+const TRANSCRIPTS_PER_RUN = 10;
+
+/** Reviews waiting calls from the CRM's own transcripts, newest first, within the month's minutes. True when more are waiting. */
+export async function reviewTranscripts(tenantId: Id, now = new Date()): Promise<boolean> {
+  if (!env.key('ANTHROPIC_API_KEY')) return false;
+  const crm = await Crm.findOne({ tenantId });
+  if (!crm?.calls?.url) return false;
+  const source = (crm.calls.source ?? 'auto') as CallSource;
+  // With "always the recording", a transcript is used only for calls that have no recording.
+  const filter = { tenantId, state: 'waiting' as const, transcript: { $nin: ['', null] }, ...(source === 'recording' && speechKey() ? { recordingUrl: { $in: ['', null] } } : {}) };
+  let left = (crm.calls.monthlyMinutes ?? 0) * 60 - (await minutesThisMonth(tenantId, now)) * 60;
+  const waiting = await Call.find(filter).select('+transcript').sort({ at: -1 }).limit(TRANSCRIPTS_PER_RUN * 3);
+  let done = 0, fits = 0;
+  for (const c of waiting) {
+    const guess = c.seconds ?? GUESS_SECONDS;
+    if (guess > left) continue;
+    fits++;
+    if (done >= TRANSCRIPTS_PER_RUN) break;
+    try {
+      await analyse(c._id, { text: c.transcript, seconds: null }, c.seconds ?? null, now, 'crm');
+      left -= guess;
+      done++;
+    } catch (e) {
+      if (e instanceof CallError) { await Call.updateOne({ _id: c._id }, { state: 'failed', note: e.message, transcript: '' }); continue; }
+      // Anthropic busy or out of credit: the call stays waiting for the next run.
+      console.warn(`[calls] transcript review ${c._id}: ${explain(e)}`);
+      return false;
+    }
+  }
+  return fits > done;
+}
+
+/** One run for a workspace: read new calls when due, review CRM transcripts, collect Sarvam's finished text, send the next batch. True when there is more to do soon. */
 export async function runCalls(tenantId: Id, now = new Date(), readDue = true): Promise<boolean> {
   if (readDue) await readCalls(tenantId, now);
+  const more = await reviewTranscripts(tenantId, now);
   const running = await collectCalls(tenantId, now);
-  if (running) return true;
-  return sendCalls(tenantId, now);
+  const sent = running ? false : await sendCalls(tenantId, now);
+  return more || running || sent;
 }
 
 export async function toCallsSetupDto(tenantId: Id, now = new Date()): Promise<CallsSetupDto> {
@@ -307,6 +397,7 @@ export async function toCallsSetupDto(tenantId: Id, now = new Date()): Promise<C
   const n = (s: string) => states.find((x) => x._id === s)?.n ?? 0;
   return {
     url: crm?.calls?.url ?? '', recordsPath: crm?.calls?.recordsPath ?? '', mapping: crm ? mappingOf(crm) : { ...EMPTY_CALL_MAPPING },
+    source: (crm?.calls?.source ?? 'auto') as CallSource,
     monthlyMinutes: crm?.calls?.monthlyMinutes ?? 1000, minSeconds: crm?.calls?.minSeconds ?? 60,
     speechReady: !!speechKey(), aiReady: !!env.key('ANTHROPIC_API_KEY'),
     lastReadAt: crm?.calls?.lastReadAt?.toISOString() ?? null, lastError: crm?.calls?.lastError ?? null,
