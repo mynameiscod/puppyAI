@@ -1,8 +1,8 @@
 import {
-  ALERT_KINDS, CRM_CHOICES, CRM_FIELDS, dailyLimitOf, FUNNEL_STEPS,
-  type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type PerformanceSettings, type PlanningDto,
+  ALERT_KINDS, CALL_FIELDS, CALL_SOURCES, EMPTY_CALL_MAPPING, REVIEW_RATE, type CallField, type CallMapping, type CallSource, type CallsSetupDto, CRM_CHOICES, CRM_FIELDS, dailyLimitOf, FUNNEL_STEPS, REASON_GROUPS,
+  type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type ReasonGroup, type PerformanceSettings, type PlanningDto,
 } from '@puppy/shared';
-import { ArrowLeft, Check, FileUp, Lock, RefreshCw, Trash2, Webhook } from 'lucide-react';
+import { ArrowLeft, Check, FileUp, Headphones, Lock, RefreshCw, Trash2, Webhook } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
@@ -10,12 +10,13 @@ import { errorText, http, useApi, usePolling } from '../lib/api';
 import { ago, count } from '../lib/format';
 import { PlanningPanel, ProductsPanel } from './PlanningSettings';
 
-const EMPTY: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', source: '', counselor: '', firstCall: '', lostReason: '' };
+const EMPTY: CrmMapping = { id: '', created: '', campaign: '', campaignId: '', adId: '', stage: '', fee: '', source: '', counselor: '', firstCall: '', lostReason: '', stageAt: '' };
 /** Header names that usually mean each field, to fill the mapping in for the owner. */
 const LIKELY: Record<CrmField, RegExp> = {
   id: /^(_?id|lead.?id|lead.?no|record.?id)$/i, created: /creat|date|added|time/i, campaign: /campaign(?!.?id)|utm.?campaign|^source$/i,
-  campaignId: /campaign.?id/i, adId: /^ad.?id$|utm.?content|ad_id/i, stage: /stage|status/i, fee: /fee|paid|amount|payment|collected/i,
+  campaignId: /campaign.?id/i, adId: /^ad.?id$|utm.?content|ad_id/i, stage: /^(?!.*(updated|changed|time|date)).*(stage|status)/i, fee: /fee|paid|amount|payment|collected/i,
   source: /^(lead.?)?source$|^channel$/i, counselor: /counsel|assigned|owner|agent/i, firstCall: /first.?call/i, lostReason: /lost.?reason|reason/i,
+  stageAt: /(stage|status).?(updated|changed|time|date)/i,
 };
 const guess = (names: string[]): CrmMapping =>
   Object.fromEntries(CRM_FIELDS.map((f) => [f.id, names.find((n) => LIKELY[f.id].test(n.split('.').pop()!)) ?? ''])) as CrmMapping;
@@ -206,6 +207,34 @@ function CsvUpload({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
   );
 }
 
+function Reasons({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
+  const [groups, setGroups] = useState<Record<string, ReasonGroup>>(Object.fromEntries(crm.reasons.map((r) => [r.name, r.group])));
+  const [msg, setMsg] = useState('');
+  useEffect(() => setGroups(Object.fromEntries(crm.reasons.map((r) => [r.name, r.group]))), [crm.reasons]);
+  const save = async () => {
+    try { await http.put('/crm/reasons', { reasons: Object.entries(groups).map(([name, group]) => ({ name, group })) }); setMsg('Saved.'); onSaved(); } catch (e) { setMsg(errorText(e)); }
+  };
+  if (!crm.reasons.length) return null;
+  return (
+    <div className="mt-4">
+      <h3>What each lost reason means</h3>
+      <p className="muted small">Puppy sorts lost leads by whose part of the journey lost them. A lost stage that says why, like "Not eligible", counts as a reason too. Puppy guessed from the words.</p>
+      <div className="scroll">
+        <table className="data stage-table">
+          <thead><tr><th scope="col">Reason in your CRM</th><th scope="col" className="num">Leads</th><th scope="col">Counts as</th></tr></thead>
+          <tbody>{crm.reasons.map((r) => (
+            <tr key={r.name}><th scope="row">{r.name}</th><td className="num">{count(r.leads)}</td>
+              <td><select className="form-select form-select-sm" aria-label={`${r.name} counts as`} value={groups[r.name] ?? r.group} onChange={(e) => setGroups({ ...groups, [r.name]: e.target.value as ReasonGroup })}>
+                {REASON_GROUPS.map((g) => <option key={g.id} value={g.id}>{g.label}: {g.hint}</option>)}
+              </select></td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <div className="set-save"><Button onClick={save}>Save reasons</Button>{msg && <span role="status">{msg}</span>}</div>
+    </div>
+  );
+}
+
 function Stages({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
   const [steps, setSteps] = useState<Record<string, FunnelStep>>(Object.fromEntries(crm.stages.map((s) => [s.name, s.step])));
   const [msg, setMsg] = useState('');
@@ -231,6 +260,108 @@ function Stages({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
       </div>
       <div className="set-save"><Button onClick={save}>Save stages</Button>{msg && <span role="status">{msg}</span>}</div>
     </div>
+  );
+}
+
+/** Header names that usually mean each call field. */
+const CALL_LIKELY: Record<CallField, RegExp> = {
+  id: /^(_?id|call.?id|call.?sid|uuid)$/i, at: /start|created|call.?(time|date|at)|^(time|date)$/i, transcript: /transcri|conversation|dialogue/i, recording: /record|audio|file|url|link/i,
+  leadId: /lead.?id|lead$/i, counselor: /counsel|agent|caller|user|staff|owner/i, seconds: /duration|length|seconds|secs/i,
+};
+const guessCalls = (names: string[]): CallMapping =>
+  Object.fromEntries(CALL_FIELDS.map((f) => [f.id, names.find((n) => CALL_LIKELY[f.id].test(n.split('.').pop()!)) ?? ''])) as CallMapping;
+
+function CallsSetup() {
+  const { data: c, error, reload } = useApi<CallsSetupDto>('/calls/setup');
+  const [url, setUrl] = useState<string | null>(null);
+  const [path, setPath] = useState('');
+  const [mapping, setMapping] = useState<CallMapping>(EMPTY_CALL_MAPPING);
+  const [minutes, setMinutes] = useState(1000);
+  const [minSeconds, setMinSeconds] = useState(60);
+  const [source, setSource] = useState<CallSource>('auto');
+  const [test, setTest] = useState<CrmTestDto | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<[string, boolean] | null>(null);
+  useEffect(() => {
+    if (c && url === null) { setUrl(c.url); setPath(c.recordsPath); setMapping(c.mapping); setMinutes(c.monthlyMinutes); setMinSeconds(c.minSeconds); setSource(c.source); }
+  }, [c, url]);
+  if (!c || url === null) return <section className="panel">{error || 'Loading…'}</section>;
+  const names = test?.fields.map((f) => f.name) ?? Object.values(c.mapping).filter(Boolean);
+  const examples = Object.fromEntries((test?.fields ?? []).map((f) => [f.name, f.example]));
+  const run = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const t = (await http.post<CrmTestDto>('/calls/test', { url, recordsPath: path })).data;
+      setTest(t);
+      if (!Object.values(mapping).some(Boolean)) setMapping(guessCalls(t.fields.map((f) => f.name)));
+    } catch (e) { setMsg([errorText(e), false]); setTest(null); } finally { setBusy(false); }
+  };
+  const save = async (off = false) => {
+    setBusy(true); setMsg(null);
+    try {
+      await http.put('/calls/setup', { url: off ? '' : url, recordsPath: path, mapping, source, monthlyMinutes: minutes, minSeconds });
+      if (off) setUrl('');
+      setMsg([off ? 'Call analysis is off.' : 'Saved. Puppy reads the calls now, and then every hour.', true]); void reload();
+    } catch (e) { setMsg([errorText(e), false]); } finally { setBusy(false); }
+  };
+  const both = !!mapping.transcript && !!mapping.recording;
+  const rate = mapping.transcript && (source === 'auto' || !mapping.recording) ? REVIEW_RATE.transcript : REVIEW_RATE.recording;
+  return (
+    <section className="panel" aria-label="Call recordings">
+      <div className="panel-head"><h2 className="h-icon"><Headphones size={18} aria-hidden /> Call recordings</h2>{c.url && <span className="pill good">On</span>}</div>
+      <p className="muted">Give Puppy the address in your CRM that lists recorded calls, with each call's transcript, a link to its recording, or both. Puppy uses the same key as your leads. Claude reviews each new call from the CRM's transcript; when there is none, Sarvam first turns the recording into text. Puppy keeps only the review: never the recording or the words said.</p>
+      {!c.aiReady && <p className="alert alert-warning">The Anthropic key is not set up yet. Ask the person who runs Puppy to add it on the Setup page. Calls wait until then.</p>}
+      {c.aiReady && !c.speechReady && mapping.recording && <p className="alert alert-info">Sarvam is not set up, so calls with only a recording wait. Calls with a transcript are reviewed. Ask the person who runs Puppy to add the Sarvam key on the Setup page.</p>}
+      {c.url && (
+        <div className="crm-status">
+          <span><b>{count(c.counts.done)}</b> reviewed · <b>{count(c.counts.waiting + c.counts.sent)}</b> waiting · {count(c.counts.skipped)} skipped as too short or too old{c.counts.failed ? ` · ${count(c.counts.failed)} could not be reviewed` : ''} · <b>{count(c.minutesThisMonth)}</b> of {count(c.monthlyMinutes)} minutes used this month{c.lastReadAt ? ` · read ${ago(c.lastReadAt)}` : ''}</span>
+          <span className="controls"><Button size="sm" variant="outline-secondary" onClick={async () => { try { await http.post('/calls/read'); setMsg(['Puppy is reading the calls now.', true]); } catch (e) { setMsg([errorText(e), false]); } }}><RefreshCw size={15} aria-hidden /> Read again</Button></span>
+        </div>
+      )}
+      {c.lastError && <p className="alert alert-warning">{c.lastError}</p>}
+      <div className="set-grid">
+        <label className="wide">Calls web address<input className="form-control" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://crm.yourcompany.com/api/calls?from={from}&to={to}" /></label>
+        <label>Where the list sits <small className="muted">(optional)</small><input className="form-control" value={path} onChange={(e) => setPath(e.target.value)} placeholder="For example: data or data.calls" /></label>
+        <label>Most minutes to review each month
+          <input className="form-control" type="number" min={0} step={100} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
+          <small className="muted">About ₹{count(Math.round(minutes * rate))} a month at most: about ₹{REVIEW_RATE.transcript} a minute from a transcript, ₹{REVIEW_RATE.recording} from a recording. Newest calls go first.</small>
+        </label>
+        <label>Skip calls shorter than (seconds)
+          <input className="form-control" type="number" min={0} max={600} value={minSeconds} onChange={(e) => setMinSeconds(Number(e.target.value))} />
+          <small className="muted">Short calls are usually no answer or a wrong number.</small>
+        </label>
+      </div>
+      <Button variant="outline-secondary" className="mt-3" disabled={busy || url.length < 10} onClick={run}><Webhook size={16} aria-hidden /> Test the address</Button>
+      {test && <p className="text-success mt-2 mb-0" role="status"><Check size={16} aria-hidden /> Found {count(test.count)} calls with {test.fields.length} fields. Now match the fields.</p>}
+      {names.length > 0 && <>
+        <h3 className="mt-3">Match your fields</h3>
+        <p className="muted small">Puppy keeps only these fields. Student names and phone numbers are never read into Puppy.</p>
+        <div className="map-grid">
+          {CALL_FIELDS.map((f) => (
+            <label key={f.id}><span>{f.label}{f.need ? '' : <small className="muted"> (optional)</small>}</span>
+              <select className="form-select" value={mapping[f.id]} onChange={(e) => setMapping({ ...mapping, [f.id]: e.target.value })}>
+                <option value="">{f.need ? 'Pick a field' : 'Not in my CRM'}</option>
+                {names.map((n) => <option key={n} value={n}>{n}{examples[n] ? ` (e.g. ${examples[n]})` : ''}</option>)}
+              </select>
+              <small className="muted">{f.hint}</small>
+            </label>
+          ))}
+        </div>
+      </>}
+      {both && (
+        <fieldset className="mt-3"><legend>When a call has both a transcript and a recording, use</legend>
+          <div className="set-checks">{CALL_SOURCES.map((o) => (
+            <label key={o.id} className="check"><input type="radio" name="call-source" checked={source === o.id} onChange={() => setSource(o.id)} /> <span><b>{o.label}</b><small className="muted">{o.hint}</small></span></label>
+          ))}</div>
+        </fieldset>
+      )}
+      <div className="set-save">
+        <Button disabled={busy || !url || !names.length} onClick={() => save()}>Save and read calls</Button>
+        {c.url && <Button variant="outline-secondary" disabled={busy} onClick={() => save(true)}>Turn off</Button>}
+        {msg && <span className={msg[1] ? 'text-success' : 'text-danger'} role="status">{msg[0]}</span>}
+      </div>
+      <p className="note">Tell students that calls are recorded, and that recordings are reviewed by software to improve counselling.</p>
+    </section>
   );
 }
 
@@ -275,8 +406,14 @@ function CrmSetup() {
       {picked === 'custom_api' && <CustomApi crm={crm} onSaved={reload} />}
       {picked === 'csv' && <CsvUpload crm={crm} onSaved={reload} />}
       {crm.provider && <Stages crm={crm} onSaved={reload} />}
+      {crm.provider && <Reasons crm={crm} onSaved={reload} />}
     </section>
   );
+}
+
+function CrmAndCalls() {
+  const { data: crm } = useApi<CrmDto>('/crm');
+  return <><CrmSetup />{crm?.provider === 'custom_api' && <CallsSetup />}</>;
 }
 
 export function PerformanceSettingsPage({ canCreate }: { canCreate: boolean }) {
@@ -292,7 +429,7 @@ export function PerformanceSettingsPage({ canCreate }: { canCreate: boolean }) {
         <ProductsPanel data={planning.data} reload={planning.reload} />
         <PlanningPanel data={planning.data} onSaved={() => planning.reload()} />
       </> : <div className="panel perf-settings">{planning.error || 'Loading…'}</div>}
-      <CrmSetup />
+      <CrmAndCalls />
     </div>
   );
 }

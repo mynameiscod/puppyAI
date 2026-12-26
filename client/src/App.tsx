@@ -15,6 +15,7 @@ import { PerformancePage } from './pages/PerformancePage';
 import { PerformanceSettingsPage } from './pages/PerformanceSettingsPage';
 import { PlanPage } from './pages/PlanPage';
 import { LeaksPage } from './pages/LeaksPage';
+import { CallsPage } from './pages/CallsPage';
 import { ReportPage } from './pages/ReportPage';
 import { ConfirmPage, ForgotPage, ResetPage } from './pages/RecoverPages';
 import { SetupPage } from './pages/SetupPage';
@@ -52,6 +53,7 @@ export function App() {
         <Route path="/ads/new/:draftId?" element={owner ? <CreateAdPage admin={data.user.platformAdmin} /> : <Navigate to="/ads" replace />} />
         <Route path="/performance" element={<PerformancePage owner={owner} />} />
         <Route path="/performance/leaks" element={<LeaksPage owner={owner} />} />
+        <Route path="/performance/calls" element={<CallsPage owner={owner} />} />
         <Route path="/performance/report" element={<ReportPage owner={owner} />} />
         <Route path="/performance/plan" element={<PlanPage owner={owner} canCreate={canCreate} />} />
         <Route path="/performance/settings" element={owner ? <PerformanceSettingsPage canCreate={canCreate} /> : <Navigate to="/performance" replace />} />

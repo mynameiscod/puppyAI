@@ -1,12 +1,16 @@
-import { guessStep, reached, type FunnelStep, type LeakGroup, type LeaksDto, type LeakStep, type SpeedBucket } from '@puppy/shared';
+import { guessStep, reached, REASON_GROUPS, type FunnelStep, type LeakGroup, type LeaksDto, type LeakStep, type ReasonGroup, type SpeedBucket } from '@puppy/shared';
 import { AdMetric, Crm, CrmLead, Metric, type Id } from '../models';
-import { campaignKey, stageSteps } from './crm';
+import { campaignKey, reasonGroups, reasonOf, stageSteps } from './crm';
 import { money, pickAccounts, ratio } from './dashboard';
 import { addDays, todayIn } from './dates';
 import { planningOf } from './planning';
 
 /** Below this many leads entering a step, its rate says too little to call it the weakest. */
 const MIN_STEP = 20;
+/** An open lead in one stage for longer than this is stuck. */
+const STUCK_DAYS = 7;
+/** A campaign needs this many lost leads before its reasons are shown. */
+const MIN_LOST = 10;
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
 const median = (xs: number[]) => {
   if (!xs.length) return null;
@@ -46,7 +50,9 @@ export async function buildLeaks(tenantId: Id, now = new Date()): Promise<LeaksD
   const recentFrom = addDays(day, -29);
   const ids = accounts.map((a) => a._id);
 
-  const [steps, campaigns, adIds, firstSpend, leads] = await Promise.all([
+  // Leads still in the CRM's answer: a lead that dropped out of it is no longer read, so its stage time would go stale.
+  const fresh = crm.lastSyncAt ? new Date(crm.lastSyncAt.getTime() - 3_600_000) : null;
+  const [steps, campaigns, adIds, firstSpend, leads, watched, groupOf] = await Promise.all([
     stageSteps(tenantId),
     Metric.aggregate<{ _id: string; name: string; s: number }>([
       { $match: { tenantId, accountId: { $in: ids }, date: { $gte: from, $lte: to } } },
@@ -56,7 +62,9 @@ export async function buildLeaks(tenantId: Id, now = new Date()): Promise<LeaksD
     AdMetric.distinct('adId', { tenantId, accountId: { $in: ids } }) as Promise<string[]>,
     Metric.findOne({ tenantId, accountId: { $in: ids } }).sort({ date: 1 }).select('date').lean(),
     CrmLead.find({ tenantId, created: { $gte: from < recentFrom ? from : recentFrom } })
-      .select('created source campaign campaignKey campaignId adId stage createdAt firstCallAt counselor lostReason').lean(),
+      .select('created source campaign campaignKey campaignId adId stage createdAt firstCallAt counselor lostReason stagesSeen').lean(),
+    fresh ? CrmLead.find({ tenantId, stageAt: { $ne: null }, syncedAt: { $gte: fresh } }).select('stage stageAt counselor').lean() : Promise.resolve([]),
+    reasonGroups(tenantId),
   ]);
   const spendFrom = firstSpend?.date && firstSpend.date > from ? firstSpend.date : from;
   const byId = new Set(campaigns.map((c) => c._id));
@@ -72,8 +80,11 @@ export async function buildLeaks(tenantId: Id, now = new Date()): Promise<LeaksD
   const camps = new Map<string, Tally>(), campPaid = new Map<string, boolean>();
   let anySource = false;
   const speed = new Map<SpeedBucket, Tally>(), counselors = new Map<string, Tally>(), counselorMinutes = new Map<string, number[]>();
-  const reasons = new Map<string, number>();
-  let withoutReason = 0, timed = 0, anyCounselor = false, anyReason = false;
+  const reasons = new Map<string, number>(), groups = new Map<ReasonGroup, number>();
+  const campLost = new Map<string, { lost: number; without: number } & Record<ReasonGroup, number>>();
+  const counselorLost = new Map<string, { lost: number; without: number }>();
+  const stoppedAt = { notSpoke: 0, spoke: 0, demo: 0, unknown: 0 };
+  let withoutReason = 0, timed = 0, anyCounselor = false;
   const recentMinutes: number[] = [];
   let recentCalled = 0, recentTimed = 0;
 
@@ -105,12 +116,39 @@ export async function buildLeaks(tenantId: Id, now = new Date()): Promise<LeaksD
       add(group(counselors, who), step);
       if (minutes !== null) counselorMinutes.set(who, [...(counselorMinutes.get(who) ?? []), minutes]);
     }
-    if (l.lostReason) anyReason = true;
     if (step === 'lost') {
-      const r = (l.lostReason ?? '').trim();
-      if (r) reasons.set(r, (reasons.get(r) ?? 0) + 1); else withoutReason++;
+      const r = reasonOf(l.lostReason, l.stage, step), g = r ? groupOf(r) : null;
+      if (r) { reasons.set(r, (reasons.get(r) ?? 0) + 1); groups.set(g!, (groups.get(g!) ?? 0) + 1); } else withoutReason++;
+      const where = campaign || own || 'No campaign';
+      const c = campLost.get(where) ?? { lost: 0, without: 0, wrongPeople: 0, noReach: 0, saidNo: 0, other: 0 };
+      c.lost++; if (g) c[g]++; else c.without++;
+      campLost.set(where, c);
+      if (who) { const k = counselorLost.get(who) ?? { lost: 0, without: 0 }; k.lost++; if (!r) k.without++; counselorLost.set(who, k); }
+      // How far it had got: the furthest stage Puppy saw it in before it was lost.
+      const before = (l.stagesSeen ?? []).map(stepOf).filter((s) => s !== 'lost');
+      if (!before.length) stoppedAt.unknown++;
+      else if (before.some((s) => reached(s, 'demo_booked'))) stoppedAt.demo++;
+      else if (before.some((s) => reached(s, 'connected'))) stoppedAt.spoke++;
+      else stoppedAt.notSpoke++;
     }
   }
+
+  // Open leads sitting in one stage too long. The stage time is the CRM's own, or the first read that saw the stage.
+  const cutoff = now.getTime() - STUCK_DAYS * 86_400_000;
+  const stuckSteps = { notReached: 0, spoke: 0, demo: 0 };
+  const stuckBy = new Map<string, { notReached: number; spoke: number; demo: number }>();
+  let since: Date | null = null;
+  for (const w of watched) {
+    if (!w.stageAt) continue;
+    if (!since || w.stageAt < since) since = w.stageAt;
+    const step = stepOf(w.stage ?? '');
+    if (step === 'lost' || reached(step, 'reserved') || w.stageAt.getTime() > cutoff) continue;
+    const at = reached(step, 'demo_booked') ? 'demo' : reached(step, 'connected') ? 'spoke' : 'notReached';
+    stuckSteps[at]++;
+    const who = (w.counselor ?? '').trim();
+    if (who) { const k = stuckBy.get(who) ?? { notReached: 0, spoke: 0, demo: 0 }; k[at]++; stuckBy.set(who, k); }
+  }
+  const stuckTotal = stuckSteps.notReached + stuckSteps.spoke + stuckSteps.demo;
 
   const perLead = ratio(spend, paid.leads);
   const raw: [LeakStep['id'], string, number, number, number, number][] = [
@@ -139,6 +177,17 @@ export async function buildLeaks(tenantId: Id, now = new Date()): Promise<LeaksD
       buckets: (['under5', 'under60', 'sameDay', 'later', 'never'] as SpeedBucket[]).map((id) => ({ id, name: id, ...(speed.get(id) ?? tally()) })),
     } : null,
     counselors: anyCounselor ? out(counselors, (name) => ({ median: median(counselorMinutes.get(name) ?? []) })).slice(0, 20) : null,
-    lostReasons: anyReason ? { reasons: [...reasons].map(([name, n]) => ({ name, leads: n })).sort((a, b) => b.leads - a.leads).slice(0, 10), without: withoutReason } : null,
+    lostReasons: reasons.size ? {
+      reasons: [...reasons].map(([name, n]) => ({ name, leads: n, group: groupOf(name) })).sort((a, b) => b.leads - a.leads).slice(0, 15),
+      groups: REASON_GROUPS.map((g) => ({ id: g.id, leads: groups.get(g.id) ?? 0 })),
+      without: withoutReason, stoppedAt,
+      campaigns: [...campLost].filter(([, c]) => c.lost >= MIN_LOST).map(([name, c]) => ({ name, ...c })).sort((a, b) => b.lost - a.lost).slice(0, 12),
+      counselors: [...counselorLost].map(([name, c]) => ({ name, ...c })).sort((a, b) => b.lost - a.lost).slice(0, 20),
+    } : null,
+    stuck: {
+      since: since ? since.toISOString() : null, fromCrm: !!(crm.mapping as { stageAt?: string } | null)?.stageAt, days: STUCK_DAYS, total: stuckTotal,
+      steps: (['spoke', 'demo', 'notReached'] as const).map((id) => ({ id, leads: stuckSteps[id] })),
+      counselors: [...stuckBy].map(([name, k]) => ({ name, ...k })).sort((a, b) => (b.notReached + b.spoke + b.demo) - (a.notReached + a.spoke + a.demo)).slice(0, 15),
+    },
   };
 }

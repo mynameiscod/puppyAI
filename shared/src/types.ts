@@ -7,7 +7,7 @@ export interface SessionUser { id: string; name: string; email: string; role: Ro
   /** Runs this Puppy installation. Not the same as owning a workspace. */
   platformAdmin: boolean }
 
-export type SetupGroup = 'meta' | 'google' | 'email' | 'research' | 'ai';
+export type SetupGroup = 'meta' | 'google' | 'email' | 'research' | 'ai' | 'speech';
 export interface SetupDto {
   /** Secrets are never sent back: `true` only says that one is saved. */
   groups: Record<SetupGroup, { ready: boolean; saved: Record<string, string | true> }>;

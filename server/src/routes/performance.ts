@@ -1,9 +1,9 @@
 import { Router, type Request, type Response } from 'express';
 import { body, param, validationResult } from 'express-validator';
-import { computePlan, CRM_CHOICES, CRM_FIELDS, type PlanInput, FUNNEL_STEPS, RATE_STEPS, type CrmRow, type PerformanceDto, type PerformanceSettings, type PlanningSettings } from '@puppy/shared';
-import { queueCrm } from '../jobs/queue';
+import { CALL_FIELDS, computePlan, CRM_CHOICES, CRM_FIELDS, type PlanInput, FUNNEL_STEPS, RATE_STEPS, REASON_GROUPS, type CrmRow, type PerformanceDto, type PerformanceSettings, type PlanningSettings } from '@puppy/shared';
+import { queueCalls, queueCrm } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
-import { Alert, Crm, CrmLead, IssueNote, logActivity, Plan, Product, Tenant } from '../models';
+import { Alert, Call, CallBatch, Crm, CrmLead, IssueNote, logActivity, Plan, Product, Tenant } from '../models';
 import { CrmError, saveRows, sealToken, testCrm, toCrmDto, tokenContext } from '../services/crm';
 import { open } from '../services/crypto';
 import { pickAccounts } from '../services/dashboard';
@@ -11,6 +11,7 @@ import { mailReady } from '../services/mail';
 import { buildBrief, settingsOf, toAlertDto } from '../services/performance';
 import { buildPlanning, toProductDto } from '../services/planning';
 import { buildLeaks } from '../services/leaks';
+import { buildCalls, testCalls, toCallsSetupDto } from '../services/calls';
 import { buildReport } from '../services/report';
 import { buildPlanContext, planActuals, toPlanDto } from '../services/plans';
 
@@ -19,7 +20,7 @@ const me = (req: Request) => req.session as Session;
 const bad = (req: Request, res: Response, message: string) => (validationResult(req).isEmpty() ? false : (res.status(400).json({ error: message }), true));
 
 // Only these addresses: this router shares /api with others.
-performance.use(['/performance', '/crm'], requireUser);
+performance.use(['/performance', '/crm', '/calls'], requireUser);
 
 performance.get('/performance', async (req, res) => {
   const { tenantId } = me(req);
@@ -292,9 +293,9 @@ performance.put('/crm', requireOwner, body('provider').isIn(READY), body('url').
     }
     const before = await Crm.findOne({ tenantId });
     // A different CRM's leads would mix with the old ones.
-    if (before && before.provider !== provider) await CrmLead.deleteMany({ tenantId });
+    if (before && before.provider !== provider) await Promise.all([CrmLead.deleteMany({ tenantId }), Call.deleteMany({ tenantId }), CallBatch.deleteMany({ tenantId })]);
     const same = before?.provider === provider;
-    await Crm.updateOne({ tenantId }, { $set: { ...update, ...(same ? {} : { stageMap: [], lastSyncAt: null, lastError: null }) } }, { upsert: true });
+    await Crm.updateOne({ tenantId }, { $set: { ...update, ...(same ? {} : { stageMap: [], reasonMap: [], lastSyncAt: null, lastError: null, 'calls.url': '', 'calls.lastReadAt': null, 'calls.lastError': null }) } }, { upsert: true });
     await logActivity(tenantId, name, `Set up the CRM connection (${CRM_CHOICES.find((c) => c.id === provider)!.name})`);
     if (provider === 'custom_api') await queueCrm(tenantId);
     res.json(await toCrmDto(tenantId));
@@ -308,7 +309,7 @@ performance.post('/crm/import', requireOwner, body('rows').isArray({ min: 1, max
   const cell = (v: unknown, n: number) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, n) : '');
   const rows: CrmRow[] = (req.body.rows as Record<string, unknown>[]).map((r) => ({
     id: cell(r?.id, 100), created: cell(r?.created, 40), campaign: cell(r?.campaign, 200), campaignId: cell(r?.campaignId, 40), adId: cell(r?.adId, 40), stage: cell(r?.stage, 80), fee: cell(r?.fee, 40),
-    source: cell(r?.source, 80), counselor: cell(r?.counselor, 60), firstCall: cell(r?.firstCall, 40), lostReason: cell(r?.lostReason, 80),
+    source: cell(r?.source, 80), counselor: cell(r?.counselor, 60), firstCall: cell(r?.firstCall, 40), lostReason: cell(r?.lostReason, 80), stageAt: cell(r?.stageAt, 40),
   }));
   const result = await saveRows(tenantId, rows);
   await Crm.updateOne({ _id: crm._id }, { lastSyncAt: new Date(), lastError: null });
@@ -327,6 +328,17 @@ performance.put('/crm/stages', requireOwner, body('stages').isArray({ max: 300 }
   res.json(await toCrmDto(tenantId));
 });
 
+performance.put('/crm/reasons', requireOwner, body('reasons').isArray({ max: 300 }), async (req: Request, res: Response) => {
+  if (bad(req, res, 'Check the reasons and try again.')) return;
+  const { tenantId } = me(req);
+  const groups = REASON_GROUPS.map((g) => g.id) as string[];
+  const reasons = (req.body.reasons as { name?: unknown; group?: unknown }[]).filter((r) => typeof r?.name === 'string' && groups.includes(String(r.group)))
+    .map((r) => ({ name: String(r.name).slice(0, 80), group: r.group }));
+  const done = await Crm.updateOne({ tenantId }, { reasonMap: reasons });
+  if (!done.matchedCount) return void res.status(404).json({ error: 'Set up a CRM first.' });
+  res.json(await toCrmDto(tenantId));
+});
+
 performance.post('/crm/sync', requireOwner, async (req, res) => {
   const { tenantId } = me(req);
   const crm = await Crm.findOne({ tenantId });
@@ -338,7 +350,55 @@ performance.post('/crm/sync', requireOwner, async (req, res) => {
 
 performance.delete('/crm', requireOwner, async (req, res) => {
   const { tenantId, name } = me(req);
-  await Promise.all([Crm.deleteOne({ tenantId }), CrmLead.deleteMany({ tenantId })]);
+  await Promise.all([Crm.deleteOne({ tenantId }), CrmLead.deleteMany({ tenantId }), Call.deleteMany({ tenantId }), CallBatch.deleteMany({ tenantId })]);
   await logActivity(tenantId, name, 'Removed the CRM connection and its leads');
   res.json({ ok: true });
+});
+
+performance.get('/calls', async (req, res) => {
+  res.json(await buildCalls(me(req).tenantId));
+});
+
+performance.get('/calls/setup', requireOwner, async (req, res) => {
+  res.json(await toCallsSetupDto(me(req).tenantId));
+});
+
+performance.post('/calls/test', requireOwner, body('url').isString().isLength({ min: 10, max: 500 }), body('recordsPath').optional().isString().isLength({ max: 120 }), async (req: Request, res: Response) => {
+  if (bad(req, res, 'Fill in the address of your calls.')) return;
+  try {
+    res.json(await testCalls(me(req).tenantId, String(req.body.url).trim(), String(req.body.recordsPath ?? '')));
+  } catch (e) {
+    if (e instanceof CrmError) return void res.status(422).json({ error: e.message });
+    throw e;
+  }
+});
+
+performance.put('/calls/setup', requireOwner, body('url').isString().isLength({ max: 500 }), body('recordsPath').optional().isString().isLength({ max: 120 }),
+  body('mapping').isObject(), ...CALL_FIELDS.map((f) => body(`mapping.${f.id}`).optional().isString().isLength({ max: 120 })),
+  body('monthlyMinutes').isInt({ min: 0, max: 100_000 }), body('minSeconds').isInt({ min: 0, max: 600 }), body('source').optional().isIn(['auto', 'recording']),
+  async (req: Request, res: Response) => {
+    if (bad(req, res, 'Check the call settings and try again.')) return;
+    const { tenantId, name } = me(req);
+    const crm = await Crm.findOne({ tenantId });
+    if (crm?.provider !== 'custom_api') return void res.status(409).json({ error: 'Connect your CRM by its web address first.' });
+    const url = String(req.body.url).trim();
+    const mapping = Object.fromEntries(CALL_FIELDS.map((f) => [f.id, String(req.body.mapping[f.id] ?? '').trim()]));
+    if (url && !/^https:\/\//.test(url)) return void res.status(400).json({ error: 'The address must start with https://' });
+    if (url && (!mapping.id || !mapping.at)) return void res.status(400).json({ error: 'Pick the fields for Call ID and Call time.' });
+    if (url && !mapping.recording && !mapping.transcript) return void res.status(400).json({ error: 'Pick the field for the Transcript, the Recording link, or both.' });
+    await Crm.updateOne({ _id: crm._id }, { $set: {
+      'calls.url': url, 'calls.recordsPath': String(req.body.recordsPath ?? '').trim(), 'calls.mapping': mapping,
+      'calls.source': req.body.source === 'recording' ? 'recording' : 'auto', 'calls.monthlyMinutes': Number(req.body.monthlyMinutes), 'calls.minSeconds': Number(req.body.minSeconds), ...(url ? {} : { 'calls.lastError': null }),
+    } });
+    await logActivity(tenantId, name, url ? 'Set up call recordings' : 'Turned off call recordings');
+    if (url) await queueCalls(tenantId);
+    res.json(await toCallsSetupDto(tenantId));
+  });
+
+performance.post('/calls/read', requireOwner, async (req, res) => {
+  const { tenantId } = me(req);
+  const crm = await Crm.findOne({ tenantId });
+  if (!crm?.calls?.url) return void res.status(409).json({ error: 'Set up the calls address first.' });
+  await queueCalls(tenantId);
+  res.status(202).json({ ok: true });
 });

@@ -6,8 +6,8 @@ jest.mock('../src/jobs/queue', () => ({ queueSync: jest.fn(async () => undefined
 
 import { createApp } from '../src/app';
 import { signIn } from '../src/middleware/auth';
-import { Account, Connection, Crm, Metric, Tenant, User } from '../src/models';
-import { saveRows, toTime } from '../src/services/crm';
+import { Account, Connection, Crm, CrmLead, Metric, Tenant, User } from '../src/models';
+import { saveRows, toCrmDto, toTime } from '../src/services/crm';
 import { addDays } from '../src/services/dates';
 import { buildLeaks } from '../src/services/leaks';
 
@@ -74,14 +74,60 @@ test('the leak report follows every lead, shares out the ad money and shows spee
   const b = Object.fromEntries(r.speed!.buckets.map((x) => [x.id, [x.leads, x.joined]]));
   expect(b).toEqual({ under5: [9, 3], under60: [15, 3], sameDay: [12, 0], later: [0, 0], never: [9, 0] });
   expect(r.counselors!.map((c) => [c.name, c.leads, c.joined, c.median])).toEqual([['Asha', 30, 3, 300], ['Ravi', 15, 3, 30]]);
-  expect(r.lostReasons).toEqual({ reasons: [{ name: 'Fee too high', leads: 6 }], without: 6 });
+  expect(r.lostReasons).toEqual({
+    reasons: [{ name: 'Fee too high', leads: 6, group: 'saidNo' }],
+    groups: [{ id: 'wrongPeople', leads: 0 }, { id: 'noReach', leads: 0 }, { id: 'saidNo', leads: 6 }, { id: 'other', leads: 0 }],
+    without: 6, stoppedAt: { notSpoke: 0, spoke: 0, demo: 0, unknown: 12 },
+    // Six lost leads each are too few to show a campaign's reasons.
+    campaigns: [],
+    counselors: [{ name: 'Asha', lost: 6, without: 0 }, { name: 'Ravi', lost: 6, without: 6 }],
+  });
   expect(r.campaigns).toBeNull();
+  // Twelve more lost walk-ins, so walkin has enough lost leads to show why.
+  await saveRows(tenantId, Array.from({ length: 12 }, (_, i) => ({ id: `X${i}`, created: `${created} 11:00:00`, campaign: 'walkin', campaignId: '', adId: '', stage: 'Lost', fee: '', lostReason: i < 8 ? 'Not eligible' : 'No response' })), NOW);
+  expect((await buildLeaks(tenantId, NOW))!.lostReasons!.campaigns).toEqual([{ name: 'walkin', lost: 18, without: 6, wrongPeople: 8, noReach: 4, saidNo: 0, other: 0 }]);
+  await CrmLead.deleteMany({ tenantId, externalId: /^X/ });
 
   // With a source field, ad leads group as meta_form and their campaign is listed apart.
   await saveRows(tenantId, rows.map((x) => ({ ...x, source: x.campaign === 'Java Leads' ? 'meta_form' : x.campaign, campaign: x.campaign === 'Java Leads' ? 'Java Leads' : '' })), NOW);
   const s = (await buildLeaks(tenantId, NOW))!;
   expect(s.sources.map((x) => [x.name, x.leads, x.paid])).toEqual([['meta_form', 30, true], ['walkin', 15, false]]);
   expect(s.campaigns!.map((x) => [x.name, x.leads, x.joined, x.paid])).toEqual([['Java Leads', 30, 3, true]]);
+});
+
+test('Puppy notes stage changes, finds stuck leads and reads a specific lost stage as the reason', async () => {
+  const { tenantId } = await workspace();
+  await Crm.create({ tenantId, provider: 'custom_api', mapping: {}, stageMap: [], lastSyncAt: NOW });
+  const created = `${addDays(DAY, -30)} 10:00:00`;
+  const lead = (id: string, stage: string, more = {}) => ({ id, created, campaign: 'Java Leads', campaignId: '', adId: '', stage, fee: '', counselor: 'Asha', ...more });
+  const first = new Date(NOW.getTime() - 10 * 86_400_000);
+  await saveRows(tenantId, [lead('A', 'Connected'), lead('B', 'Demo'), lead('C', 'New'), lead('D', 'Connected'), lead('E', '$stage')], first);
+  await saveRows(tenantId, [
+    lead('A', 'Connected'), lead('B', 'Seat Reserved'), lead('C', 'New'), lead('D', 'Not Eligible Lead'), lead('E', '$stage'),
+    lead('F', 'Demo', { stageAt: `${addDays(DAY, -2)} 09:00:00` }), lead('G', 'Lost'),
+  ], NOW);
+
+  const e = await CrmLead.findOne({ tenantId, externalId: 'E' }).lean();
+  expect(e!.stage).toBe('$stage');
+  const b = await CrmLead.findOne({ tenantId, externalId: 'B' }).lean();
+  expect([b!.stageAt!.toISOString(), [...b!.stagesSeen].sort()]).toEqual([NOW.toISOString(), ['Demo', 'Seat Reserved']]);
+  expect((await CrmLead.findOne({ tenantId, externalId: 'F' }).lean())!.stageAt!.toISOString()).toBe(`${addDays(DAY, -2)}T09:00:00.000Z`);
+
+  const r = (await buildLeaks(tenantId, NOW))!;
+  // A and C have not moved for 10 days; E is new and unmoved too. B moved today and F's CRM time is 2 days old.
+  expect(r.stuck).toEqual({
+    since: first.toISOString(), fromCrm: false, days: 7, total: 3,
+    steps: [{ id: 'spoke', leads: 1 }, { id: 'demo', leads: 0 }, { id: 'notReached', leads: 2 }],
+    counselors: [{ name: 'Asha', notReached: 2, spoke: 1, demo: 0 }],
+  });
+  expect(r.lostReasons).toMatchObject({
+    reasons: [{ name: 'Not Eligible Lead', leads: 1, group: 'wrongPeople' }], without: 1, stoppedAt: { notSpoke: 0, spoke: 1, demo: 0, unknown: 1 },
+  });
+
+  // The owner's choice wins over the guess.
+  await Crm.updateOne({ tenantId }, { reasonMap: [{ name: 'Not Eligible Lead', group: 'other' }] });
+  expect((await buildLeaks(tenantId, NOW))!.lostReasons!.groups.find((g) => g.id === 'other')!.leads).toBe(1);
+  expect((await toCrmDto(tenantId)).reasons).toEqual([{ name: 'Not Eligible Lead', leads: 1, group: 'other' }]);
 });
 
 test('without a CRM there is no leak report, and the page asks for it', async () => {

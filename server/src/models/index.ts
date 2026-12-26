@@ -259,9 +259,66 @@ const crmSchema = new Schema({
   mapping: { type: Schema.Types.Mixed, default: {} },
   // Stage name as the client writes it -> funnel step.
   stageMap: { type: Schema.Types.Mixed, default: {} },
+  // The owner's choice of group for lost reasons, where it differs from Puppy's guess.
+  reasonMap: { type: Schema.Types.Mixed, default: [] },
   syncing: { type: Boolean, default: false },
   lastSyncAt: { type: Date, default: null },
   lastError: { type: String, default: null },
+  // Call recordings: a second address of the same CRM, read with the same key.
+  calls: {
+    url: { type: String, default: '' },
+    recordsPath: { type: String, default: '' },
+    mapping: { type: Schema.Types.Mixed, default: {} },
+    source: { type: String, enum: ['auto', 'recording'], default: 'auto' },
+    monthlyMinutes: { type: Number, default: 1000 },
+    minSeconds: { type: Number, default: 60 },
+    lastReadAt: { type: Date, default: null },
+    lastError: { type: String, default: null },
+  },
+}, { timestamps: true });
+
+// One recorded call. Only what the analysis found is kept: never the audio, the words said, or the student's details.
+const callObjectionSchema = new Schema({ kind: String, note: String, handled: Boolean }, { _id: false });
+const callSchema = new Schema({
+  tenantId,
+  externalId: { type: String, required: true },
+  leadId: { type: String, default: '' },
+  counselor: { type: String, default: '' },
+  at: { type: Date, required: true },
+  seconds: { type: Number, default: null },
+  // Kept only until the review is done: the link to the audio, and the CRM's transcript when it gives one.
+  recordingUrl: { type: String, default: '', select: false },
+  transcript: { type: String, default: '', select: false },
+  // Where the words came from: the CRM's transcript, or Sarvam from the recording.
+  via: { type: String, default: '' },
+  state: { type: String, enum: ['waiting', 'sent', 'done', 'skipped', 'failed'], default: 'waiting' },
+  note: { type: String, default: '' },
+  batchId: { type: Schema.Types.ObjectId, default: null },
+  fileName: { type: String, default: '' },
+  talkedTo: { type: String, default: '' },
+  language: { type: String, default: '' },
+  outcome: { type: String, default: '' },
+  score: { type: Number, default: null },
+  summary: { type: String, default: '' },
+  tip: { type: String, default: '' },
+  objections: { type: [callObjectionSchema], default: [] },
+  checks: { type: Schema.Types.Mixed, default: {} },
+  // Length of the call reviewed, counted against the month's minutes.
+  speechSeconds: { type: Number, default: 0 },
+  // Rupees.
+  cost: { type: Number, default: 0 },
+  model: { type: String, default: '' },
+  doneAt: { type: Date, default: null },
+}, { timestamps: true });
+callSchema.index({ tenantId: 1, externalId: 1 }, { unique: true });
+callSchema.index({ tenantId: 1, state: 1, at: -1 });
+
+// One Sarvam job: up to 20 recordings turned into text together.
+const callBatchSchema = new Schema({
+  tenantId,
+  jobId: { type: String, required: true },
+  state: { type: String, enum: ['running', 'done', 'failed'], default: 'running' },
+  polls: { type: Number, default: 0 },
 }, { timestamps: true });
 
 // One lead from the client's CRM. Only what ties it to an ad and its stage: never a name, phone or email.
@@ -284,6 +341,10 @@ const crmLeadSchema = new Schema({
   // The staff member who handles the lead (never the lead's own name), and why a lost lead was lost.
   counselor: { type: String, default: '' },
   lostReason: { type: String, default: '' },
+  // Since when the lead is in its stage: the CRM's own time when it shares one, otherwise the first CRM read that saw the stage.
+  stageAt: { type: Date, default: null },
+  // Every stage Puppy has seen the lead in, to tell how far a lost lead had got.
+  stagesSeen: { type: [String], default: [] },
   syncedAt: { type: Date, required: true },
 });
 crmLeadSchema.index({ tenantId: 1, externalId: 1 }, { unique: true });
@@ -362,6 +423,8 @@ export const AdDraft = model('AdDraft', adDraftSchema);
 export const Alert = model('Alert', alertSchema);
 export const Crm = model('CrmConnection', crmSchema);
 export const CrmLead = model('CrmLead', crmLeadSchema);
+export const Call = model('CrmCall', callSchema);
+export const CallBatch = model('CallBatch', callBatchSchema);
 export const Product = model('Product', productSchema);
 export const IssueNote = model('IssueNote', issueNoteSchema);
 export const Plan = model('Plan', planSchema);

@@ -6,6 +6,7 @@ export function PerfTabs() {
     <nav className="perf-tabs" aria-label="Performance">
       <NavLink to="/performance" end>Today</NavLink>
       <NavLink to="/performance/leaks">Leaks</NavLink>
+      <NavLink to="/performance/calls">Calls</NavLink>
       <NavLink to="/performance/report">Report</NavLink>
       <NavLink to="/performance/plan">Plan a batch</NavLink>
     </nav>

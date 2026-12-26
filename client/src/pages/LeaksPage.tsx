@@ -1,5 +1,5 @@
-import { SPEED_LABELS, type LeakGroup, type LeaksDto, type LeakStep } from '@puppy/shared';
-import { AlertTriangle, Clock, Settings2 } from 'lucide-react';
+import { REASON_GROUPS, SPEED_LABELS, type LeakGroup, type LeaksDto, type LeakStep, type ReasonGroup } from '@puppy/shared';
+import { AlertTriangle, Clock, Hourglass, Settings2 } from 'lucide-react';
 import { Button } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
 import { PerfTabs } from '../components/PerfTabs';
@@ -23,6 +23,70 @@ const MEANING: Record<LeakStep['id'], string> = {
   demo: 'People talk to your team but do not book a demo. This is the pitch on the first call: what is said, which questions are not answered, and whether a demo date is offered.',
   joined: 'People see the demo but do not take a seat. Look at the demo itself, the fee talk after it, and the follow-up.',
 };
+
+/** What each kind of lost reason asks the owner to look at. */
+const GROUP_MEANING: Record<ReasonGroup, string> = {
+  wrongPeople: 'The ads or the form let in people who could never join. Narrow who the ads reach, and ask a qualifying question on the form, like graduation year.',
+  noReach: 'Leads are lost before anyone talks to them. Call sooner, and try again at different times of day.',
+  saidNo: 'People heard the offer and said no. Look at the first call: the pitch, the fee talk, and what "not interested" really means.',
+  other: '"Other" says nothing. Ask counsellors to pick a clearer reason, so Puppy can tell whose problem it is.',
+};
+const groupOf = (id: ReasonGroup) => REASON_GROUPS.find((g) => g.id === id)!;
+
+function LostReasons({ l, owner }: { l: LeaksDto; owner: boolean }) {
+  const lr = l.lostReasons;
+  if (!lr) return (
+    <section className="panel" aria-label="Why leads are lost">
+      <h2>Why leads are lost</h2>
+      <p className="mb-0">Your CRM does not say why a lead was lost, so the biggest group, <b>{count(l.journey.lost)} leads</b>, has no explanation. Ask your counsellors to pick a reason each time (fee too high, wants a job guarantee, wrong course, not eligible, joined elsewhere, no response, parents said no, timing){owner ? <>, then pick the field for <b>Lost reason</b> under <Link to="/performance/settings">Settings and CRM</Link></> : ''}.</p>
+    </section>
+  );
+  const withReason = lr.groups.reduce((t, g) => t + g.leads, 0);
+  const top = [...lr.groups].sort((a, b) => b.leads - a.leads)[0]!;
+  const known = lr.stoppedAt.notSpoke + lr.stoppedAt.spoke + lr.stoppedAt.demo;
+  const blank = [...lr.counselors].filter((c) => c.without >= 5).sort((a, b) => b.without - a.without)[0];
+  const wrong = lr.campaigns.filter((c) => c.lost >= 20 && c.wrongPeople).sort((a, b) => b.wrongPeople / b.lost - a.wrongPeople / a.lost)[0];
+  return (
+    <section className="panel" aria-label="Why leads are lost">
+      <h2>Why leads are lost</h2>
+      <p>Of <b>{count(withReason)}</b> lost leads with a reason, the biggest group is <b>{groupOf(top.id).label.toLowerCase()}</b>: {pctText(rate(top.leads, withReason))}. {GROUP_MEANING[top.id]}</p>
+      <ul className="leak-steps">
+        {lr.groups.filter((g) => g.leads).map((g) => (
+          <li key={g.id} className={g.id === top.id ? 'weak' : ''}>
+            <span>{groupOf(g.id).label}</span>
+            <b>{pctText(rate(g.leads, withReason))}</b>
+            <small className="muted">{count(g.leads)} leads · {groupOf(g.id).who}</small>
+          </li>
+        ))}
+      </ul>
+      {wrong && <p>{wrong.name} brought the most wrong people for its size: <b>{count(wrong.wrongPeople)}</b> of its {count(wrong.lost)} lost leads.</p>}
+      {known >= 20
+        ? <p>Of {count(known)} lost leads Puppy saw before they were lost, <b>{count(lr.stoppedAt.notSpoke)}</b> were lost before anyone spoke to them, <b>{count(lr.stoppedAt.spoke)}</b> after a conversation and <b>{count(lr.stoppedAt.demo)}</b> after a demo.</p>
+        : <p className="note">Puppy now notes each stage a lead passes through. In a few weeks it can show how far lost leads got before they were lost.</p>}
+      {lr.without > 0 && <p className="note">{count(lr.without)} lost leads have no reason.{blank ? ` ${blank.name} has the most: ${count(blank.without)} of ${count(blank.lost)} lost.` : ''}{owner ? <> To change which group a reason counts in, see <Link to="/performance/settings">Settings and CRM</Link>.</> : ''}</p>}
+    </section>
+  );
+}
+
+function Stuck({ l }: { l: LeaksDto }) {
+  const s = l.stuck;
+  const watchedDays = s.since ? (Date.now() - new Date(s.since).getTime()) / 86_400_000 : 0;
+  const step = (id: 'spoke' | 'demo' | 'notReached') => s.steps.find((x) => x.id === id)!.leads;
+  return (
+    <section className="panel" aria-label="Leads waiting too long">
+      <h2 className="h-icon"><Hourglass size={18} aria-hidden /> Leads waiting too long</h2>
+      {!s.since ? (
+        <p className="mb-0">Puppy now notes when each lead changes stage. After the next CRM read and {s.days} days, it shows leads that are stuck.</p>
+      ) : s.total === 0 && watchedDays < s.days ? (
+        <p className="mb-0">Puppy has noted stage changes since {shortDate(s.since.slice(0, 10))}. After {s.days} days it shows open leads that have not moved.</p>
+      ) : (<>
+        <p><b>{count(s.total)}</b> open leads have not moved for more than {s.days} days: <b>{count(step('spoke'))}</b> spoke to your team but have no demo, <b>{count(step('demo'))}</b> booked a demo but have no seat, and <b>{count(step('notReached'))}</b> were never reached.</p>
+        <p className="mb-0">They have already cost the ad money, so they are the cheapest students to win back. Ask each counsellor to call theirs this week.</p>
+      </>)}
+      <p className="note">{s.fromCrm ? 'Stage times come from your CRM.' : `Puppy notes a stage change each time it reads your CRM, so times are right to within a few hours${s.since ? `. Watching since ${shortDate(s.since.slice(0, 10))}` : ''}.`}</p>
+    </section>
+  );
+}
 
 function Groups({ rows, first, extra }: { rows: LeakGroup[]; first: string; extra?: { head: string; cell: (r: LeakGroup) => string } }) {
   return (
@@ -137,18 +201,12 @@ export function LeaksPage({ owner }: { owner: boolean }) {
 
         <Speed l={l} owner={owner} />
 
-        <section className="panel" aria-label="Why leads are lost">
-          <h2>Why leads are lost</h2>
-          {l.lostReasons ? (<>
-            <ul className="leak-reasons">{l.lostReasons.reasons.map((r) => <li key={r.name}><b>{count(r.leads)}</b> {r.name}</li>)}</ul>
-            {l.lostReasons.without > 0 && <p className="note">{count(l.lostReasons.without)} lost leads have no reason written.</p>}
-          </>) : (
-            <p className="mb-0">Your CRM does not say why a lead was lost, so the biggest group, <b>{count(j.lost)} leads</b>, has no explanation. Ask your counsellors to pick a reason each time (fee too high, wants a job guarantee, wrong course, not eligible, joined elsewhere, no response, parents said no, timing){owner ? <>, then pick the field for <b>Lost reason</b> under <Link to="/performance/settings">Settings and CRM</Link></> : ''}.</p>
-          )}
-        </section>
+        <LostReasons l={l} owner={owner} />
+
+        <Stuck l={l} />
 
         <details className="all-numbers">
-          <summary>See each source, campaign and counsellor</summary>
+          <summary>See each source, campaign, counsellor and lost reason</summary>
           <section className="panel" aria-label="Each source">
             <h2>Each source</h2>
             <p className="note mt-0">Sources as your CRM names them. Marked "ad" when Puppy can tie the leads to your ad campaigns.</p>
@@ -167,6 +225,53 @@ export function LeaksPage({ owner }: { owner: boolean }) {
               <Groups rows={l.counselors} first="Counsellor" extra={{ head: 'Typical first call', cell: (r) => waitText((r as LeakGroup & { median: number | null }).median) }} />
             ) : <p className="mb-0">Puppy does not get who handles each lead yet.{owner ? <> Under <Link to="/performance/settings">Settings and CRM</Link>, pick the field for <b>Counsellor</b>.</> : ''}</p>}
           </section>
+          {l.lostReasons && (<>
+            <section className="panel" aria-label="Each lost reason">
+              <h2>Each lost reason</h2>
+              <div className="scroll">
+                <table className="data">
+                  <thead><tr><th scope="col">Reason</th><th scope="col" className="num">Leads</th><th scope="col">Counts as</th></tr></thead>
+                  <tbody>{l.lostReasons.reasons.map((r) => <tr key={r.name}><th scope="row">{r.name}</th><td className="num">{count(r.leads)}</td><td>{groupOf(r.group).label}</td></tr>)}</tbody>
+                </table>
+              </div>
+            </section>
+            {l.lostReasons.campaigns.length > 0 && (
+              <section className="panel" aria-label="Why each campaign's leads are lost">
+                <h2>Why each campaign's leads are lost</h2>
+                <p className="note mt-0">Campaigns with at least 10 lost leads.</p>
+                <div className="scroll">
+                  <table className="data">
+                    <thead><tr><th scope="col">Campaign</th><th scope="col" className="num">Lost</th>{REASON_GROUPS.map((g) => <th key={g.id} scope="col" className="num">{g.label}</th>)}<th scope="col" className="num">No reason</th></tr></thead>
+                    <tbody>{l.lostReasons.campaigns.map((c) => (
+                      <tr key={c.name}><th scope="row">{c.name}</th><td className="num">{count(c.lost)}</td>{REASON_GROUPS.map((g) => <td key={g.id} className="num">{count(c[g.id])}</td>)}<td className="num">{count(c.without)}</td></tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+            {l.lostReasons.counselors.length > 0 && (
+              <section className="panel" aria-label="Lost leads by counsellor">
+                <h2>Lost leads by counsellor</h2>
+                <div className="scroll">
+                  <table className="data">
+                    <thead><tr><th scope="col">Counsellor</th><th scope="col" className="num">Lost</th><th scope="col" className="num">No reason</th></tr></thead>
+                    <tbody>{l.lostReasons.counselors.map((c) => <tr key={c.name}><th scope="row">{c.name}</th><td className="num">{count(c.lost)}</td><td className="num">{count(c.without)}</td></tr>)}</tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+          </>)}
+          {l.stuck.counselors.length > 0 && (
+            <section className="panel" aria-label="Stuck leads by counsellor">
+              <h2>Stuck leads by counsellor</h2>
+              <div className="scroll">
+                <table className="data">
+                  <thead><tr><th scope="col">Counsellor</th><th scope="col" className="num">Spoke to, no demo</th><th scope="col" className="num">Demo, no seat</th><th scope="col" className="num">Never reached</th></tr></thead>
+                  <tbody>{l.stuck.counselors.map((c) => <tr key={c.name}><th scope="row">{c.name}</th><td className="num">{count(c.spoke)}</td><td className="num">{count(c.demo)}</td><td className="num">{count(c.notReached)}</td></tr>)}</tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </details>
       </div>
     </div>
