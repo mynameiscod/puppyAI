@@ -96,6 +96,8 @@ export const ALERT_KINDS: { id: AlertKind; label: string; hint: string }[] = [
 export interface PerformanceSettings {
   /** The most the client wants to spend in a calendar month, in the main currency. Null means no ceiling. */
   monthlyBudget: number | null;
+  /** The most all ads created in Puppy may spend in a day together, in the main currency. Null means no limit. Missing means the owner never chose: see dailyLimitOf. */
+  dailyBudgetLimit?: number | null;
   alerts: Record<AlertKind, boolean>;
   /** A campaign's cost per lead counts as jumped when it is this many percent above its 14-day level. */
   spikePercent: number;
@@ -109,6 +111,11 @@ export const DEFAULT_PERFORMANCE: PerformanceSettings = {
   spikePercent: 50, minSpend: 500,
   channels: { email: false, emails: [], whatsapp: false },
 };
+
+/** Until the owner chooses, rupee workspaces start with a limit, so a typing mistake cannot become a large budget. */
+export const DEFAULT_DAILY_LIMIT_INR = 5000;
+export const dailyLimitOf = (s: Pick<PerformanceSettings, 'dailyBudgetLimit'>, currency: string): number | null =>
+  s.dailyBudgetLimit !== undefined ? s.dailyBudgetLimit : currency === 'INR' ? DEFAULT_DAILY_LIMIT_INR : null;
 
 export interface AlertDto { id: string; kind: AlertKind; urgent: boolean; title: string; detail: string; day: string; at: string; dismissed: boolean }
 

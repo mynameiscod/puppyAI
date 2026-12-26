@@ -25,6 +25,8 @@ export interface NetworkDto extends Network {
 export type ConnectionStatus = 'choose_accounts' | 'connected' | 'needs_reconnect';
 export interface ConnectionDto {
   id: string; network: LiveNetwork; status: ConnectionStatus; login: string; isDemo: boolean;
+  /** Meta only: the owner allowed Puppy to create ads with this login. */
+  canPublish: boolean;
   tokenExpiresAt: string | null; connectedAt: string; accounts: AccountDto[];
 }
 
@@ -165,6 +167,40 @@ export interface AdIdea {
   /** What the owner must check or fill in before publishing. Empty when nothing. */
   careful: string;
   status: IdeaStatus;
+}
+export type AdGoal = 'leads' | 'traffic';
+/** Buttons Meta accepts for each goal. WhatsApp and call ads need their own kind of ad set, which Puppy does not make yet. */
+export const PUBLISH_CTAS: Record<AdGoal, IdeaCta[]> = {
+  leads: ['APPLY_NOW', 'LEARN_MORE', 'SIGN_UP'],
+  traffic: ['APPLY_NOW', 'LEARN_MORE', 'SIGN_UP', 'CONTACT_US'],
+};
+export const DRAFT_LIMITS = { name: 100, primaryText: 2000, headline: 80, description: 80 } as const;
+/** In megabytes. */
+export const MEDIA_LIMITS = { image: 30, video: 200 } as const;
+/** A Facebook Page ads can come from. Its token never leaves the server. */
+export interface PublishPageDto { id: string; name: string }
+export interface PublishFormDto { id: string; name: string }
+export interface PublishCityDto { key: string; name: string; region: string; country: string }
+/** `key` is Meta's own number for the language. */
+export interface PublishLanguageDto { key: number; name: string }
+export type DraftStatus = 'draft' | 'approved' | 'publishing' | 'published' | 'in_review' | 'active' | 'rejected' | 'failed';
+export interface AdDraftDto {
+  id: string; name: string; status: DraftStatus; accountId: string | null; ideaSetId: string | null; ideaIndex: number | null;
+  pageId: string; pageName: string; objective: AdGoal; leadFormId: string; link: string;
+  /** Whole units of the ad account's currency. */
+  dailyBudget: number; startDate: string; endDate: string | null;
+  targeting: {
+    /** In kilometres. Null means the city itself. */
+    cities: { key: string; name: string; radius: number | null }[];
+    ageMin: number; ageMax: number; genders: 'all' | 'men' | 'women'; languages: PublishLanguageDto[]; advantageAudience: boolean;
+  };
+  creative: { format: 'image' | 'video'; primaryText: string; headline: string; description: string; cta: IdeaCta; hasMedia: boolean };
+  /** Meta's id of the ad, once it exists. */
+  adId: string | null;
+  /** The ad was deleted or archived at Meta. */
+  removed: boolean;
+  error: string | null; reviewNote: string | null;
+  createdBy: string; createdAt: string; approvedBy: string | null; approvedAt: string | null; publishedAt: string | null;
 }
 export interface IdeaBrief { product: string; offer: string; city: string; language: IdeaLanguage; notes: string }
 export interface IdeaSetDto {

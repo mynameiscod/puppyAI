@@ -1,5 +1,5 @@
 import {
-  ALERT_KINDS, CRM_CHOICES, CRM_FIELDS, FUNNEL_STEPS,
+  ALERT_KINDS, CRM_CHOICES, CRM_FIELDS, dailyLimitOf, FUNNEL_STEPS,
   type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type PerformanceSettings, type PlanningDto,
 } from '@puppy/shared';
 import { ArrowLeft, Check, FileUp, Lock, RefreshCw, Trash2, Webhook } from 'lucide-react';
@@ -42,7 +42,7 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-function Settings({ data, onSaved }: { data: PerformanceDto; onSaved: () => void }) {
+function Settings({ data, canCreate, onSaved }: { data: PerformanceDto; canCreate: boolean; onSaved: () => void }) {
   const [s, setS] = useState<PerformanceSettings>(data.settings);
   const [emails, setEmails] = useState(data.settings.channels.emails.join(', '));
   const [busy, setBusy] = useState(false);
@@ -51,7 +51,7 @@ function Settings({ data, onSaved }: { data: PerformanceDto; onSaved: () => void
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true); setMsg(null);
-    const body = { ...s, channels: { ...s.channels, emails: emails.split(/[,\s]+/).filter(Boolean) } };
+    const body = { ...s, ...(canCreate && { dailyBudgetLimit: dailyLimitOf(s, currency) }), channels: { ...s.channels, emails: emails.split(/[,\s]+/).filter(Boolean) } };
     try { await http.put('/performance/settings', body); setMsg(['Saved.', true]); onSaved(); } catch (err) { setMsg([errorText(err), false]); } finally { setBusy(false); }
   };
   return (
@@ -62,6 +62,10 @@ function Settings({ data, onSaved }: { data: PerformanceDto; onSaved: () => void
           <input className="form-control" type="number" min={0} step={1000} value={s.monthlyBudget ?? ''} placeholder="No ceiling" onChange={(e) => setS({ ...s, monthlyBudget: e.target.value ? Number(e.target.value) : null })} />
           <small className="muted">Puppy warns when the month is on pace to pass it, and never suggests going over it.</small>
         </label>
+        {canCreate && <label>Daily limit for ads created in Puppy ({currency})
+          <input className="form-control" type="number" min={1} step="any" value={dailyLimitOf(s, currency) ?? ''} placeholder="No limit" onChange={(e) => setS({ ...s, dailyBudgetLimit: e.target.value ? Number(e.target.value) : null })} />
+          <small className="muted">All of them together, paused ones too. An ad that would go over it cannot be approved. Ads made elsewhere are not counted.</small>
+        </label>}
         <label>Cost per lead counts as jumped at
           <span className="input-group"><input className="form-control" type="number" min={10} max={500} value={s.spikePercent} onChange={(e) => setS({ ...s, spikePercent: Number(e.target.value) })} /><span className="input-group-text">% above normal</span></span>
           <small className="muted">Normal is the campaign's own last 14 days.</small>
@@ -275,7 +279,7 @@ function CrmSetup() {
   );
 }
 
-export function PerformanceSettingsPage() {
+export function PerformanceSettingsPage({ canCreate }: { canCreate: boolean }) {
   const { data, error, reload } = useApi<PerformanceDto>('/performance');
   const planning = useApi<PlanningDto>('/performance/planning');
   return (
@@ -283,7 +287,7 @@ export function PerformanceSettingsPage() {
       <header className="page-head">
         <div><Link to="/performance" className="back-link"><ArrowLeft size={16} aria-hidden /> Performance</Link><h1>Performance settings</h1><p className="muted">Set the budget ceiling and alerts, your products, the numbers plans start from, and your CRM.</p></div>
       </header>
-      {data ? <Settings data={data} onSaved={reload} /> : <div className="panel">{error || 'Loading…'}</div>}
+      {data ? <Settings data={data} canCreate={canCreate} onSaved={reload} /> : <div className="panel">{error || 'Loading…'}</div>}
       {planning.data ? <>
         <ProductsPanel data={planning.data} reload={planning.reload} />
         <PlanningPanel data={planning.data} onSaved={() => planning.reload()} />

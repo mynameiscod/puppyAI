@@ -1,6 +1,6 @@
 # Puppy Ads AI
 
-One dashboard for every ad account a business runs. Version 0.1 connects Meta Ads and Google Ads, read-only.
+One dashboard for every ad account a business runs. Version 0.1 connects Meta Ads and Google Ads, read-only. An owner can also turn on ad creation for Meta, which creates approved ads paused.
 
 ## Run it
 
@@ -37,7 +37,8 @@ To add a network, implement `AdProvider` in `server/src/providers/`, add its ID 
 
 ## Rules this code keeps
 
-- Providers only read. Creating or changing ads needs a separate connector with its own approval step.
+- Providers only read; publishing is a separate, owner-approved connector (`server/src/providers/meta-publish.ts`).
+- Everything Puppy creates at an ad network is created paused, and only after the owner approves it.
 - Every query is limited to one tenant.
 - Access tokens are encrypted with AES-256-GCM and are never sent to the browser or written to logs.
 - Currencies are never added together, and neither are results from different networks.

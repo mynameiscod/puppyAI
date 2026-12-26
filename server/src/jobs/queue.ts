@@ -7,6 +7,7 @@ import { checkAlerts, emailAlerts, sendBriefIfDue } from '../services/performanc
 import { ProviderError } from '../providers';
 import { runCompetitors, saveMedia } from '../services/competitors';
 import { writeIdeas } from '../services/ideas';
+import { checkReviews, prepareMedia, publishDraft } from '../services/publish';
 import { syncAccount } from '../services/sync';
 
 const url = new URL(env.redisUrl);
@@ -48,6 +49,8 @@ export async function queueCrm(tenantId: Id): Promise<void> {
 /** Every hour, after the sync: alerts, the morning brief, and a fresh read of the CRM every 6 hours. */
 export async function runPerformance(now = new Date()): Promise<void> {
   for (const tenantId of await Account.distinct('tenantId')) {
+    // First, so an ad Meta has just refused is in this hour's alerts. Its failure never stops the alerts.
+    await checkReviews(tenantId).catch((e) => console.error(`[publish] reviews ${tenantId}: ${(e as Error).message}`));
     try {
       await emailAlerts(tenantId, await checkAlerts(tenantId, now));
       await sendBriefIfDue(tenantId, now);
@@ -62,6 +65,16 @@ export async function runPerformance(now = new Date()): Promise<void> {
 export async function queueIdeas(setId: Id): Promise<void> {
   // Never retried by the queue: each try is paid, and a failure is shown to the owner instead.
   await getQueue().add('ideas', { setId: String(setId) }, { jobId: `ideas-${setId}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
+}
+
+export async function queuePublish(draftId: Id): Promise<void> {
+  // Never retried by the queue: each try touches a real ad account, and a failure is shown to the owner instead.
+  await getQueue().add('publish', { draftId: String(draftId) }, { jobId: `publish-${draftId}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
+}
+
+/** Sends only the picture or video to the ad account's media library, so Meta can show a preview before approval. */
+export async function queueMedia(draftId: Id): Promise<void> {
+  await getQueue().add('draft-media', { draftId: String(draftId) }, { jobId: `draft-media-${draftId}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
 }
 
 export async function startWorker(): Promise<() => Promise<void>> {
@@ -89,6 +102,14 @@ export async function startWorker(): Promise<() => Promise<void>> {
     }
     if (job.name === 'ideas') {
       await writeIdeas(new Types.ObjectId(String(job.data.setId)));
+      return;
+    }
+    if (job.name === 'publish') {
+      await publishDraft(new Types.ObjectId(String(job.data.draftId)));
+      return;
+    }
+    if (job.name === 'draft-media') {
+      await prepareMedia(new Types.ObjectId(String(job.data.draftId)));
       return;
     }
     if (job.name === 'competitors') {

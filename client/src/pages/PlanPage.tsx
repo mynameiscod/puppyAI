@@ -182,7 +182,7 @@ function Result({ r, input, ctx, ticked, onTick }: { r: PlanResult; input: PlanI
 }
 
 /** The three ways to go on from a plan. The owner picks one. */
-function Next({ r, input, ctx, saved, owner, busy, onSave }: { r: PlanResult; input: PlanInput; ctx: PlanContext; saved: boolean; owner: boolean; busy: boolean; onSave: () => void }) {
+function Next({ r, input, ctx, saved, owner, canCreate, busy, onSave }: { r: PlanResult; input: PlanInput; ctx: PlanContext; saved: boolean; owner: boolean; canCreate: boolean; busy: boolean; onSave: () => void }) {
   const navigate = useNavigate();
   const [msg, setMsg] = useState('');
   const [sending, setSending] = useState(false);
@@ -220,11 +220,15 @@ function Next({ r, input, ctx, saved, owner, busy, onSave }: { r: PlanResult; in
           </div>
           {msg && <p className="text-danger small mb-0" role="alert">{msg}</p>}
         </div>
-        <div className="next-card off">
+        {canCreate ? <div className="next-card">
+          <h3><Rocket size={18} aria-hidden /> C. Create an ad</h3>
+          <p className="muted">Puppy creates the ad in your Meta ad account, paused, for you to check and start. You make one ad at a time; building every campaign from the plan comes later.</p>
+          <div className="next-actions"><Link className="btn btn-outline-primary" to="/ads/new">Create ad</Link></div>
+        </div> : <div className="next-card off">
           <h3><Rocket size={18} aria-hidden /> C. Paused campaigns</h3>
           <p className="muted">Puppy builds the campaigns in your ad account, paused, for you to check and start. Coming once Puppy can publish ads.</p>
           <div className="next-actions"><span className="pill quiet">Coming later</span></div>
-        </div>
+        </div>}
       </div>
     </section>
   );
@@ -359,7 +363,7 @@ function Editor({ form, setForm, ctx, owner }: { form: Form; setForm: (f: Form) 
   );
 }
 
-export function PlanPage({ owner }: { owner: boolean }) {
+export function PlanPage({ owner, canCreate }: { owner: boolean; canCreate: boolean }) {
   const { data, error, reload } = useApi<Data>('/performance/plans');
   const [plans, setPlans] = useState<PlanDto[]>([]);
   const [open, setOpen] = useState<PlanDto | null>(null);
@@ -446,7 +450,7 @@ export function PlanPage({ owner }: { owner: boolean }) {
         {msg && <p className={msg === 'Saved.' ? 'text-success' : 'text-danger'} role="status">{msg}</p>}
         {why ? <div className="panel empty"><CircleDashed size={22} aria-hidden /><p>{why}</p></div> : result && <>
           <Result r={result} input={input} ctx={ctx} ticked={open ? open.ticked : null} onTick={tick} />
-          <Next r={result} input={input} ctx={ctx} saved={!!open} owner={owner} busy={busy} onSave={save} />
+          <Next r={result} input={input} ctx={ctx} saved={!!open} owner={owner} canCreate={canCreate} busy={busy} onSave={save} />
         </>}
         <p className="note">A plan is advice: Puppy changes nothing in your ad accounts. Numbers come from your settings and the last 90 days, worked out again each time you open a plan.</p>
       </div>

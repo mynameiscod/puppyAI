@@ -4,7 +4,7 @@ import {
   type AlertDto, type AlertKind, type BriefCampaign, type BriefDto, type BriefTotals, type PerformanceSettings,
 } from '@puppy/shared';
 import { env } from '../env';
-import { AdMetric, Alert, Connection, Crm, CrmLead, Metric, Tenant, type Id } from '../models';
+import { AdDraft, AdMetric, Alert, Connection, Crm, CrmLead, Metric, Tenant, type Id } from '../models';
 import { campaignKey, stageSteps } from './crm';
 import { isRunning, money, pickAccounts, ratio } from './dashboard';
 import { addDays, todayIn } from './dates';
@@ -195,6 +195,12 @@ export async function checkAlerts(tenantId: Id, now = new Date()): Promise<NewAl
     for (const r of rows) {
       found.push({ kind: 'ad_rejected', key: `ad_rejected:${r._id.a}:${r._id.ad}`, urgent: true, day: r.date, title: `Ad rejected: ${r.name || 'an ad'}`,
         detail: `In the campaign ${r.campaign || 'without a name'}. Open the ad in Ads Manager to see the reason, then fix and resubmit it, or turn it off.` });
+    }
+    // An ad made in Puppy can be refused before it ever spends, so it has no numbers yet. The same key keeps it to one alert.
+    const seen = new Set(found.map((a) => a.key));
+    for (const d of await AdDraft.find({ tenantId, status: 'rejected', removedAt: null })) {
+      const key = `ad_rejected:${d.accountId}:${d.metaIds?.adId}`;
+      if (!seen.has(key)) found.push({ kind: 'ad_rejected', key, urgent: true, day: today, title: `Ad rejected: ${d.name}`, detail: d.reviewNote || 'Meta gave no reason. Open the ad in Ads Manager to see more.' });
     }
   }
 

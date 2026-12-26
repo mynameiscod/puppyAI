@@ -40,6 +40,7 @@ performance.get('/performance', async (req, res) => {
 const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 performance.put('/performance/settings', requireOwner,
   body('monthlyBudget').custom((v) => v === null || (typeof v === 'number' && v >= 0 && v <= 1e10)),
+  body('dailyBudgetLimit').optional({ values: 'undefined' }).custom((v) => v === null || (typeof v === 'number' && v >= 1 && v <= 1e9)),
   body('alerts').isObject(), body('spikePercent').isInt({ min: 10, max: 500 }), body('minSpend').isFloat({ min: 0, max: 1e9 }),
   body('channels.email').isBoolean(), body('channels.emails').isArray({ max: 10 }),
   async (req: Request, res: Response) => {
@@ -49,8 +50,11 @@ performance.put('/performance/settings', requireOwner,
     if (req.body.channels.email && !emails.length) return void res.status(400).json({ error: 'Add at least one email address, or turn email off.' });
     const { tenantId, name } = me(req);
     const now = settingsOf(null);
+    // A page opened before this setting existed does not send it. The saved limit then stays.
+    const daily = req.body.dailyBudgetLimit !== undefined ? req.body.dailyBudgetLimit : settingsOf(await Tenant.findById(tenantId)).dailyBudgetLimit;
     const next: PerformanceSettings = {
       monthlyBudget: req.body.monthlyBudget ? Math.round(req.body.monthlyBudget) : null,
+      ...(daily !== undefined && { dailyBudgetLimit: daily === null ? null : Math.round(daily) }),
       alerts: Object.fromEntries(Object.keys(now.alerts).map((k) => [k, req.body.alerts[k] !== false])) as PerformanceSettings['alerts'],
       spikePercent: Number(req.body.spikePercent), minSpend: Number(req.body.minSpend),
       // WhatsApp is listed in the settings but not offered yet.

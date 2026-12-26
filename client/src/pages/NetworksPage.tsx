@@ -11,6 +11,9 @@ const PROBLEMS: Record<string, string> = {
   cancelled: 'Sign-in was cancelled, so nothing was connected.',
   expired: 'That sign-in link was no longer valid. Start again from the network below.',
   permission: 'Puppy was not given permission to read ads. Connect again and leave the ads permission ticked.',
+  publish_cancelled: 'Ad creation was not turned on. Your connection still works as before.',
+  publish_permission: 'Ad creation is still off, because Meta did not give Puppy every permission it needs. Try again and leave the ads and Pages permissions ticked.',
+  other_login: 'You signed in to Facebook as a different person, so nothing was changed. Try again with the login shown on the connection.',
   failed: 'The network did not complete the sign-in. Try again. If it keeps failing, contact Puppy support.',
 };
 
@@ -56,6 +59,16 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
       setOpening('');
     }
   };
+  const turnOnAdCreation = async (connectionId: string) => {
+    setBusy(true);
+    setError('');
+    try {
+      window.location.assign((await http.post<{ url: string }>('/connections/meta/publish/start', { connectionId })).data.url);
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
   const act = async (run: () => Promise<unknown>) => {
     setBusy(true);
     setError('');
@@ -77,7 +90,7 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
   return (
     <div className="page">
       <header className="page-head">
-        <div><h1>Ad networks</h1><p className="muted">Connect the accounts you already advertise with. Puppy only reads; it never changes your ads or spend.</p></div>
+        <div><h1>Ad networks</h1><p className="muted">Connect the accounts you already advertise with. Puppy only reads, unless you turn on ad creation for a Meta login.</p></div>
       </header>
       {problem && <div className="alert alert-warning alert-dismissible" role="alert">{problem}<button className="btn-close" aria-label="Dismiss" onClick={() => setParams({}, { replace: true })} /></div>}
       {error && !picked && !removing && <div className="alert alert-danger" role="alert">{error}</div>}
@@ -102,9 +115,11 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
                 </div>
                 <div className="conn-side">
                   <span className={`pill ${c.isDemo ? 'quiet' : c.status === 'connected' ? 'good' : 'warn'}`}>{c.isDemo ? 'Sample' : c.status === 'connected' ? 'Connected' : c.status === 'needs_reconnect' ? 'Reconnect needed' : 'Choose accounts'}</span>
+                  {c.canPublish && c.status !== 'needs_reconnect' && <span className="pill good">Ad creation on</span>}
                   {owner && <div className="d-flex gap-2 flex-wrap justify-content-end">
                     {!c.isDemo && c.status === 'needs_reconnect' && <Button size="sm" disabled={busy} onClick={() => connect(c.network)}><RefreshCw size={15} /> Reconnect</Button>}
                     {!c.isDemo && c.status !== 'needs_reconnect' && <Link className="btn btn-sm btn-outline-secondary" to={`/connections/${c.id}/accounts`}>Choose accounts</Link>}
+                    {admin && c.network === 'meta' && !c.isDemo && !c.canPublish && c.status !== 'needs_reconnect' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => turnOnAdCreation(c.id)}>Turn on ad creation</Button>}
                     {c.isDemo
                       ? <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => act(() => http.delete('/demo'))}>Clear sample data</Button>
                       : <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => setRemoving(c)}>Disconnect</Button>}
@@ -146,7 +161,7 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
             );
           })}
         </div>}
-        {live.length > 0 && <p className="safe"><ShieldCheck size={19} aria-hidden /><span>For Meta and Google you sign in on their own page, so Puppy never sees your password. For ChatGPT Ads you paste a read-only key. Puppy cannot change your ads either way. Google’s page says “manage” because it has only one ads permission.</span></p>}
+        {live.length > 0 && <p className="safe"><ShieldCheck size={19} aria-hidden /><span>For Meta and Google you sign in on their own page, so Puppy never sees your password. For ChatGPT Ads you paste a read-only key. None of these let Puppy change your ads. Ad creation on Meta is a separate sign-in that you turn on yourself. Google’s page says “manage” because it has only one ads permission.</span></p>}
 
         {later.length > 0 && <>
           <h3 className="sub-title">Not connectable yet</h3>

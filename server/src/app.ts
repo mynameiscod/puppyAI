@@ -12,6 +12,7 @@ import { blockCrossSite, loadSession } from './middleware/auth';
 import { auth } from './routes/auth';
 import { api, oauth } from './routes/connections';
 import { competitors } from './routes/competitors';
+import { drafts, publish } from './routes/drafts';
 import { ideas } from './routes/ideas';
 import { performance } from './routes/performance';
 import { setup } from './routes/setup';
@@ -27,7 +28,7 @@ function catchAsync(router: Router): Router {
   return router;
 }
 
-const routers = [['/api/auth', catchAsync(auth)], ['/api/oauth', catchAsync(oauth)], ['/api/setup', catchAsync(setup)], ['/api/competitors', catchAsync(competitors)], ['/api/ideas', catchAsync(ideas)], ['/api', catchAsync(performance)], ['/api', catchAsync(api)]] as const;
+const routers = [['/api/auth', catchAsync(auth)], ['/api/oauth', catchAsync(oauth)], ['/api/setup', catchAsync(setup)], ['/api/competitors', catchAsync(competitors)], ['/api/ideas', catchAsync(ideas)], ['/api/drafts', catchAsync(drafts)], ['/api/publish', catchAsync(publish)], ['/api', catchAsync(performance)], ['/api', catchAsync(api)]] as const;
 
 export function createApp() {
   const app = express();

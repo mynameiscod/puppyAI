@@ -34,13 +34,15 @@ export function PrivacyPage() {
         <li><b>Your account:</b> your name, email, business name and password. The password is stored in scrambled form that we cannot read back.</li>
         <li><b>Your Meta and Google connection:</b> the name or email of the login you connect, and an access key. The key is encrypted. We never receive your Meta or Google password.</li>
         <li><b>Your advertising numbers:</b> account and campaign names, and daily spend, views, clicks and results.</li>
+        <li><b>Ads you prepare in Puppy:</b> the text, picture or video, budget, dates and audience you choose, who approved the ad, and Meta’s answer. Disconnecting a login does not delete these. You can delete a draft yourself, or ask us to delete the rest.</li>
         <li><b>Activity:</b> which accounts were connected or removed, when, and by whom.</li>
         <li><b>Technical records:</b> your internet address and the pages requested, used to keep the service secure and working.</li>
       </ul>
       <p>Puppy does not collect the names, phone numbers or messages of people who respond to your ads.</p>
 
       <h2>How we use it</h2>
-      <p>We use this information to show you your dashboard, point out problems in your accounts, keep Puppy secure, and send you emails about your account. Puppy only reads from Meta and Google. It cannot change your ads or spend your money.</p>
+      <p>We use this information to show you your dashboard, point out problems in your accounts, keep Puppy secure, and send you emails about your account. Puppy only reads from Meta and Google, unless you turn on ad creation for a Meta login. Turning it on is a separate sign-in at Meta, which gives Puppy permission to create and change ads in that login’s ad accounts and to see its Facebook Pages and lead forms.</p>
+      <p>With ad creation on, Puppy creates an ad in your business’s own ad account only when the workspace owner approves it. When you add a picture or video to a draft, Puppy sends that file to your ad account’s media library at Meta, so you can see a preview before approving. Every ad is created paused, and spends nothing until someone turns it on at Meta.</p>
       <p>We do not sell your information or use it to advertise to you.</p>
 
       <h2>Information from Google</h2>
@@ -80,10 +82,13 @@ export function TermsPage() {
       <p>You must be at least 18 and allowed to act for the business you sign up. Keep your password private, and tell us if you think someone else has used your account.</p>
 
       <h2>Accounts you connect</h2>
-      <p>Connect only advertising accounts that you own or have permission to view. Your agreements with Meta, Google and other networks still apply. Puppy is not run or endorsed by them.</p>
+      <p>Connect only advertising accounts that you own or have permission to view, and create ads only in accounts and for Pages you are allowed to advertise with. Your agreements with Meta, Google and other networks still apply. Puppy is not run or endorsed by them.</p>
 
       <h2>What Puppy does</h2>
       <p>Puppy shows figures supplied by advertising networks and points out things worth checking. Networks correct their figures later, and updates can be delayed, so compare with the network itself before making an important decision. Puppy’s suggestions are not a promise of results, or financial advice.</p>
+
+      <h2>Ads you create with Puppy</h2>
+      <p>If you turn on ad creation, Puppy creates ads in your business’s own Meta ad account when the workspace owner approves them. They are created paused. You decide whether to turn them on, and Meta charges you directly for what they spend. You are responsible for what your ads say and show, for having the right to use the pictures and videos in them, and for following Meta’s advertising rules and the law. Meta may reject an ad. Puppy’s budget limits are checked when an ad is approved. They do not stop spending at Meta, so watch your budgets there too.</p>
 
       <h2>Fair use</h2>
       <p>Do not try to break into Puppy, overload it, copy it to build a competing service, or use it for anything unlawful. We may suspend an account that does.</p>

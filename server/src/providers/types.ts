@@ -1,7 +1,11 @@
 import type { Health } from '@puppy/shared';
 
 export interface Tokens { accessToken: string; refreshToken?: string }
-export interface Grant { tokens: Tokens; expiresAt: Date | null; externalUserId: string; login: string }
+export interface Grant {
+  tokens: Tokens; expiresAt: Date | null; externalUserId: string; login: string;
+  /** What the person allowed, for networks that report it (Meta). */
+  grantedScopes?: string[]; canPublish?: boolean;
+}
 export interface DiscoveredAccount {
   externalId: string; name: string; currency: string; timezone: string;
   health: Health; healthNote: string; managerId: string | null;
@@ -26,6 +30,8 @@ export interface AdProvider {
   /** Sign-in networks (Meta, Google). */
   authUrl?(state: string): string;
   exchange?(code: string): Promise<Grant>;
+  /** A second sign-in that also asks for permission to create ads. Only Meta has one. */
+  publishAuthUrl?(state: string): string;
   /** Key networks (ChatGPT Ads): the advertiser pastes a read-only key for one ad account. */
   checkKey?(key: string): Promise<{ account: DiscoveredAccount; login: string }>;
   listAccounts(tokens: Tokens): Promise<{ accounts: DiscoveredAccount[]; warnings: string[] }>;

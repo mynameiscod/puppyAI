@@ -1,8 +1,8 @@
-import { CTA_LABEL, type AdIdea, type IdeaBrief, type IdeaLanguage, type IdeasDto, type IdeaSetDto, type IdeaStatus } from '@puppy/shared';
-import { AlertTriangle, Check, Copy, Sparkles, Undo2, X } from 'lucide-react';
+import { CTA_LABEL, type AdDraftDto, type AdIdea, type IdeaBrief, type IdeaLanguage, type IdeasDto, type IdeaSetDto, type IdeaStatus } from '@puppy/shared';
+import { AlertTriangle, Check, Copy, Rocket, Sparkles, Undo2, X } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button } from 'react-bootstrap';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { errorText, http, usePolling } from '../lib/api';
 import { ago, count } from '../lib/format';
 
@@ -85,12 +85,17 @@ function Scenes({ idea }: { idea: AdIdea }) {
   );
 }
 
-function IdeaCard({ set, idea, n, owner, onChange }: { set: IdeaSetDto; idea: AdIdea; n: number; owner: boolean; onChange: () => void }) {
+function IdeaCard({ set, idea, n, owner, canCreate, onChange }: { set: IdeaSetDto; idea: AdIdea; n: number; owner: boolean; canCreate: boolean; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const mark = async (status: IdeaStatus) => {
     setBusy(true);
     try { await http.patch(`/ideas/${set.id}/${n}`, { status }); onChange(); } catch (e) { window.alert(errorText(e)); } finally { setBusy(false); }
+  };
+  const navigate = useNavigate();
+  const create = async () => {
+    setBusy(true);
+    try { navigate(`/ads/new/${(await http.post<AdDraftDto>('/drafts', { ideaSetId: set.id, n })).data.id}`); } catch (e) { window.alert(errorText(e)); setBusy(false); }
   };
   const copy = async () => {
     try {
@@ -121,6 +126,7 @@ function IdeaCard({ set, idea, n, owner, onChange }: { set: IdeaSetDto; idea: Ad
           <Button size="sm" disabled={busy} onClick={() => mark('approved')}><Check size={15} aria-hidden /> Approve</Button>
           <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => mark('rejected')}><X size={15} aria-hidden /> Reject</Button>
         </>}
+        {canCreate && idea.status === 'approved' && <Button size="sm" disabled={busy} onClick={create}><Rocket size={15} aria-hidden /> Create this ad</Button>}
         {owner && idea.status !== 'new' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => mark('new')}><Undo2 size={15} aria-hidden /> Undo</Button>}
         <Button size="sm" variant="outline-secondary" onClick={copy}><Copy size={15} aria-hidden /> {copied ? 'Copied' : 'Copy text'}</Button>
       </div>
@@ -128,7 +134,7 @@ function IdeaCard({ set, idea, n, owner, onChange }: { set: IdeaSetDto; idea: Ad
   );
 }
 
-function IdeaSet({ set, owner, onChange }: { set: IdeaSetDto; owner: boolean; onChange: () => void }) {
+function IdeaSet({ set, owner, canCreate, onChange }: { set: IdeaSetDto; owner: boolean; canCreate: boolean; onChange: () => void }) {
   const b = set.brief;
   const meta = [`by ${set.createdBy}`, ago(set.createdAt), LANG_NAME[b.language], b.city, set.cost != null && `cost $${set.cost.toFixed(2)}`].filter(Boolean).join(' · ');
   return (
@@ -142,13 +148,13 @@ function IdeaSet({ set, owner, onChange }: { set: IdeaSetDto; owner: boolean; on
       {set.state === 'failed' && <p className="alert alert-warning mb-0" role="alert">{set.error}</p>}
       {set.state === 'done' && <>
         <p className="muted small">Based on {count(set.basis.winners)} winning competitor ads and {set.basis.ownAds ? `${set.basis.ownAds} of your best ads` : 'none of your own ads'}.</p>
-        <div className="idea-grid">{set.ideas.map((idea, i) => <IdeaCard key={i} set={set} idea={idea} n={i} owner={owner} onChange={onChange} />)}</div>
+        <div className="idea-grid">{set.ideas.map((idea, i) => <IdeaCard key={i} set={set} idea={idea} n={i} owner={owner} canCreate={canCreate} onChange={onChange} />)}</div>
       </>}
     </section>
   );
 }
 
-export function IdeasPage({ owner, admin }: { owner: boolean; admin: boolean }) {
+export function IdeasPage({ owner, admin, canCreate }: { owner: boolean; admin: boolean; canCreate: boolean }) {
   const [data, setData] = useState<IdeasDto | null>(null);
   const [error, setError] = useState('');
   const load = useCallback(async (light = false) => {
@@ -171,7 +177,7 @@ export function IdeasPage({ owner, admin }: { owner: boolean; admin: boolean }) 
   return (
     <div className="page">
       <header className="page-head">
-        <div><h1>Ad ideas</h1><p className="muted">Claude studies the competitor ads that keep running and your own ads with the cheapest leads, then writes ideas for you to approve. Nothing is published from here.{approved > 0 && ` ${approved} approved so far.`}</p></div>
+        <div><h1>Ad ideas</h1><p className="muted">Claude studies the competitor ads that keep running and your own ads with the cheapest leads, then writes ideas for you to approve. {canCreate ? 'You can create an approved idea as an ad. It is created paused, and spends nothing until you turn it on in Ads Manager.' : 'Nothing is published from here.'}{approved > 0 && ` ${approved} approved so far.`}</p></div>
       </header>
       {!data.ready ? (
         <div className="panel empty">
@@ -181,7 +187,7 @@ export function IdeasPage({ owner, admin }: { owner: boolean; admin: boolean }) 
         </div>
       ) : <>
         {owner ? <Brief data={data} onSent={() => load()} /> : <p className="muted">Only the owner can ask Claude for ideas.</p>}
-        {data.sets.map((s) => <IdeaSet key={s.id} set={s} owner={owner} onChange={() => load(true)} />)}
+        {data.sets.map((s) => <IdeaSet key={s.id} set={s} owner={owner} canCreate={canCreate} onChange={() => load(true)} />)}
         {!data.sets.length && <p className="muted text-center mt-4">No ideas yet. Fill in what you want to promote and ask Claude.</p>}
       </>}
     </div>

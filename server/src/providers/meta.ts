@@ -12,7 +12,7 @@ const STATUS: Record<number, [Health, string]> = {
   100: ['problem', 'Closing soon'], 101: ['problem', 'Closed'],
 };
 
-function fail(status: number, body: any): never {
+export function fail(status: number, body: any): never {
   const code = Number(body?.error?.code);
   if (code === 190 || code === 102) throw new ProviderError('reconnect', 'Meta access has expired or was removed. Reconnect to continue.');
   if ([1, 2, 4, 17, 32, 341, 613].includes(code) || (code >= 80000 && code <= 80014) || status === 429) {
@@ -24,20 +24,30 @@ function fail(status: number, body: any): never {
   throw new ProviderError('rejected', `Meta rejected the request (code ${Number.isFinite(code) ? code : status}).`);
 }
 
-async function get(path: string, params: Record<string, string>, token: string): Promise<any> {
-  const proof = createHmac('sha256', env.key('META_APP_SECRET')).update(token).digest('hex');
-  const query = new URLSearchParams({ ...params, appsecret_proof: proof });
+const proofOf = (token: string) => createHmac('sha256', env.key('META_APP_SECRET')).update(token).digest('hex');
+
+/** `refuse` turns Meta's error into a ProviderError. The publisher passes its own, to explain errors about creating ads. */
+export async function get(path: string, params: Record<string, string>, token: string, refuse: typeof fail = fail): Promise<any> {
+  const query = new URLSearchParams({ ...params, appsecret_proof: proofOf(token) });
   const { status, body } = await request('Meta', `${graph()}${path}?${query}`, { headers: { Authorization: `Bearer ${token}` } });
-  if (status >= 400 || body?.error) fail(status, body);
+  if (status >= 400 || body?.error) refuse(status, body);
+  return body;
+}
+
+/** Only for providers/meta-publish.ts. Never retried here: after a timeout Meta may already have created the thing. */
+export async function post(path: string, form: FormData, token: string, refuse: typeof fail, timeoutMs?: number): Promise<any> {
+  form.set('appsecret_proof', proofOf(token));
+  const { status, body } = await request('Meta', `${graph()}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form }, timeoutMs);
+  if (status >= 400 || body?.error) refuse(status, body);
   return body;
 }
 
 /** Follows cursors instead of `paging.next`, because that URL carries the access token. */
-async function getAll(path: string, params: Record<string, string>, token: string): Promise<any[]> {
+export async function getAll(path: string, params: Record<string, string>, token: string, refuse: typeof fail = fail): Promise<any[]> {
   const out: any[] = [];
   let after = '';
   for (let page = 0; page < 500; page++) {
-    const body = await get(path, after ? { ...params, after } : params, token);
+    const body = await get(path, after ? { ...params, after } : params, token, refuse);
     out.push(...(body.data ?? []));
     const next = body.paging?.next ? body.paging?.cursors?.after : undefined;
     if (!next || next === after) return out;
@@ -57,6 +67,19 @@ function months(from: string, to: string): [string, string][] {
 // "lead" is Meta's own total. Adding the other lead rows would count people twice.
 const CREATIVES_PER_SYNC = 150;
 export const PREVIEW_HOSTS = ['business.facebook.com', 'www.facebook.com'];
+
+/** Reads the address out of the iframe Meta answers a preview request with. */
+export function previewFrame(body: any): { url: string; width: number; height: number } | null {
+  const html = String(body.data?.[0]?.body ?? '');
+  const src = /src="([^"]+)"/.exec(html)?.[1]?.replace(/&amp;/g, '&');
+  if (!src) return null;
+  const url = new URL(src);
+  // Only Meta's own preview page is ever put in the frame.
+  if (url.protocol !== 'https:' || !PREVIEW_HOSTS.includes(url.hostname)) return null;
+  const size = (name: string) => Number(new RegExp(`${name}="(\\d+)"`).exec(html)?.[1]) || null;
+  return { url: url.href, width: size('width') ?? 540, height: size('height') ?? 690 };
+}
+
 const leads = (r: any) => Number(r.actions?.find((a: any) => a.action_type === 'lead')?.value ?? 0);
 
 async function tokenCall(params: Record<string, string>): Promise<{ access_token: string; expires_in?: number }> {
@@ -66,10 +89,22 @@ async function tokenCall(params: Record<string, string>): Promise<{ access_token
   return body;
 }
 
+const PUBLISH_SCOPES = ['ads_read', 'ads_management', 'pages_show_list', 'pages_read_engagement', 'pages_manage_ads', 'business_management'];
+
 export const meta: AdProvider = {
   authUrl: (state) => `https://www.facebook.com/${env.metaVersion}/dialog/oauth?${new URLSearchParams({
     client_id: env.key('META_APP_ID'), redirect_uri: redirectUri('meta'), state, response_type: 'code', scope: 'ads_read',
   })}`,
+
+  // rerequest makes Meta ask again for anything the person declined before.
+  publishAuthUrl: (state) => {
+    // A Facebook Login for Business configuration carries its own list of permissions.
+    const configId = env.key('META_PUBLISH_CONFIG_ID');
+    return `https://www.facebook.com/${env.metaVersion}/dialog/oauth?${new URLSearchParams({
+      client_id: env.key('META_APP_ID'), redirect_uri: redirectUri('meta'), state, response_type: 'code', auth_type: 'rerequest',
+      ...(configId ? { config_id: configId } : { scope: PUBLISH_SCOPES.join(',') }),
+    })}`;
+  },
 
   async exchange(code) {
     const short = await tokenCall({ code, redirect_uri: redirectUri('meta') });
@@ -78,13 +113,15 @@ export const meta: AdProvider = {
       get('/me', { fields: 'id,name' }, long.access_token),
       get('/me/permissions', {}, long.access_token),
     ]);
-    if (!permissions.data?.some((p: any) => p.permission === 'ads_read' && p.status === 'granted')) {
+    const grantedScopes: string[] = (permissions.data ?? []).filter((p: any) => p.status === 'granted').map((p: any) => String(p.permission));
+    if (!grantedScopes.includes('ads_read')) {
       throw new ProviderError('permission', 'Permission to read ads was not granted.');
     }
     return {
       tokens: { accessToken: long.access_token },
       expiresAt: long.expires_in ? new Date(Date.now() + long.expires_in * 1000) : null,
       externalUserId: String(me.id), login: String(me.name ?? 'Meta user'),
+      grantedScopes, canPublish: grantedScopes.includes('ads_management') && grantedScopes.includes('pages_show_list'),
     };
   },
 
@@ -122,15 +159,7 @@ export const meta: AdProvider = {
   },
 
   async previewAd({ accessToken }, adId) {
-    const body = await get(`/${adId}/previews`, { ad_format: 'MOBILE_FEED_STANDARD' }, accessToken);
-    const html = String(body.data?.[0]?.body ?? '');
-    const src = /src="([^"]+)"/.exec(html)?.[1]?.replace(/&amp;/g, '&');
-    if (!src) return null;
-    const url = new URL(src);
-    // Only Meta's own preview page is ever put in the frame.
-    if (url.protocol !== 'https:' || !PREVIEW_HOSTS.includes(url.hostname)) return null;
-    const size = (name: string) => Number(new RegExp(`${name}="(\\d+)"`).exec(html)?.[1]) || null;
-    return { url: url.href, width: size('width') ?? 540, height: size('height') ?? 690 };
+    return previewFrame(await get(`/${adId}/previews`, { ad_format: 'MOBILE_FEED_STANDARD' }, accessToken));
   },
 
   async fetchAds({ accessToken }, { externalId }, from, to, have = new Set<string>()) {

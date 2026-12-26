@@ -4,9 +4,10 @@ import { body, param, query, validationResult } from 'express-validator';
 import { connectsWithKey, isLiveNetwork, LIVE_NETWORKS, networkName, NETWORKS, type ActivityDto, type AvailableAccountsDto, type ConnectionDto, type Health, type NetworkDto } from '@puppy/shared';
 import { env, missingKeys } from '../env';
 import { queueSync } from '../jobs/queue';
-import { requireOwner, requireUser, type Session } from '../middleware/auth';
+import { requireOwner, requirePlatformAdmin, requireUser, type Session } from '../middleware/auth';
 import { Account, Activity, AdMetric, Connection, Creative, logActivity, OAuthState, type ConnectionDoc, type Id, type OAuthStateDoc } from '../models';
 import { ProviderError, providers } from '../providers';
+import type { Grant } from '../providers/types';
 import { seal } from '../services/crypto';
 import { buildAds } from '../services/ads';
 import { buildDashboard, toAccountDto } from '../services/dashboard';
@@ -38,6 +39,25 @@ async function useAccounts(connection: ConnectionDoc, externalIds: string[], act
   await logActivity(tenantId, actor, `Connected ${saved.length} ${networkName(connection.network)} ${saved.length === 1 ? 'account' : 'accounts'}`);
 }
 
+/** The ad creation sign-in: gives one existing connection a new key. It never creates a connection. Returns the page to open next. */
+async function finishPublish(grant: Grant, saved: OAuthStateDoc, actor: string): Promise<string> {
+  const { tenantId } = saved;
+  const connection = await Connection.findOne({ _id: saved.connectionId, tenantId, network: 'meta', isDemo: false });
+  if (!connection) return '/networks?problem=expired';
+  // Another person's key would silently swap whose ad accounts this connection reads.
+  if (connection.externalUserId !== grant.externalUserId) return '/networks?problem=other_login';
+  const hasAccounts = await Account.exists({ tenantId, connectionId: connection._id });
+  const canPublish = !!grant.canPublish;
+  await Connection.updateOne({ _id: connection._id }, {
+    status: hasAccounts ? 'connected' : 'choose_accounts', tokenExpiresAt: grant.expiresAt,
+    sealedToken: seal(JSON.stringify(grant.tokens), tokenContext({ tenantId, network: connection.network })),
+    grantedScopes: grant.grantedScopes ?? [], canPublish,
+  });
+  if (!canPublish) return '/networks?problem=publish_permission';
+  await logActivity(tenantId, actor, `Turned on ad creation for ${networkName(connection.network)} (${connection.login})`);
+  return '/networks';
+}
+
 oauth.get('/:network/callback', async (req, res) => {
   const back = (path: string) => res.redirect(303, path);
   const { network } = req.params;
@@ -50,12 +70,15 @@ oauth.get('/:network/callback', async (req, res) => {
     || !saved.userId.equals(session.userId) || !saved.tenantId.equals(session.tenantId) || session.role !== 'owner') {
     return back('/networks?problem=expired');
   }
-  if (error || typeof code !== 'string') return back('/networks?problem=cancelled');
+  const publishing = saved.purpose === 'publish';
+  if (publishing && !session.platformAdmin) return back('/networks?problem=expired');
+  if (error || typeof code !== 'string') return back(`/networks?problem=${publishing ? 'publish_cancelled' : 'cancelled'}`);
   const { tenantId, name } = session;
   const exchange = providers[network].exchange;
   if (!exchange) return back('/networks?problem=failed');
   try {
     const grant = await exchange(code);
+    if (publishing) return back(await finishPublish(grant, saved, name));
     const existing = await Connection.findOne({ tenantId, network, externalUserId: grant.externalUserId });
     const accounts = existing ? await Account.find({ tenantId, connectionId: existing._id }) : [];
     const connection = (await Connection.findOneAndUpdate(
@@ -63,6 +86,8 @@ oauth.get('/:network/callback', async (req, res) => {
       {
         login: grant.login, status: accounts.length ? 'connected' : 'choose_accounts', tokenExpiresAt: grant.expiresAt, available: [], warnings: [],
         sealedToken: seal(JSON.stringify(grant.tokens), tokenContext({ tenantId, network })), connectedAt: new Date(),
+        // A normal sign-in can end ad creation if the permission is gone, but never turns it on.
+        ...(grant.grantedScopes && { grantedScopes: grant.grantedScopes, canPublish: !!existing?.canPublish && !!grant.canPublish }),
       },
       { upsert: true, returnDocument: 'after' },
     )) as ConnectionDoc;
@@ -108,7 +133,7 @@ api.get('/connections', async (req, res) => {
     Connection.find({ tenantId }).sort({ connectedAt: 1 }), Account.find({ tenantId }).sort({ name: 1 }),
   ]);
   res.json(connections.map((c): ConnectionDto => ({
-    id: String(c._id), network: c.network, status: c.status, login: c.login, isDemo: c.isDemo,
+    id: String(c._id), network: c.network, status: c.status, login: c.login, isDemo: c.isDemo, canPublish: c.canPublish,
     tokenExpiresAt: c.tokenExpiresAt?.toISOString() ?? null, connectedAt: c.connectedAt.toISOString(),
     accounts: accounts.filter((a) => a.connectionId.equals(c._id)).map(toAccountDto),
   })));
@@ -124,6 +149,21 @@ api.post('/connections/:network/start', requireOwner, async (req, res) => {
   const { tenantId, userId } = me(req);
   await OAuthState.create({ _id: state, tenantId, userId, network, expiresAt: new Date(Date.now() + 10 * 60_000) });
   res.json({ url: authUrl(state) });
+});
+
+/** Only Puppy admins for now: until Meta approves the new permissions, customers cannot grant them. */
+api.post('/connections/meta/publish/start', requireOwner, requirePlatformAdmin, body('connectionId').isString().isMongoId(), async (req, res) => {
+  const { tenantId, userId } = me(req);
+  const connection = validationResult(req).isEmpty()
+    ? await Connection.findOne({ _id: req.body.connectionId, tenantId, network: 'meta', isDemo: false }) : null;
+  if (!connection) return void res.status(404).json(notFound);
+  if (connection.status === 'needs_reconnect') return void res.status(409).json({ error: 'Reconnect this Meta login first.' });
+  if (missingKeys('meta').length) return void res.status(409).json({ error: `${networkName('meta')} sign-in is not available yet.` });
+  const state = randomBytes(32).toString('base64url');
+  await OAuthState.create({
+    _id: state, tenantId, userId, network: 'meta', purpose: 'publish', connectionId: connection._id, expiresAt: new Date(Date.now() + 10 * 60_000),
+  });
+  res.json({ url: providers.meta.publishAuthUrl!(state) });
 });
 
 /**

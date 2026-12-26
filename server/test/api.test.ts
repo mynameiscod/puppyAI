@@ -156,6 +156,96 @@ test('refuses a login where ads permission was unticked', async () => {
   expect(await Connection.countDocuments()).toBe(0);
 });
 
+describe('ad creation sign-in', () => {
+  const allow = (...names: string[]): [string, unknown] => ['/me/permissions', { data: names.map((permission) => ({ permission, status: 'granted' })) }];
+  const ALL = ['ads_read', 'ads_management', 'pages_show_list', 'pages_read_engagement', 'pages_manage_ads', 'business_management'];
+  const start = (agent: any, connectionId: string) => agent.post('/api/connections/meta/publish/start').send({ connectionId });
+  const finish = async (agent: any, id: string) => {
+    const state = new URL((await start(agent, id).expect(200)).body.url).searchParams.get('state');
+    return (await agent.get(`/api/oauth/meta/callback?code=abc&state=${state}`).expect(303)).headers.location;
+  };
+  async function admin() {
+    const agent = await setup();
+    await User.updateOne({ email: owner.email }, { platformAdmin: true });
+    const { id } = await connectMeta(agent);
+    return { agent, id };
+  }
+  afterEach(() => { delete process.env.META_PUBLISH_CONFIG_ID; });
+
+  test('asks for the publishing permissions, or uses the configuration when there is one', async () => {
+    const { agent, id } = await admin();
+    const url = new URL((await start(agent, id).expect(200)).body.url);
+    expect(url.searchParams.get('scope')).toBe(ALL.join(','));
+    expect(url.searchParams.get('auth_type')).toBe('rerequest');
+    expect(url.searchParams.has('config_id')).toBe(false);
+    process.env.META_PUBLISH_CONFIG_ID = '555';
+    const configured = new URL((await start(agent, id).expect(200)).body.url);
+    expect([configured.searchParams.get('config_id'), configured.searchParams.has('scope')]).toEqual(['555', false]);
+  });
+
+  test('is only for the owner who is a Puppy admin, and only for their own connection', async () => {
+    const agent = await setup();
+    const { id } = await connectMeta(agent);
+    await start(agent, id).expect(404);
+    const { agent: viewer } = await userOf('viewer');
+    await start(viewer, id).expect(403);
+    const { agent: other, tenantId } = await userOf('owner');
+    await User.updateOne({ tenantId }, { platformAdmin: true });
+    await start(other, id).expect(404);
+    await start(other, 'nope').expect(404);
+    expect(await OAuthState.countDocuments()).toBe(0);
+  });
+
+  test('updates the same connection and keeps its accounts', async () => {
+    const { agent, id } = await admin();
+    await agent.put(`/api/connections/${id}/accounts`).send({ externalIds: ['11'] }).expect(200);
+    const before = (await Connection.findById(id).select('+sealedToken'))!;
+    stubFetch([allow(...ALL), ...metaRoutes()]);
+    expect(await finish(agent, id)).toBe('/networks');
+    const after = (await Connection.find().select('+sealedToken'));
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ id, status: 'connected', canPublish: true, grantedScopes: ALL });
+    expect(after[0]!.sealedToken).not.toBe(before.sealedToken);
+    expect(after[0]!.available).toHaveLength(2);
+    expect(await Account.countDocuments()).toBe(1);
+    expect((await agent.get('/api/connections')).body[0].canPublish).toBe(true);
+  });
+
+  test('stays off when a needed permission is missing, or the sign-in is cancelled', async () => {
+    const { agent, id } = await admin();
+    stubFetch([allow('ads_read', 'ads_management'), ...metaRoutes()]);
+    expect(await finish(agent, id)).toBe('/networks?problem=publish_permission');
+    expect(await Connection.findById(id)).toMatchObject({ canPublish: false, grantedScopes: ['ads_read', 'ads_management'] });
+    const state = new URL((await start(agent, id)).body.url).searchParams.get('state');
+    const res = await agent.get(`/api/oauth/meta/callback?error=access_denied&state=${state}`);
+    expect(res.headers.location).toBe('/networks?problem=publish_cancelled');
+  });
+
+  test('refuses a different Facebook login and changes nothing', async () => {
+    const { agent, id } = await admin();
+    const before = (await Connection.findById(id).select('+sealedToken'))!;
+    stubFetch([['/me?', { id: '901', name: 'Ravi' }], allow(...ALL), ...metaRoutes()]);
+    expect(await finish(agent, id)).toBe('/networks?problem=other_login');
+    const all = await Connection.find().select('+sealedToken');
+    expect(all.map((c) => [c.sealedToken, c.canPublish])).toEqual([[before.sealedToken, false]]);
+  });
+
+  test('a normal sign-in never turns it on, keeps it on, and turns it off when the permission is gone', async () => {
+    const { agent, id } = await admin();
+    const signInAgain = async () => {
+      const state = (await startMeta(agent)).searchParams.get('state');
+      await agent.get(`/api/oauth/meta/callback?code=abc&state=${state}`).expect(303);
+      return (await Connection.findById(id))!.canPublish;
+    };
+    stubFetch([allow(...ALL), ...metaRoutes()]);
+    expect(await signInAgain()).toBe(false);
+    await finish(agent, id);
+    expect(await signInAgain()).toBe(true);
+    stubFetch(metaRoutes());
+    expect(await signInAgain()).toBe(false);
+  });
+});
+
 test('one tenant cannot see, change or delete another tenant’s connection', async () => {
   const agent = await setup();
   const { id } = await connectMeta(agent);

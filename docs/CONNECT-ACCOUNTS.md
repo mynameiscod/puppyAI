@@ -17,6 +17,30 @@ Meta access lasts about 60 days and cannot renew itself. Puppy shows a reminder 
 
 If this is the same Meta app your LMS uses, do not remove or re-create its secret. The LMS depends on it.
 
+### Turn on ad creation (optional)
+
+Connecting an account only lets Puppy read. Creating ads needs a second Meta sign-in with these permissions:
+
+| Permission | Why Puppy asks |
+|---|---|
+| `ads_read` | Read campaigns and results, as before |
+| `ads_management` | Create the campaign, ad set and ad |
+| `pages_show_list` | List the Facebook Pages an ad can come from |
+| `pages_read_engagement` | Use the chosen Page in an ad |
+| `pages_manage_ads` | List the Page's lead forms |
+| `business_management` | Reach ad accounts and Pages owned by a business |
+
+1. Add these permissions to your app at developers.facebook.com. For customers, request each one in App Review. Until Meta approves them, only people with a role on the app can grant them.
+2. Make sure you are the workspace owner and a Puppy admin. Nobody else sees the button for now. On a live site, `deploy/make-admin.sh` makes someone an admin.
+3. Connect Meta as above. Then open **Ad networks** and choose **Turn on ad creation** on that connection. Sign in as the same Facebook person, and leave every permission ticked.
+4. The connection now says **Ad creation on**. Open **Ads** and choose **Create ad**.
+
+Every ad is created paused, after the owner approves it. To start one, turn on its campaign, ad set and ad in Ads Manager. Performance settings hold two limits that are checked at approval: the monthly ceiling, and a daily limit for all ads created in Puppy (₹5,000 until the owner changes it).
+
+If you made a **Facebook Login for Business** configuration, put its ID in `META_PUBLISH_CONFIG_ID` and restart. The permissions then come from the configuration, so it must include all six. Choose the **User access token** type: a system user token belongs to a different login, and Puppy will refuse it.
+
+On a live site set up before ad creation existed, copy the `/api/drafts/` block from `deploy/nginx.conf` into the installed nginx file and reload nginx. Without it, uploads over 1 MB are refused.
+
 ## Google Ads
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), enable the **Google Ads API** for the project.
@@ -37,6 +61,7 @@ Google has a single ads permission that covers reading and editing, so its conse
 | "redirect_uri" error on the network's page | The redirect address does not match exactly. `APP_URL` in `.env` must be the address you open in the browser. |
 | "The developer token only has test access" | Apply for Basic access in the API Center. |
 | No accounts listed | You signed in with a login that does not manage the ad accounts. |
+| "Ad creation is still off" | A permission was unticked, or Meta has not approved it for your app yet. |
 | "Reconnect needed" | Access ended or was removed. Choose Reconnect. Your stored numbers are kept. |
 
 ## Changing versions

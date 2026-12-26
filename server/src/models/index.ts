@@ -41,6 +41,9 @@ const connectionSchema = new Schema({
   tokenExpiresAt: { type: Date, default: null },
   available: { type: [availableSchema], default: [] },
   warnings: { type: [String], default: [] },
+  grantedScopes: { type: [String], default: [] },
+  // Turned on only by the ad creation sign-in, never by a normal one.
+  canPublish: { type: Boolean, default: false },
   connectedAt: { type: Date, required: true },
 }, { timestamps: true });
 connectionSchema.index({ tenantId: 1, network: 1, externalUserId: 1 }, { unique: true });
@@ -186,6 +189,51 @@ const ideaSetSchema = new Schema({
 }, { timestamps: true });
 ideaSetSchema.index({ tenantId: 1, createdAt: -1 });
 
+// An ad being prepared in Puppy. It reaches Meta only after the owner approves it, and always paused.
+const adDraftSchema = new Schema({
+  tenantId,
+  name: { type: String, default: 'New ad' },
+  accountId: { type: Schema.Types.ObjectId, default: null },
+  connectionId: { type: Schema.Types.ObjectId, default: null },
+  ideaSetId: { type: Schema.Types.ObjectId, default: null },
+  ideaIndex: { type: Number, default: null },
+  pageId: { type: String, default: '' },
+  pageName: { type: String, default: '' },
+  objective: { type: String, enum: ['leads', 'traffic'], default: 'leads' },
+  leadFormId: { type: String, default: '' },
+  link: { type: String, default: '' },
+  // Whole units of the ad account's currency. Dates are calendar days in the account's time zone, the last one included.
+  dailyBudget: { type: Number, default: 0 },
+  startDate: { type: String, default: '' },
+  endDate: { type: String, default: null },
+  targeting: {
+    cities: { type: [{ key: String, name: String, radius: { type: Number, default: null }, _id: false }], default: [] },
+    ageMin: { type: Number, default: 18 }, ageMax: { type: Number, default: 65 },
+    genders: { type: String, enum: ['all', 'men', 'women'], default: 'all' },
+    // Meta's own number for each language, with its name to show. Empty means every language.
+    languages: { type: [{ key: Number, name: String, _id: false }], default: [] },
+    advantageAudience: { type: Boolean, default: false },
+  },
+  creative: {
+    format: { type: String, enum: ['image', 'video'], default: 'image' },
+    primaryText: { type: String, default: '' }, headline: { type: String, default: '' }, description: { type: String, default: '' },
+    cta: { type: String, default: 'LEARN_MORE' },
+    mediaFile: { type: String, default: null },
+  },
+  status: { type: String, enum: ['draft', 'approved', 'publishing', 'published', 'in_review', 'active', 'rejected', 'failed'], default: 'draft' },
+  // Each is saved the moment Meta returns it, so a retry never makes the same thing twice.
+  metaIds: { imageHash: String, videoId: String, campaignId: String, adsetId: String, creativeId: String, adId: String },
+  error: { type: String, default: null },
+  reviewNote: { type: String, default: null },
+  // When Puppy saw that the ad was deleted or archived at Meta. It can no longer spend.
+  removedAt: { type: Date, default: null },
+  createdBy: { type: String, required: true },
+  approvedBy: { type: String, default: null },
+  approvedAt: { type: Date, default: null },
+  publishedAt: { type: Date, default: null },
+}, { timestamps: true });
+adDraftSchema.index({ tenantId: 1, createdAt: -1 });
+
 const alertSchema = new Schema({
   tenantId,
   kind: { type: String, required: true },
@@ -275,6 +323,9 @@ const oauthStateSchema = new Schema({
   _id: { type: String },
   tenantId, userId: { type: Schema.Types.ObjectId, required: true },
   network: { type: String, required: true },
+  purpose: { type: String, enum: ['connect', 'publish'], default: 'connect' },
+  // The connection being upgraded, when the purpose is publish.
+  connectionId: { type: Schema.Types.ObjectId, default: null },
   expiresAt: { type: Date, required: true, expires: 0 },
 });
 
@@ -307,6 +358,7 @@ export const Creative = model('Creative', creativeSchema);
 export const Watch = model('CompetitorWatch', watchSchema);
 export const CompetitorAd = model('CompetitorAd', competitorAdSchema);
 export const IdeaSet = model('IdeaSet', ideaSetSchema);
+export const AdDraft = model('AdDraft', adDraftSchema);
 export const Alert = model('Alert', alertSchema);
 export const Crm = model('CrmConnection', crmSchema);
 export const CrmLead = model('CrmLead', crmLeadSchema);
@@ -320,6 +372,7 @@ export const Activity = model('Activity', activitySchema);
 
 export type ConnectionDoc = HydratedDocument<InferSchemaType<typeof connectionSchema>>;
 export type AccountDoc = HydratedDocument<InferSchemaType<typeof accountSchema>>;
+export type AdDraftDoc = HydratedDocument<InferSchemaType<typeof adDraftSchema>>;
 export type UserDoc = HydratedDocument<InferSchemaType<typeof userSchema>>;
 export type EmailTokenDoc = HydratedDocument<InferSchemaType<typeof emailTokenSchema>>;
 export type OAuthStateDoc = HydratedDocument<InferSchemaType<typeof oauthStateSchema>>;

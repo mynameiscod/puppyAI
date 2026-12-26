@@ -6,6 +6,7 @@ import { AccountsPage } from './pages/AccountsPage';
 import { ActivityPage } from './pages/ActivityPage';
 import { AdsPage } from './pages/AdsPage';
 import { CompetitorsPage } from './pages/CompetitorsPage';
+import { CreateAdPage } from './pages/CreateAdPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { IdeasPage } from './pages/IdeasPage';
 import { PrivacyPage, TermsPage } from './pages/LegalPages';
@@ -41,18 +42,21 @@ export function App() {
     );
   }
   const owner = data.user.role === 'owner';
+  // Until Meta approves the new permissions, only Puppy admins can turn on ad creation, so only they see the way in.
+  const canCreate = owner && data.user.platformAdmin;
   return (
     <Shell user={data.user} onSignOut={reload}>
       <Routes>
         <Route path="/" element={<DashboardPage user={data.user} />} />
-        <Route path="/ads" element={<AdsPage />} />
+        <Route path="/ads" element={<AdsPage canCreate={canCreate} />} />
+        <Route path="/ads/new/:draftId?" element={owner ? <CreateAdPage admin={data.user.platformAdmin} /> : <Navigate to="/ads" replace />} />
         <Route path="/performance" element={<PerformancePage owner={owner} />} />
         <Route path="/performance/leaks" element={<LeaksPage owner={owner} />} />
         <Route path="/performance/report" element={<ReportPage owner={owner} />} />
-        <Route path="/performance/plan" element={<PlanPage owner={owner} />} />
-        <Route path="/performance/settings" element={owner ? <PerformanceSettingsPage /> : <Navigate to="/performance" replace />} />
+        <Route path="/performance/plan" element={<PlanPage owner={owner} canCreate={canCreate} />} />
+        <Route path="/performance/settings" element={owner ? <PerformanceSettingsPage canCreate={canCreate} /> : <Navigate to="/performance" replace />} />
         <Route path="/competitors" element={<CompetitorsPage owner={owner} admin={data.user.platformAdmin} />} />
-        <Route path="/ideas" element={<IdeasPage owner={owner} admin={data.user.platformAdmin} />} />
+        <Route path="/ideas" element={<IdeasPage owner={owner} admin={data.user.platformAdmin} canCreate={canCreate} />} />
         <Route path="/networks" element={<NetworksPage owner={owner} admin={data.user.platformAdmin} />} />
         <Route path="/connections/:id/accounts" element={owner ? <AccountsPage /> : <Navigate to="/networks" replace />} />
         {data.user.platformAdmin && <Route path="/setup" element={<SetupPage />} />}
