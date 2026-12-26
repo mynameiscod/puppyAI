@@ -4,7 +4,7 @@ import { rateLimit } from 'express-rate-limit';
 import { body, validationResult } from 'express-validator';
 import type { SessionUser } from '@puppy/shared';
 import { env } from '../env';
-import { requireUser, signIn, signOut } from '../middleware/auth';
+import { canCreateAds, requireUser, signIn, signOut } from '../middleware/auth';
 import { Tenant, User, type UserDoc } from '../models';
 import { confirmEmail, resetPassword, sendConfirmation, sendReset } from '../services/account-email';
 import { mailReady } from '../services/mail';
@@ -38,7 +38,7 @@ auth.get('/state', async (req, res) => {
   const tenant = s && (await Tenant.findById(s.tenantId));
   const user: SessionUser | null = s
     ? { id: String(s.userId), name: s.name, email: s.email, role: s.role, tenantName: tenant?.name ?? '', emailConfirmed: s.emailConfirmed,
-      canEmail: mailReady() || !env.production, platformAdmin: s.platformAdmin } : null;
+      canEmail: mailReady() || !env.production, platformAdmin: s.platformAdmin, canCreateAds: canCreateAds(s) } : null;
   res.json({ user });
 });
 

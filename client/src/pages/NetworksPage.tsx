@@ -17,7 +17,7 @@ const PROBLEMS: Record<string, string> = {
   failed: 'The network did not complete the sign-in. Try again. If it keeps failing, contact Puppy support.',
 };
 
-export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean }) {
+export function NetworksPage({ owner, admin, canCreate }: { owner: boolean; admin: boolean; canCreate: boolean }) {
   const networks = useApi<NetworkDto[]>('/networks');
   const connections = useApi<ConnectionDto[]>('/connections');
   const [params, setParams] = useSearchParams();
@@ -119,7 +119,7 @@ export function NetworksPage({ owner, admin }: { owner: boolean; admin: boolean 
                   {owner && <div className="d-flex gap-2 flex-wrap justify-content-end">
                     {!c.isDemo && c.status === 'needs_reconnect' && <Button size="sm" disabled={busy} onClick={() => connect(c.network)}><RefreshCw size={15} /> Reconnect</Button>}
                     {!c.isDemo && c.status !== 'needs_reconnect' && <Link className="btn btn-sm btn-outline-secondary" to={`/connections/${c.id}/accounts`}>Choose accounts</Link>}
-                    {admin && c.network === 'meta' && !c.isDemo && !c.canPublish && c.status !== 'needs_reconnect' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => turnOnAdCreation(c.id)}>Turn on ad creation</Button>}
+                    {canCreate && c.network === 'meta' && !c.isDemo && !c.canPublish && c.status !== 'needs_reconnect' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => turnOnAdCreation(c.id)}>Turn on ad creation</Button>}
                     {c.isDemo
                       ? <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => act(() => http.delete('/demo'))}>Clear sample data</Button>
                       : <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => setRemoving(c)}>Disconnect</Button>}

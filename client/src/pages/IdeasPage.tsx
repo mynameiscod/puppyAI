@@ -95,7 +95,7 @@ function IdeaCard({ set, idea, n, owner, canCreate, onChange }: { set: IdeaSetDt
   const navigate = useNavigate();
   const create = async () => {
     setBusy(true);
-    try { navigate(`/ads/new/${(await http.post<AdDraftDto>('/drafts', { ideaSetId: set.id, n })).data.id}`); } catch (e) { window.alert(errorText(e)); setBusy(false); }
+    try { navigate(`/create/new/${(await http.post<AdDraftDto>('/drafts', { ideaSetId: set.id, n })).data.id}`); } catch (e) { window.alert(errorText(e)); setBusy(false); }
   };
   const copy = async () => {
     try {

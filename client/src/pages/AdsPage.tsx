@@ -1,12 +1,11 @@
 import { networkName, type AdRow, type AdsDto, type AdsetRow } from '@puppy/shared';
-import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, CircleCheck, Download, Eye, Grid2x2, List, Play, Plus, Search, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowRight, ArrowUp, CircleCheck, Download, Eye, Grid2x2, List, Play, Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button } from 'react-bootstrap';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AccountFilter } from '../components/AccountFilter';
 import { AdPreview } from '../components/AdPreview';
 import { CostChart, PROVEN } from '../components/CostChart';
-import { CreatedAds } from '../components/CreatedAds';
 import { Logo } from '../components/Logo';
 import { useApi, usePolling } from '../lib/api';
 import { downloadCsv } from '../lib/csv';
@@ -78,7 +77,7 @@ function AdCard({ ad, label, currency, badge, onPreview }: { ad: AdRow; label: s
 const AD_COLS = (label: string): [SortKey, string][] => [['name', 'Ad'], ['spend', 'Spend'], ['impressions', 'Views'], ['clicks', 'Clicks'], ['ctr', 'Click rate'], ['results', label], ['costPerResult', 'Cost each']];
 const SORTS: [SortKey, boolean, string][] = [['results', true, 'Most results'], ['costPerResult', false, 'Lowest cost each'], ['spend', true, 'Most spend'], ['ctr', true, 'Highest click rate']];
 
-export function AdsPage({ canCreate }: { canCreate: boolean }) {
+export function AdsPage() {
   const [params, setParams] = useSearchParams();
   const [days, setDays] = useState(30);
   const [currency, setCurrency] = useState('');
@@ -166,13 +165,11 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
           <div className="seg" role="group" aria-label="Period">{[7, 14, 30].map((n) => <button key={n} aria-pressed={days === n} onClick={() => setDays(n)}>{n} days</button>)}</div>
           {d.choices.length > 1 && <AccountFilter choices={d.choices} value={accounts} onChange={(ids) => { setAccounts(ids); pick({ campaign: '', adset: '' }); }} />}
           {d.currencies.length > 1 && <select className="form-select w-auto" aria-label="Currency" value={currency || d.currency} onChange={(e) => { setCurrency(e.target.value); setAccounts([]); pick({ campaign: '', adset: '' }); }}>{d.currencies.map((c) => <option key={c}>{c}</option>)}</select>}
-          {canCreate && <Link className="btn btn-primary" to="/ads/new"><Plus size={16} aria-hidden /> Create ad</Link>}
         </div>
       </header>
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
       {d.problems.map((p) => <div key={p.account} className="alert alert-warning" role="status"><b>Ad details for {p.account} could not be read.</b> {p.message} Campaign numbers on the Overview are still up to date.</div>)}
 
-      {canCreate && <div className="made-wrap"><CreatedAds /></div>}
       <div className={`stack ${stale ? 'stale' : ''}`}>
         <div className="filter-row">
           {d.networks.length > 1 && <div className="seg" role="group" aria-label="Network">{d.networks.map((n) => <button key={n.network} aria-pressed={net?.network === n.network} onClick={() => { setFocus(n.network); pick({ campaign: '', adset: '' }); }}>{networkName(n.network).split(' ')[0]}</button>)}</div>}

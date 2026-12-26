@@ -31,9 +31,9 @@ Connecting an account only lets Puppy read. Creating ads needs a second Meta sig
 | `business_management` | Reach ad accounts and Pages owned by a business |
 
 1. Add these permissions to your app at developers.facebook.com. For customers, request each one in App Review. Until Meta approves them, only people with a role on the app can grant them.
-2. Make sure you are the workspace owner and a Puppy admin. Nobody else sees the button for now. On a live site, `deploy/make-admin.sh` makes someone an admin.
+2. Make sure you are the workspace owner and a Puppy admin. On a live site, `deploy/make-admin.sh` makes someone an admin. Other owners see the button only after an admin turns on **Ad creation for customers** in Setup. It is off at first: turn it on once Meta has approved the permissions.
 3. Connect Meta as above. Then open **Ad networks** and choose **Turn on ad creation** on that connection. Sign in as the same Facebook person, and leave every permission ticked.
-4. The connection now says **Ad creation on**. Open **Ads** and choose **Create ad**.
+4. The connection now says **Ad creation on**. Open **Create ads** in the menu and choose **New ad**.
 
 Every ad is created paused, after the owner approves it. To start one, turn on its campaign, ad set and ad in Ads Manager. Performance settings hold two limits that are checked at approval: the monthly ceiling, and a daily limit for all ads created in Puppy (₹5,000 until the owner changes it).
 

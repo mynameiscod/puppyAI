@@ -190,20 +190,42 @@ const ideaSetSchema = new Schema({
 ideaSetSchema.index({ tenantId: 1, createdAt: -1 });
 
 // An ad being prepared in Puppy. It reaches Meta only after the owner approves it, and always paused.
+/** One platform's part of an ad. */
+const adTargetSchema = new Schema({
+  accountId: { type: Schema.Types.ObjectId, default: null },
+  connectionId: { type: Schema.Types.ObjectId, default: null },
+  // Whole units of the ad account's currency.
+  dailyBudget: { type: Number, default: 0 },
+  // Meta only.
+  pageId: { type: String, default: '' },
+  pageName: { type: String, default: '' },
+  leadFormId: { type: String, default: '' },
+  status: { type: String, enum: ['draft', 'approved', 'publishing', 'published', 'in_review', 'active', 'rejected', 'failed'], default: 'draft' },
+  // Each is saved the moment the platform returns it, so a retry never makes the same thing twice.
+  ids: { type: Schema.Types.Mixed, default: undefined },
+  // The last day as it was approved. A later edit for another platform does not change it.
+  endsOn: { type: String, default: null },
+  error: { type: String, default: null },
+  reviewNote: { type: String, default: null },
+  // When Puppy saw that the ad was deleted or archived there. It can no longer spend.
+  removedAt: { type: Date, default: null },
+  publishedAt: { type: Date, default: null },
+}, { _id: false });
+
+/** An ad filled in once and created on every platform in `targets`, each with its own budget and outcome. */
 const adDraftSchema = new Schema({
   tenantId,
   name: { type: String, default: 'New ad' },
-  accountId: { type: Schema.Types.ObjectId, default: null },
-  connectionId: { type: Schema.Types.ObjectId, default: null },
+  targets: {
+    meta: { type: adTargetSchema, default: undefined },
+    google: { type: adTargetSchema, default: undefined },
+    openai: { type: adTargetSchema, default: undefined },
+  },
   ideaSetId: { type: Schema.Types.ObjectId, default: null },
   ideaIndex: { type: Number, default: null },
-  pageId: { type: String, default: '' },
-  pageName: { type: String, default: '' },
   objective: { type: String, enum: ['leads', 'traffic'], default: 'leads' },
-  leadFormId: { type: String, default: '' },
   link: { type: String, default: '' },
-  // Whole units of the ad account's currency. Dates are calendar days in the account's time zone, the last one included.
-  dailyBudget: { type: Number, default: 0 },
+  // Calendar days in the account's time zone, the last one included.
   startDate: { type: String, default: '' },
   endDate: { type: String, default: null },
   targeting: {
@@ -220,17 +242,9 @@ const adDraftSchema = new Schema({
     cta: { type: String, default: 'LEARN_MORE' },
     mediaFile: { type: String, default: null },
   },
-  status: { type: String, enum: ['draft', 'approved', 'publishing', 'published', 'in_review', 'active', 'rejected', 'failed'], default: 'draft' },
-  // Each is saved the moment Meta returns it, so a retry never makes the same thing twice.
-  metaIds: { imageHash: String, videoId: String, campaignId: String, adsetId: String, creativeId: String, adId: String },
-  error: { type: String, default: null },
-  reviewNote: { type: String, default: null },
-  // When Puppy saw that the ad was deleted or archived at Meta. It can no longer spend.
-  removedAt: { type: Date, default: null },
   createdBy: { type: String, required: true },
   approvedBy: { type: String, default: null },
   approvedAt: { type: Date, default: null },
-  publishedAt: { type: Date, default: null },
 }, { timestamps: true });
 adDraftSchema.index({ tenantId: 1, createdAt: -1 });
 

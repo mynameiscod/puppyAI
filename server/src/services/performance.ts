@@ -1,6 +1,6 @@
 import type { LiveNetwork } from '@puppy/shared';
 import {
-  DEFAULT_PERFORMANCE, guessStep, reached,
+  DEFAULT_PERFORMANCE, guessStep, LIVE_NETWORKS, networkName, reached,
   type AlertDto, type AlertKind, type BriefCampaign, type BriefDto, type BriefTotals, type PerformanceSettings,
 } from '@puppy/shared';
 import { env } from '../env';
@@ -198,9 +198,11 @@ export async function checkAlerts(tenantId: Id, now = new Date()): Promise<NewAl
     }
     // An ad made in Puppy can be refused before it ever spends, so it has no numbers yet. The same key keeps it to one alert.
     const seen = new Set(found.map((a) => a.key));
-    for (const d of await AdDraft.find({ tenantId, status: 'rejected', removedAt: null })) {
-      const key = `ad_rejected:${d.accountId}:${d.metaIds?.adId}`;
-      if (!seen.has(key)) found.push({ kind: 'ad_rejected', key, urgent: true, day: today, title: `Ad rejected: ${d.name}`, detail: d.reviewNote || 'Meta gave no reason. Open the ad in Ads Manager to see more.' });
+    for (const d of await AdDraft.find({ tenantId, $or: LIVE_NETWORKS.map((n) => ({ [`targets.${n}.status`]: 'rejected' })) })) for (const n of LIVE_NETWORKS) {
+      const t = d.targets?.[n];
+      if (t?.status !== 'rejected' || t.removedAt) continue;
+      const key = `ad_rejected:${t.accountId}:${t.ids?.adId}`;
+      if (!seen.has(key)) found.push({ kind: 'ad_rejected', key, urgent: true, day: today, title: `Ad rejected: ${d.name}`, detail: t.reviewNote || `${networkName(n)} gave no reason. Open the ad there to see more.` });
     }
   }
 

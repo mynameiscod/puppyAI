@@ -5,7 +5,7 @@ jest.mock('../src/jobs/queue', () => ({ queueSync: jest.fn(async () => undefined
 jest.mock('../src/services/mail', () => ({ sendMail: jest.fn(async () => undefined), mailReady: jest.fn(() => false), resetMail: jest.fn() }));
 import { createApp } from '../src/app';
 import { env, savedKeys } from '../src/env';
-import { Setting, User } from '../src/models';
+import { Connection, Setting, User } from '../src/models';
 import { sendMail } from '../src/services/mail';
 import { loadSettings } from '../src/services/settings';
 
@@ -86,4 +86,45 @@ test('email: a test message goes to the admin first, and a saved password is not
   sent.mockClear();
   await agent.put('/api/setup/email').send({ ...values, SMTP_HOST: 'other.example.com', SMTP_PASS: '' }).expect(400);
   expect(sent).not.toHaveBeenCalled();
+});
+
+test('ad creation is closed to customers until an admin opens it, and closing it stops them at once', async () => {
+  const admin = await person(true);
+  const customer = request.agent(app).set('X-Puppy', '1') as any;
+  await customer.post('/api/auth/signup').send({ company: 'D', name: 'Ravi', email: 'r@example.com', password: 'long-enough-1' }).expect(201);
+  const { tenantId } = (await User.findOne({ email: 'r@example.com' }))!;
+  const meta = await Connection.create({ tenantId, network: 'meta', externalUserId: '9', status: 'connected', sealedToken: 'x', connectedAt: new Date() });
+  const connectionId = String(meta._id);
+  const allowed = async () => [
+    (await customer.get('/api/auth/state')).body.user.canCreateAds,
+    ...(await Promise.all([customer.get('/api/drafts'), customer.post('/api/drafts').send({}), customer.get('/api/publish/cities?q=x'), customer.post('/api/connections/meta/publish/start').send({ connectionId })])).map((r: any) => r.status),
+  ];
+  const closed = [false, 403, 403, 403, 403], opened = [true, 200, 201, 200, 200];
+
+  expect((await admin.get('/api/setup')).body.adCreationOpen).toBe(false);
+  expect((await admin.get('/api/auth/state')).body.user.canCreateAds).toBe(true);
+  expect(await allowed()).toEqual(closed);
+  // Customers cannot open it themselves.
+  await customer.put('/api/setup/ad-creation').send({ open: true }).expect(404);
+  await admin.put('/api/setup/ad-creation').send({ open: 'yes' }).expect(400);
+  expect(await allowed()).toEqual(closed);
+
+  await admin.put('/api/setup/ad-creation').send({ open: true }).expect(200);
+  expect((await admin.get('/api/setup')).body.adCreationOpen).toBe(true);
+  expect(await allowed()).toEqual(opened);
+  // Still on after a restart.
+  savedKeys.clear();
+  await loadSettings();
+  expect(await allowed()).toEqual(opened);
+  await User.updateOne({ email: 'r@example.com' }, { role: 'viewer' });
+  expect(await allowed()).toEqual(closed);
+  await User.updateOne({ email: 'r@example.com' }, { role: 'owner' });
+
+  // A sign-in at Meta that was already under way does not get through after it is closed.
+  const { url } = (await customer.post('/api/connections/meta/publish/start').send({ connectionId })).body;
+  await admin.put('/api/setup/ad-creation').send({ open: false }).expect(200);
+  expect(await allowed()).toEqual(closed);
+  const back = await customer.get(`/api/oauth/meta/callback?code=abc&state=${new URL(url).searchParams.get('state')}`).expect(303);
+  expect(back.headers.location).toMatch(/problem=expired/);
+  expect((await admin.get('/api/drafts')).status).toBe(200);
 });

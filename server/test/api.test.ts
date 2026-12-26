@@ -186,7 +186,7 @@ describe('ad creation sign-in', () => {
   test('is only for the owner who is a Puppy admin, and only for their own connection', async () => {
     const agent = await setup();
     const { id } = await connectMeta(agent);
-    await start(agent, id).expect(404);
+    await start(agent, id).expect(403);
     const { agent: viewer } = await userOf('viewer');
     await start(viewer, id).expect(403);
     const { agent: other, tenantId } = await userOf('owner');

@@ -1,10 +1,10 @@
 import type { SetupDto, SetupGroup } from '@puppy/shared';
-import { Check, Copy, Eye, EyeOff, Headphones, Mail, Sparkles, Telescope } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Headphones, Mail, Sparkles, SquarePlus, Telescope } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Button, Form } from 'react-bootstrap';
+import { Button, Form, Modal } from 'react-bootstrap';
 import { Logo } from '../components/Logo';
 import { useSubmit } from '../components/AuthLayout';
-import { http, useApi } from '../lib/api';
+import { errorText, http, useApi } from '../lib/api';
 
 type Saved = Record<string, string | true>;
 
@@ -64,6 +64,39 @@ function Group({ id, title, purpose, icon, ready, done, button = 'Check and save
   );
 }
 
+/** Opens ad creation to every company, or keeps it to Puppy admins. */
+function AdCreation({ open, onSaved }: { open: boolean; onSaved: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (next: boolean) => {
+    setBusy(true); setError('');
+    try { await http.put('/setup/ad-creation', { open: next }); await onSaved(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); setAsking(false); }
+  };
+  return (
+    <section className="panel setup-switch" aria-labelledby="open-title">
+      <span className="mail-icon"><SquarePlus size={24} aria-hidden /></span>
+      <div>
+        <h2 id="open-title">Ad creation for customers</h2>
+        <small className="muted">{open ? 'On. Every company owner can create ads in their own Meta account, after turning on ad creation for their Meta login.' : 'Off. Only Puppy admins can create ads. Turn it on after Meta approves the ad creation permissions for your app.'}</small>
+        {error && <p className="text-danger small mb-0" role="alert">{error}</p>}
+      </div>
+      <Form.Check type="switch" id="ad-creation" aria-labelledby="open-title" checked={open} disabled={busy} onChange={() => (open ? void save(false) : setAsking(true))} />
+      <Modal show={asking} onHide={() => !busy && setAsking(false)} centered aria-labelledby="open-ask">
+        <Modal.Header closeButton><Modal.Title id="open-ask">Let all customers create ads?</Modal.Title></Modal.Header>
+        <Modal.Body>
+          <p>Every company owner will see <b>Create ads</b>. They create ads in their own Meta account, paused, and pay Meta themselves.</p>
+          <p className="mb-0">Check first that Meta has approved the ad creation permissions for your app. Until then, customers get stuck on Meta’s sign-in page. You can turn this off again at any time.</p>
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="outline-secondary" disabled={busy} onClick={() => setAsking(false)}>Not yet</Button>
+          <Button disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : 'Yes, turn it on'}</Button>
+        </Modal.Footer>
+      </Modal>
+    </section>
+  );
+}
+
 const SERVICES: Record<string, { label: string; host: string; help: string }> = {
   hostinger: { label: 'Hostinger email', host: 'smtp.hostinger.com', help: 'Use the full email address and the password of the mailbox. You can create a mailbox in Hostinger under Emails.' },
   gmail: { label: 'Gmail or Google Workspace', host: 'smtp.gmail.com', help: 'Your normal password will not work. Create an app password in your Google account under Security, and paste it here.' },
@@ -117,6 +150,7 @@ export function SetupPage() {
           <Field name="META_APP_SECRET" label="App secret" saved={data.groups.meta.saved} secret />
         </Group>
 
+        <AdCreation open={data.adCreationOpen} onSaved={reload} />
         <Group id="google" title="Google sign-in" purpose="Google Search, YouTube and Display ads" icon={<Logo id="google" name="Google" size={48} />} ready={data.groups.google.ready} onSaved={reload}
           done="Google accepted the ID and secret. The developer token is checked when you connect your first account: go to Ad networks and click Connect Google."
           steps={<>

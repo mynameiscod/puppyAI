@@ -4,12 +4,12 @@ import { useState } from 'react';
 import { Button } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
 import { errorText, http, useApi, usePolling } from '../lib/api';
-import { adsManagerLink, canEdit, DRAFT_STATUS, isBusy } from '../lib/drafts';
+import { canDelete, canEdit, isBusy, managerLink, shortName, statusOf } from '../lib/drafts';
 import { ago, money } from '../lib/format';
 
-const FIRST = 5;
+const FIRST = 10;
 
-/** Ads made in Puppy, from the first draft to Meta's answer. Shows nothing until there is one. */
+/** Ads made in Puppy, from the first draft to each platform's answer. */
 export function CreatedAds() {
   const { data, error, reload } = useApi<{ drafts: AdDraftDto[] }>('/drafts');
   const connections = useApi<ConnectionDto[]>('/connections');
@@ -24,27 +24,36 @@ export function CreatedAds() {
     try { await http.delete(`/drafts/${d.id}`); await reload(); } catch (e) { window.alert(errorText(e)); } finally { setBusy(false); }
   };
   if (error && !data) return <div className="alert alert-warning" role="alert">Your drafts could not be loaded. {error}</div>;
-  if (!drafts.length) return null;
+  if (!data) return <div className="panel empty"><div className="spinner-border text-primary" role="status"><span className="visually-hidden">Loading</span></div></div>;
+  if (!drafts.length) return <div className="panel empty"><p>No ads yet. Start with a new ad, or create one from an approved idea on the Ad ideas page.</p><Link className="btn btn-primary" to="/create/new">New ad</Link></div>;
   return (
     <section className="panel" aria-labelledby="made-title">
       <div className="panel-head"><h2 id="made-title">Drafts and created ads</h2><small className="muted">{drafts.length}</small></div>
       <ul className="made-list">
         {(all ? drafts : drafts.slice(0, FIRST)).map((d) => {
-          const [label, tone] = d.removed ? ['Removed at Meta', 'quiet'] as const : DRAFT_STATUS[d.status];
-          const account = d.accountId ? accounts.get(d.accountId) : undefined;
-          const why = d.removed ? null : d.status === 'rejected' ? d.reviewNote ?? 'Meta gave no reason. Open the ad in Ads Manager to see more.' : d.error ?? d.reviewNote;
+          const spend = d.targets.filter((t) => t.dailyBudget > 0).map((t) => `${money(t.dailyBudget, accounts.get(t.accountId ?? '')?.currency ?? 'INR')} a day${d.targets.length > 1 ? ` on ${shortName(t.network)}` : ''}`);
           return (
             <li key={d.id}>
               <div className="made-main">
-                <Link to={`/ads/new/${d.id}`}><b>{d.name}</b></Link>
-                <small className="muted">{[account?.name, d.dailyBudget > 0 && `${money(d.dailyBudget, account?.currency ?? 'INR')} a day`, `by ${d.createdBy}`, ago(d.publishedAt ?? d.createdAt)].filter(Boolean).join(' · ')}</small>
-                {why && <small className={tone === 'bad' || tone === 'warn' ? 'bad' : 'muted'}>{why}</small>}
+                <Link to={`/create/new/${d.id}`}><b>{d.name}</b></Link>
+                <small className="muted">{[...spend, `by ${d.createdBy}`, ago(d.approvedAt ?? d.createdAt)].join(' · ')}</small>
               </div>
-              <span className={`pill ${tone}`}>{label}</span>
+              <ul className="made-where">{d.targets.map((t) => {
+                const [label, tone] = statusOf(t);
+                const account = accounts.get(t.accountId ?? '');
+                const open = t.adId && account && !t.removed ? managerLink(t.network, account, t.adId) : null;
+                const why = t.removed ? null : t.status === 'rejected' ? t.reviewNote ?? 'No reason was given. Open the ad there to see more.' : t.error ?? t.reviewNote;
+                return (
+                  <li key={t.network}>
+                    <b>{shortName(t.network)}</b><span className={`pill ${tone}`}>{label}</span>
+                    {open && <a href={open.url} target="_blank" rel="noreferrer">{open.name} <ArrowUpRight size={14} aria-hidden /></a>}
+                    {why && <small className={tone === 'bad' || tone === 'warn' ? 'bad' : 'muted'}>{why}</small>}
+                  </li>
+                );
+              })}{!d.targets.length && <li className="muted">No platform chosen</li>}</ul>
               <div className="made-actions">
-                {canEdit(d) && <Link className="btn btn-sm btn-outline-secondary" to={`/ads/new/${d.id}`}><Pencil size={14} aria-hidden /> {d.status === 'failed' ? 'Fix' : 'Continue'}</Link>}
-                {d.status === 'draft' && <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => remove(d)} aria-label={`Delete ${d.name}`}><Trash2 size={14} aria-hidden /></Button>}
-                {d.adId && account && !d.removed && <a className="btn btn-sm btn-outline-secondary" href={adsManagerLink(account, d.adId)} target="_blank" rel="noreferrer">Open in Ads Manager <ArrowUpRight size={14} aria-hidden /></a>}
+                {canEdit(d) && <Link className="btn btn-sm btn-outline-secondary" to={`/create/new/${d.id}`}><Pencil size={14} aria-hidden /> {d.targets.some((t) => t.status === 'failed') ? 'Fix' : 'Continue'}</Link>}
+                {canDelete(d) && <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => remove(d)} aria-label={`Delete ${d.name}`}><Trash2 size={14} aria-hidden /></Button>}
               </div>
             </li>
           );

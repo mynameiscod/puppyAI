@@ -6,13 +6,15 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { Router, type Request, type Response } from 'express';
 import { body, validationResult } from 'express-validator';
-import { DRAFT_LIMITS, IDEA_CTAS, MEDIA_LIMITS, type PublishCityDto, type PublishFormDto, type PublishLanguageDto, type PublishPageDto } from '@puppy/shared';
+import { DRAFT_LIMITS, IDEA_CTAS, isLiveNetwork, MEDIA_LIMITS, networkName, type LiveNetwork, type PublishCityDto, type PublishFormDto, type PublishLanguageDto, type PublishPageDto } from '@puppy/shared';
 import { queueMedia, queuePublish } from '../jobs/queue';
-import { requireOwner, requireUser, type Session } from '../middleware/auth';
+import { requireAdCreator, requireUser, type Session } from '../middleware/auth';
 import { Account, AdDraft, logActivity, type AdDraftDoc } from '../models';
 import { ProviderError } from '../providers';
 import { metaPublisher } from '../providers/meta-publish';
-import { canEdit, createDraftFromIdea, createEmptyDraft, DraftError, failStale, isId, mediaPath, outdated, overDailyLimit, previewOf, publishLogin, removeDraft, toDraftDto, validateDraft } from '../services/publish';
+import { mediaPath } from '../services/media-path';
+import { DraftError, PLATFORMS } from '../services/platforms';
+import { asRead, canEdit, createDraftFromIdea, createEmptyDraft, failStale, firstAccount, isId, isOpen, openTargets, overDailyLimit, platform, previewOf, publishLogin, removeDraft, toDraftDto, validateDraft } from '../services/publish';
 
 export const drafts = Router();
 export const publish = Router();
@@ -24,8 +26,8 @@ const MAX_VIDEO = MEDIA_LIMITS.video * MB;
 const notFound = { error: 'That draft no longer exists.' };
 const notDraft = { error: 'This ad is already approved, so it cannot be changed here.' };
 
-drafts.use(requireUser, requireOwner);
-publish.use(requireUser, requireOwner);
+drafts.use(requireUser, requireAdCreator);
+publish.use(requireUser, requireAdCreator);
 
 /** Turns the problems an owner can act on into an answer. Anything else goes to the error handler. */
 async function answer(res: Response, run: () => Promise<unknown>): Promise<void> {
@@ -56,7 +58,7 @@ drafts.post('/', (req, res) => answer(res, async () => {
   const { ideaSetId, n } = req.body ?? {};
   const fromIdea = ideaSetId !== undefined || n !== undefined;
   if (fromIdea && (!isId(ideaSetId) || !Number.isInteger(n) || n < 0 || n > 9)) throw new DraftError('That idea no longer exists.');
-  if (await AdDraft.countDocuments({ tenantId, status: 'draft' }) >= MAX_OPEN) return void res.status(409).json({ error: `Up to ${MAX_OPEN} drafts. Delete an old one first.` });
+  if (await AdDraft.countDocuments({ tenantId, approvedAt: null }) >= MAX_OPEN) return void res.status(409).json({ error: `Up to ${MAX_OPEN} drafts. Delete an old one first.` });
   const draft = fromIdea ? await createDraftFromIdea(tenantId, ideaSetId, n, name) : await createEmptyDraft(tenantId, name);
   await logActivity(tenantId, name, `Started the ad draft "${draft.name}"`);
   res.status(201).json(toDraftDto(draft));
@@ -66,16 +68,22 @@ const text = (field: string, max: number) => body(field).optional().isString().i
 const day = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const metaId = /^(\d{1,30})?$/;
 const FIELDS = [
-  'name', 'accountId', 'pageId', 'pageName', 'objective', 'leadFormId', 'link', 'dailyBudget', 'startDate', 'endDate',
+  'name', 'objective', 'link', 'startDate', 'endDate',
   'targeting.cities', 'targeting.ageMin', 'targeting.ageMax', 'targeting.genders', 'targeting.languages', 'targeting.advantageAudience',
   'creative.format', 'creative.primaryText', 'creative.headline', 'creative.description', 'creative.cta',
 ];
+/** What each platform has of its own. */
+const TARGET_FIELDS = ['accountId', 'dailyBudget', 'pageId', 'pageName', 'leadFormId'] as const;
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Saves the fields that were sent. Half-finished is fine here: everything is checked together at approval. */
 drafts.put('/:id',
-  text('name', DRAFT_LIMITS.name), body('accountId').optional().custom(isId), body('pageId').optional().isString().matches(metaId), text('pageName', 200),
-  body('objective').optional().isIn(['leads', 'traffic']), body('leadFormId').optional().isString().matches(metaId), text('link', 1000),
-  body('dailyBudget').optional().custom((v) => Number.isInteger(v) && v >= 0 && v <= 10_000_000),
+  text('name', DRAFT_LIMITS.name),
+  // Null takes a platform off the ad.
+  body('targets').optional().custom((v) => isObject(v) && Object.entries(v).every(([n, t]) => isLiveNetwork(n) && (t === null || isObject(t)))),
+  body('targets.*.accountId').optional().custom(isId), body('targets.*.pageId').optional().isString().matches(metaId), text('targets.*.pageName', 200),
+  body('targets.*.leadFormId').optional().isString().matches(metaId), body('targets.*.dailyBudget').optional().custom((v) => Number.isInteger(v) && v >= 0 && v <= 10_000_000),
+  body('objective').optional().isIn(['leads', 'traffic']), text('link', 1000),
   body('startDate').optional().isString().matches(day), body('endDate').optional().custom((v) => v === null || (typeof v === 'string' && day.test(v))),
   // Meta allows 17 to 80 km around a city.
   body('targeting.cities').optional().custom((v) => Array.isArray(v) && v.length <= 50 && v.every((c) => c && typeof c.key === 'string' && /^\d{1,30}$/.test(c.key)
@@ -103,18 +111,49 @@ drafts.put('/:id',
       if (field === 'targeting.languages') value = value.map((l: any) => ({ key: l.key, name: l.name }));
       if (JSON.stringify(value) !== JSON.stringify(at(before, field))) set[field] = value;
     }
-    if (!Object.keys(set).length) return void res.json(toDraftDto(draft));
-    if (set.accountId) {
-      const account = await Account.findOne({ _id: set.accountId, tenantId, network: 'meta', isDemo: false });
-      if (!account) return void res.status(400).json({ error: 'Choose one of your connected Meta ad accounts.' });
-      set.connectionId = account.connectionId;
+    const shared = Object.keys(set);
+    const $unset: Record<string, ''> = {};
+    const own: Partial<Record<LiveNetwork, string[]>> = {};
+    let newAccount = false;
+    for (const [n, sent] of Object.entries(req.body.targets ?? {}) as [LiveNetwork, Record<string, unknown> | null][]) {
+      const old = before.targets?.[n];
+      if (sent === null) {
+        if (!old) continue;
+        if (!isOpen(old) || old.ids?.campaignId) return void res.status(409).json({ error: `Part of this ad already exists on ${networkName(n)}, so that platform stays on it.` });
+        $unset[`targets.${n}`] = '';
+        continue;
+      }
+      if (!PLATFORMS[n]) return void res.status(400).json({ error: `Creating ads on ${networkName(n)} is coming soon.` });
+      const next: Record<string, unknown> = {};
+      for (const f of TARGET_FIELDS) if (sent[f] !== undefined && String(sent[f]) !== String(old?.[f] ?? '')) next[f] = sent[f];
+      if (old && !Object.keys(next).length) continue;
+      if (old && !isOpen(old)) return void res.status(409).json({ error: `This ad already exists on ${networkName(n)}. Change it there.` });
+      if (next.accountId) {
+        const account = await Account.findOne({ _id: next.accountId, tenantId, network: n, isDemo: false });
+        if (!account) return void res.status(400).json({ error: `Choose one of your connected ${PLATFORMS[n].name} ad accounts.` });
+        next.connectionId = account.connectionId;
+        newAccount = true;
+      }
+      if (old) {
+        own[n] = Object.keys(next);
+        for (const [f, value] of Object.entries(next)) set[`targets.${n}.${f}`] = value;
+      } else {
+        set[`targets.${n}`] = { status: 'draft', dailyBudget: 0, ...(await firstAccount(tenantId, n)), ...next };
+        newAccount = true;
+      }
     }
-    const $unset = outdated(Object.keys(set));
-    // An edited failure is a draft again. A problem with the picture or video stays, unless it is sent to another account.
-    if (draft.status === 'failed' || set.accountId) set.error = null;
-    const saved = (await AdDraft.findOneAndUpdate({ _id: draft._id, status: draft.status }, { $set: { ...set, status: 'draft' }, $unset }, { returnDocument: 'after' })) as AdDraftDoc | null;
+    if (!Object.keys(set).length && !Object.keys($unset).length) return void res.json(toDraftDto(draft));
+    for (const [n, t] of openTargets(draft)) {
+      const changed = [...shared, ...(own[n] ?? [])];
+      if (`targets.${n}` in $unset || !changed.length) continue;
+      for (const id of platform(n).outdated(changed)) $unset[`targets.${n}.ids.${id}`] = '';
+      // An edited failure is a draft again. A problem with the picture or video stays, unless it is sent to another account.
+      set[`targets.${n}.status`] = 'draft';
+      if (t.status === 'failed' || own[n]?.includes('accountId')) set[`targets.${n}.error`] = null;
+    }
+    const saved = (await AdDraft.findOneAndUpdate(asRead(draft), { $set: set, $unset }, { returnDocument: 'after' })) as AdDraftDoc | null;
     if (!saved) return void res.status(409).json(notDraft);
-    if (set.accountId && saved.creative?.mediaFile) await queueMedia(saved._id);
+    if (newAccount && saved.creative?.mediaFile) await queueMedia(saved._id);
     await logActivity(tenantId, name, `Changed the ad draft "${saved.name}"`);
     res.json(toDraftDto(saved));
   });
@@ -157,8 +196,14 @@ drafts.post('/:id/media', async (req, res) => {
     if (format === 'image' && size > MAX_IMAGE) return void res.status(413).json(tooBig);
     const file = `${base}.${type}`;
     await rename(temp, mediaPath(draft, file));
-    const before = (await AdDraft.findOneAndUpdate({ _id: draft._id, status: draft.status },
-      { $set: { 'creative.mediaFile': file, 'creative.format': format, status: 'draft', error: null }, $unset: outdated(['media']) })) as AdDraftDoc | null;
+    const $set: Record<string, unknown> = { 'creative.mediaFile': file, 'creative.format': format };
+    const $unset: Record<string, ''> = {};
+    for (const [n] of openTargets(draft)) {
+      $set[`targets.${n}.status`] = 'draft';
+      $set[`targets.${n}.error`] = null;
+      for (const id of platform(n).outdated(['media'])) $unset[`targets.${n}.ids.${id}`] = '';
+    }
+    const before = (await AdDraft.findOneAndUpdate(asRead(draft), { $set, $unset })) as AdDraftDoc | null;
     if (!before) {
       await rm(mediaPath(draft, file), { force: true });
       return void res.status(409).json(notDraft);
@@ -178,33 +223,39 @@ drafts.post('/:id/media', async (req, res) => {
 drafts.get('/:id/preview', (req, res) => answer(res, async () => {
   const draft = await find(req);
   if (!draft) return void res.status(404).json(notFound);
-  const preview = await previewOf(draft);
-  if (preview === 'waiting' && draft.status === 'draft') await queueMedia(draft._id);
+  const network = req.query.network ?? 'meta';
+  if (!isLiveNetwork(network)) throw new DraftError('Choose a platform.');
+  const preview = await previewOf(draft, network);
+  if (preview === 'waiting' && draft.targets?.[network]?.status === 'draft') await queueMedia(draft._id);
   if (typeof preview === 'string') return void res.status(202).json({ preparing: true });
-  if (!preview) return void res.status(404).json({ error: 'Meta has no preview for this ad.' });
+  if (!preview) return void res.status(404).json({ error: `${platform(network).name} has no preview for this ad.` });
   res.json(preview);
 }));
 
-/** Also used to try again after a failure. It continues where it stopped. */
+/** One approval for every platform that does not have the ad yet, so it is also how to try again. Each continues where it stopped. */
 drafts.post('/:id/approve', (req, res) => answer(res, async () => {
   const draft = await find(req);
   if (!draft) return void res.status(404).json(notFound);
-  if (draft.status !== 'draft' && draft.status !== 'failed') return void res.status(409).json({ error: 'This ad is already approved.' });
+  if (!canEdit(draft)) return void res.status(409).json({ error: 'This ad is already approved.' });
   const problems = await validateDraft(draft);
   if (problems.length) return void res.status(400).json({ error: problems[0], problems });
   const { tenantId, name } = me(req);
+  const open = openTargets(draft);
+  const each = (values: (t: (typeof open)[number][1]) => Record<string, unknown>) =>
+    Object.fromEntries(open.flatMap(([n, t]) => Object.entries(values(t)).map(([k, v]) => [`targets.${n}.${k}`, v])));
   // What was checked is exactly what gets approved: an edit in between stops it.
-  const saved = (await AdDraft.findOneAndUpdate({ _id: draft._id, status: draft.status, updatedAt: draft.updatedAt },
-    { status: 'approved', approvedBy: name, approvedAt: new Date(), error: null }, { returnDocument: 'after' })) as AdDraftDoc | null;
+  const saved = (await AdDraft.findOneAndUpdate({ ...asRead(draft), updatedAt: draft.updatedAt },
+    { ...each(() => ({ status: 'approved', error: null, endsOn: draft.endDate ?? null })), approvedBy: name, approvedAt: new Date() }, { returnDocument: 'after' })) as AdDraftDoc | null;
   if (!saved) return void res.status(409).json({ error: 'This ad was changed just now. Look at it again, then approve.' });
   // Two ads approved at the same moment could each have looked fine alone. Counted again now that both are visible.
-  const over = await overDailyLimit(saved);
+  const over = await overDailyLimit(saved, open.map(([n]) => n));
   if (over) {
-    await AdDraft.updateOne({ _id: draft._id, status: 'approved' }, { status: draft.status, error: draft.error, approvedBy: draft.approvedBy, approvedAt: draft.approvedAt });
+    await AdDraft.updateOne(asRead(saved), { ...each((t) => ({ status: t.status, error: t.error, endsOn: t.endsOn })), approvedBy: draft.approvedBy, approvedAt: draft.approvedAt });
     throw new DraftError(over);
   }
-  await logActivity(tenantId, name, draft.status === 'failed' ? `Tried again to publish the ad "${draft.name}"` : `Approved the ad "${draft.name}"`);
-  await queuePublish(draft._id);
+  const where = open.map(([n]) => platform(n).name).join(', ');
+  await logActivity(tenantId, name, open.some(([, t]) => t.status === 'failed') ? `Tried again to publish the ad "${draft.name}" on ${where}` : `Approved the ad "${draft.name}" for ${where}`);
+  for (const [n] of open) await queuePublish(draft._id, n);
   res.status(202).json(toDraftDto(saved));
 }));
 
@@ -217,11 +268,11 @@ drafts.delete('/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
-/** `account` picks the login when a workspace has several. Without it, the first one with ad creation on is used. */
+/** Lookups for the Meta part of the form. `account` picks the login when a workspace has several. Without it, the first one with ad creation on is used. */
 const login = (req: Request) => {
   const { account } = req.query;
   if (account !== undefined && !isId(account)) throw new DraftError('Choose one of your connected Meta ad accounts.');
-  return publishLogin(me(req).tenantId, account);
+  return publishLogin(me(req).tenantId, 'meta', account);
 };
 
 publish.get('/pages', (req, res) => answer(res, async () => {

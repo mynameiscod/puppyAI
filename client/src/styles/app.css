@@ -953,10 +953,28 @@ div.legend > span > i { margin: 0; width: 10px; height: 10px; border-radius: 3px
 .ask-list > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; }
 .ask-list dt { font-weight: 500; color: var(--muted); }
 .ask-list dd { margin: 0; }
-.made-wrap:not(:empty) { margin-bottom: 18px; }
 .made-list { list-style: none; margin: 0; padding: 0; }
 .made-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
 .made-list li:first-child { border-top: 0; padding-top: 0; }
 .made-main { display: grid; flex: 1 1 260px; min-width: 0; }
 .made-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 640px) { .idea-fields.three { grid-template-columns: 1fr; } }
+.where-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.where { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: var(--puppy-radius-md); }
+.where.on { border-color: var(--link); background: var(--puppy-selected); }
+.where.off { opacity: 0.65; }
+.where small { display: block; }
+.where-part { padding-top: 16px !important; margin-top: 18px !important; border-top: 1px solid var(--line) !important; }
+.where-part h3 { font-size: 15px; margin-bottom: 12px; }
+.made-where { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; flex: 1 1 240px; }
+.made-where li, span.made-where { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 !important; border: 0 !important; }
+.made-where li small { flex-basis: 100%; }
+span.made-where { flex: none; }
+@media (min-width: 821px) { .made-list > li > .made-actions { flex: 0 0 160px; justify-content: flex-end; } }
+.create-ad > .note { margin: 0 0 12px; }
+
+/* Setup: the switch that opens ad creation to customers */
+.setup-switch { margin: 16px 0; padding: 20px 22px; display: flex; align-items: center; gap: 14px; }
+.setup-switch > div:nth-child(2) { flex: 1; min-width: 0; }
+.setup-switch h2 { margin: 0; }
+.setup-switch .form-check-input { width: 2.6em; height: 1.4em; }

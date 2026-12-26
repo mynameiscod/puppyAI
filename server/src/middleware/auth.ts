@@ -31,6 +31,14 @@ export const requireUser: RequestHandler = (req, res, next) =>
 export const requireOwner: RequestHandler = (req, res, next) =>
   req.session?.role === 'owner' ? next() : void res.status(403).json({ error: 'Only the owner can change connections.' });
 
+/** Off until someone turns it on in Setup. */
+export const AD_CREATION_OPEN = 'AD_CREATION_OPEN';
+export const adCreationOpen = () => env.key(AD_CREATION_OPEN) === 'on';
+/** Asked on every request, so turning it off in Setup stops customers at once. */
+export const canCreateAds = (s: Session) => s.role === 'owner' && (s.platformAdmin || adCreationOpen());
+export const requireAdCreator: RequestHandler = (req, res, next) =>
+  req.session && canCreateAds(req.session) ? next() : void res.status(403).json({ error: 'Ad creation is not open for your workspace yet.' });
+
 /** Customers get the same answer as for a page that does not exist. */
 export const requirePlatformAdmin: RequestHandler = (req, res, next) =>
   req.session?.platformAdmin ? next() : void res.status(404).json({ error: 'Not found.' });

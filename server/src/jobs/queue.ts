@@ -1,3 +1,4 @@
+import type { LiveNetwork } from '@puppy/shared';
 import { Queue, UnrecoverableError, Worker, type ConnectionOptions } from 'bullmq';
 import { Types } from 'mongoose';
 import { env } from '../env';
@@ -76,9 +77,9 @@ export async function queueIdeas(setId: Id): Promise<void> {
   await getQueue().add('ideas', { setId: String(setId) }, { jobId: `ideas-${setId}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
 }
 
-export async function queuePublish(draftId: Id): Promise<void> {
+export async function queuePublish(draftId: Id, network: LiveNetwork): Promise<void> {
   // Never retried by the queue: each try touches a real ad account, and a failure is shown to the owner instead.
-  await getQueue().add('publish', { draftId: String(draftId) }, { jobId: `publish-${draftId}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
+  await getQueue().add('publish', { draftId: String(draftId), network }, { jobId: `publish-${draftId}-${network}`, attempts: 1, removeOnComplete: true, removeOnFail: true });
 }
 
 /** Sends only the picture or video to the ad account's media library, so Meta can show a preview before approval. */
@@ -119,7 +120,7 @@ export async function startWorker(): Promise<() => Promise<void>> {
       return;
     }
     if (job.name === 'publish') {
-      await publishDraft(new Types.ObjectId(String(job.data.draftId)));
+      await publishDraft(new Types.ObjectId(String(job.data.draftId)), job.data.network);
       return;
     }
     if (job.name === 'draft-media') {

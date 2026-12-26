@@ -223,7 +223,7 @@ function Next({ r, input, ctx, saved, owner, canCreate, busy, onSave }: { r: Pla
         {canCreate ? <div className="next-card">
           <h3><Rocket size={18} aria-hidden /> C. Create an ad</h3>
           <p className="muted">Puppy creates the ad in your Meta ad account, paused, for you to check and start. You make one ad at a time; building every campaign from the plan comes later.</p>
-          <div className="next-actions"><Link className="btn btn-outline-primary" to="/ads/new">Create ad</Link></div>
+          <div className="next-actions"><Link className="btn btn-outline-primary" to="/create/new">Create ad</Link></div>
         </div> : <div className="next-card off">
           <h3><Rocket size={18} aria-hidden /> C. Paused campaigns</h3>
           <p className="muted">Puppy builds the campaigns in your ad account, paused, for you to check and start. Coming once Puppy can publish ads.</p>

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { SetupDto, SetupGroup } from '@puppy/shared';
 import { env, missingKeys, redirectUri } from '../env';
-import { requirePlatformAdmin } from '../middleware/auth';
+import { AD_CREATION_OPEN, adCreationOpen, requirePlatformAdmin } from '../middleware/auth';
 import { logActivity } from '../models';
 import { ProviderError, request } from '../providers';
 import Anthropic from '@anthropic-ai/sdk';
@@ -130,8 +130,17 @@ setup.get('/', requirePlatformAdmin, (_req, res) => {
     ready: g.ready(),
     saved: Object.fromEntries(Object.entries(g.fields).filter(([name]) => env.key(name)).map(([name, f]) => [name, f.secret ? true : plain(name, env.key(name))])),
   }])) as SetupDto['groups'];
-  const dto: SetupDto = { groups, redirect: { meta: redirectUri('meta'), google: redirectUri('google') }, appUrl: env.appUrl };
+  const dto: SetupDto = { groups, redirect: { meta: redirectUri('meta'), google: redirectUri('google') }, appUrl: env.appUrl, adCreationOpen: adCreationOpen() };
   res.json(dto);
+});
+
+setup.put('/ad-creation', requirePlatformAdmin, async (req, res) => {
+  const { open } = req.body ?? {};
+  if (typeof open !== 'boolean') return void res.status(400).json({ error: 'Choose on or off.' });
+  const { name, tenantId } = req.session!;
+  await saveSettings({ [AD_CREATION_OPEN]: open ? 'on' : 'off' });
+  await logActivity(tenantId, name, open ? 'Opened ad creation to all company owners' : 'Closed ad creation to everyone except Puppy admins');
+  res.json({ adCreationOpen: open });
 });
 
 setup.put('/:group', requirePlatformAdmin, async (req, res) => {

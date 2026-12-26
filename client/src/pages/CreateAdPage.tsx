@@ -1,6 +1,6 @@
 import {
-  CTA_LABEL, DRAFT_LIMITS, MEDIA_LIMITS, PUBLISH_CTAS,
-  type AdDraftDto, type ConnectionDto, type PublishCityDto, type PublishFormDto, type PublishLanguageDto, type PublishPageDto,
+  CTA_LABEL, DRAFT_LIMITS, LIVE_NETWORKS, MEDIA_LIMITS, networkName, PUBLISH_CTAS, PUBLISH_NETWORKS,
+  type AdDraftDto, type ConnectionDto, type DraftTargetDto, type LiveNetwork, type PublishCityDto, type PublishFormDto, type PublishLanguageDto, type PublishPageDto,
 } from '@puppy/shared';
 import { ArrowUpRight, CircleCheck, Eye, Rocket, Save, Search, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -8,15 +8,18 @@ import { Button, Modal } from 'react-bootstrap';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import { errorText, http, useApi, usePolling } from '../lib/api';
-import { adsManagerLink, canEdit, DRAFT_STATUS, isBusy, publishAccounts, type PublishAccount } from '../lib/drafts';
+import { canEdit, isBusy, isOpen, managerLink, publishAccounts, shortName, statusOf, type PublishAccount } from '../lib/drafts';
 import { money, shortDate } from '../lib/format';
 
-type Form = Pick<AdDraftDto, 'name' | 'accountId' | 'pageId' | 'pageName' | 'objective' | 'leadFormId' | 'link' | 'startDate' | 'endDate' | 'targeting'>
-  & { budget: string; creative: Omit<AdDraftDto['creative'], 'hasMedia' | 'format'> };
+/** What each platform has of its own. */
+type Part = Pick<DraftTargetDto, 'accountId' | 'pageId' | 'pageName' | 'leadFormId'> & { budget: string };
+type Form = Pick<AdDraftDto, 'name' | 'objective' | 'link' | 'startDate' | 'endDate' | 'targeting'>
+  & { targets: Partial<Record<LiveNetwork, Part>>; creative: Omit<AdDraftDto['creative'], 'hasMedia' | 'format'> };
 type Frame = { url: string; width: number; height: number };
 
+const NO_PART: Part = { accountId: null, pageId: '', pageName: '', leadFormId: '', budget: '' };
 const BLANK: Form = {
-  name: '', accountId: null, pageId: '', pageName: '', objective: 'leads', leadFormId: '', link: '', budget: '', startDate: '', endDate: null,
+  name: '', targets: { meta: NO_PART }, objective: 'leads', link: '', startDate: '', endDate: null,
   targeting: { cities: [], ageMin: 18, ageMax: 65, genders: 'all', languages: [], advantageAudience: false },
   creative: { primaryText: '', headline: '', description: '', cta: 'LEARN_MORE' },
 };
@@ -26,14 +29,27 @@ const AGES = Array.from({ length: 48 }, (_, i) => i + 18);
 
 function toForm(d: AdDraftDto): Form {
   const { hasMedia: _, format: __, ...creative } = d.creative;
-  const { name, accountId, pageId, pageName, objective, leadFormId, link, startDate, endDate, targeting } = d;
-  return { name, accountId, pageId, pageName, objective, leadFormId, link, startDate, endDate, targeting, creative, budget: d.dailyBudget ? String(d.dailyBudget) : '' };
+  const { name, objective, link, startDate, endDate, targeting } = d;
+  const targets = Object.fromEntries(d.targets.map(({ network, accountId, pageId, pageName, leadFormId, dailyBudget }) => [network, { accountId, pageId, pageName, leadFormId, budget: dailyBudget ? String(dailyBudget) : '' }]));
+  return { name, objective, link, startDate, endDate, targeting, creative, targets };
 }
-/** Empty choices are left out: the server takes a real account and a real date, or nothing. */
-const toBody = ({ budget, accountId, startDate, ...rest }: Form) => ({
-  ...rest, dailyBudget: Math.floor(Number(budget) || 0), ...(accountId && { accountId }), ...(startDate && { startDate }),
+const whole = (budget: string) => Math.floor(Number(budget) || 0);
+/**
+ * Empty choices are left out: the server takes a real account and a real date, or nothing. A platform taken off the ad
+ * is sent as null, and one that already has the ad is not sent at all.
+ */
+const toBody = ({ targets, startDate, ...rest }: Form, draft: AdDraftDto | null) => ({
+  ...rest, ...(startDate && { startDate }),
+  targets: Object.fromEntries(LIVE_NETWORKS.flatMap((n): [LiveNetwork, object | null][] => {
+    const part = targets[n], had = draft?.targets.find((t) => t.network === n);
+    if (had && !isOpen(had)) return [];
+    // A new draft starts with Meta on the server.
+    if (!part) return had || (!draft && n === 'meta') ? [[n, null]] : [];
+    const { accountId, budget, ...own } = part;
+    return [[n, { ...own, dailyBudget: whole(budget), ...(accountId && { accountId }) }]];
+  })),
 });
-const same = (a: Form, b: Form) => JSON.stringify(toBody(a)) === JSON.stringify(toBody(b));
+const same = (a: Form, b: Form) => JSON.stringify(toBody(a, null)) === JSON.stringify(toBody(b, null));
 const todayIn = (timeZone?: string) => new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date());
 
 function Letters({ text, max }: { text: string; max: number }) {
@@ -87,33 +103,37 @@ function useList<T>(url: string | null, key: string) {
   return { ...state, retry: () => setAgain((n) => n + 1) };
 }
 
-/** Days are counted with both ends included. */
-function totalLine(form: Form, currency: string): string {
-  const budget = Math.floor(Number(form.budget) || 0);
+/** All platforms together. Days are counted with both ends included. */
+function totalLine(form: Form, budget: number, currency: string | null): string {
   if (!budget) return 'Enter a daily budget to see the total.';
+  if (!currency) return 'The ad accounts use different currencies, so there is no total for all of them.';
   if (!form.endDate) return `About ${money(budget * 30, currency)} in 30 days. With no end date, it runs until you stop it.`;
   if (!form.startDate || form.endDate < form.startDate) return 'Choose a start date, and an end date after it, to see the total.';
   const days = Math.round((Date.parse(form.endDate) - Date.parse(form.startDate)) / 864e5) + 1;
   return `About ${money(budget * days, currency)} in total, over ${days} ${days === 1 ? 'day' : 'days'}.`;
 }
 
-function StatusNote({ d, account }: { d: AdDraftDto; account?: PublishAccount }) {
-  const open = d.adId && account && <a href={adsManagerLink(account, d.adId)} target="_blank" rel="noreferrer">Open in Ads Manager <ArrowUpRight size={14} aria-hidden /></a>;
-  if (d.removed) return <div className="alert alert-warning" role="status"><b>This ad was deleted or archived at Meta.</b> It can no longer spend.</div>;
-  if (isBusy(d)) return <div className="alert alert-info" role="status"><span className="spinner-border spinner-border-sm me-2" aria-hidden />Puppy is creating this ad at Meta, paused. A picture takes under a minute, a video a few minutes. You can leave this page.</div>;
-  if (d.status === 'failed') return <div className="alert alert-danger" role="alert"><b>The ad was not created.</b> {d.error} Change what is needed below, then try again. Puppy continues from where it stopped.</div>;
-  if (d.status === 'rejected') return <div className="alert alert-danger" role="alert"><b>Meta rejected this ad.</b> {d.reviewNote ?? 'Meta gave no reason.'} {open}</div>;
-  if (d.status === 'in_review') return <div className="alert alert-info" role="status"><b>Meta is reviewing this ad.</b> Puppy checks every hour. {open}</div>;
-  if (d.status === 'active') return <div className="alert alert-success" role="status"><b>This ad is running.</b> {open}</div>;
-  if (d.status === 'published') return <div className="alert alert-success" role="status"><CircleCheck size={17} aria-hidden /> <b>Created, and paused.</b> It spends nothing yet. To start it, turn on the campaign, the ad set and the ad in Ads Manager. {open}</div>;
-  return null;
+function StatusNote({ t, account }: { t: DraftTargetDto; account?: PublishAccount }) {
+  const name = shortName(t.network);
+  const link = t.adId && account ? managerLink(t.network, account, t.adId) : null;
+  const open = link && <a href={link.url} target="_blank" rel="noreferrer">Open in {link.name} <ArrowUpRight size={14} aria-hidden /></a>;
+  if (t.removed) return <div className="alert alert-warning" role="status"><b>This ad was deleted or archived on {name}.</b> It can no longer spend there.</div>;
+  switch (t.status) {
+    case 'approved': case 'publishing': return <div className="alert alert-info" role="status"><span className="spinner-border spinner-border-sm me-2" aria-hidden />Puppy is creating this ad on {name}, paused. A picture takes under a minute, a video a few minutes. You can leave this page.</div>;
+    case 'failed': return <div className="alert alert-danger" role="alert"><b>{name}: the ad was not created.</b> {t.error} Change what is needed below, then try again. Puppy continues from where it stopped.</div>;
+    case 'rejected': return <div className="alert alert-danger" role="alert"><b>{name} rejected this ad.</b> {t.reviewNote ?? 'No reason was given.'} {open}</div>;
+    case 'in_review': return <div className="alert alert-info" role="status"><b>{name} is reviewing this ad.</b> Puppy checks every hour. {open}</div>;
+    case 'active': return <div className="alert alert-success" role="status"><b>This ad is running on {name}.</b> {open}</div>;
+    case 'published': return <div className="alert alert-success" role="status"><CircleCheck size={17} aria-hidden /> <b>{name}: created, and paused.</b> It spends nothing yet. To start it, turn on the campaign, the ad set and the ad in {link?.name ?? name}. {open}</div>;
+    default: return null;
+  }
 }
 
-export function CreateAdPage({ admin }: { admin: boolean }) {
+export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
   const { draftId } = useParams();
   const navigate = useNavigate();
   const connections = useApi<ConnectionDto[]>('/connections');
-  const accounts = useMemo(() => publishAccounts(connections.data ?? []), [connections.data]);
+  const accounts = useMemo(() => Object.fromEntries(LIVE_NETWORKS.map((n) => [n, publishAccounts(connections.data ?? [], n)])) as Record<LiveNetwork, PublishAccount[]>, [connections.data]);
   const [draft, setDraft] = useState<AdDraftDto | null>(null);
   const [form, setForm] = useState<Form>(BLANK);
   const [loadError, setLoadError] = useState('');
@@ -122,6 +142,7 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
   const [sent, setSent] = useState(0);
   const [saved, setSaved] = useState(false);
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [shown, setShown] = useState<LiveNetwork>('meta');
   const [asking, setAsking] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
@@ -147,17 +168,27 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
   }, [draftId]);
   usePolling(!!draft && isBusy(draft), () => { http.get<AdDraftDto>(`/drafts/${draft!.id}`).then((r) => { if (alive.current) show(r.data); }, () => undefined); }, 3000);
 
+  const editable = !draft || canEdit(draft);
+  const chosen = LIVE_NETWORKS.filter((n) => form.targets[n]);
+  const targetOf = (n: LiveNetwork) => draft?.targets.find((t) => t.network === n);
+  /** The platform already has the ad, so its own choices stay as they are. */
+  const locked = (n: LiveNetwork) => { const t = targetOf(n); return !!t && !isOpen(t); };
+  const pending = chosen.filter((n) => !locked(n));
+  const accountOf = (n: LiveNetwork) => accounts[n].find((a) => a.id === form.targets[n]?.accountId);
+
   // With one ad account there is nothing to choose.
   useEffect(() => {
-    if (accounts.length === 1 && !form.accountId && (!draft || canEdit(draft))) setForm((f) => ({ ...f, accountId: accounts[0]!.id }));
-  }, [accounts, form.accountId, draft]);
+    if (!editable) return;
+    const alone = pending.filter((n) => accounts[n].length === 1 && !form.targets[n]!.accountId);
+    if (alone.length) setForm((f) => ({ ...f, targets: { ...f.targets, ...Object.fromEntries(alone.map((n) => [n, { ...f.targets[n]!, accountId: accounts[n][0]!.id }])) } }));
+  });
 
-  const account = accounts.find((a) => a.id === form.accountId);
-  const currency = account?.currency ?? 'INR';
-  const editable = !draft || canEdit(draft);
+  const m = form.targets.meta;
+  const account = accountOf('meta');
+  const metaOpen = editable && !!m && !locked('meta');
   const dirty = editable && !same(form, draft ? toForm(draft) : BLANK);
-  const pages = useList<PublishPageDto>(account && editable ? `/publish/pages?account=${account.id}` : null, 'pages');
-  const forms = useList<PublishFormDto>(account && editable && form.pageId && form.objective === 'leads' ? `/publish/forms?account=${account.id}&page=${form.pageId}` : null, 'forms');
+  const pages = useList<PublishPageDto>(account && metaOpen ? `/publish/pages?account=${account.id}` : null, 'pages');
+  const forms = useList<PublishFormDto>(account && metaOpen && m.pageId && form.objective === 'leads' ? `/publish/forms?account=${account.id}&page=${m.pageId}` : null, 'forms');
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -167,12 +198,14 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
 
   // Any change makes the preview and the messages out of date.
   const change = (next: Partial<Form>) => { setForm((f) => ({ ...f, ...next })); setFrame(null); setErrors([]); setSaved(false); };
+  const part = (n: LiveNetwork, next: Partial<Part>) => change({ targets: { ...form.targets, [n]: { ...(form.targets[n] ?? NO_PART), ...next } } });
+  const toggle = (n: LiveNetwork) => { const { [n]: had, ...rest } = form.targets; change({ targets: had ? rest : { ...rest, [n]: NO_PART } }); };
   const aim = (next: Partial<Form['targeting']>) => change({ targeting: { ...form.targeting, ...next } });
   const write = (next: Partial<Form['creative']>) => change({ creative: { ...form.creative, ...next } });
 
   const save = async (): Promise<AdDraftDto> => {
     if (draft && !dirty) return draft;
-    const body = toBody({ ...form, name: form.name.trim() || 'New ad' });
+    const body = toBody({ ...form, name: form.name.trim() || 'New ad' }, draft);
     const id = draft?.id ?? (await http.post<AdDraftDto>('/drafts', {})).data.id;
     let d: AdDraftDto;
     try { d = (await http.put<AdDraftDto>(`/drafts/${id}`, body)).data; } catch (e) {
@@ -185,7 +218,7 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
     if (!draft) {
       // A new address scrolls the page to the top. The owner is in the middle of the form, so stay there.
       stayAt.current = window.scrollY;
-      navigate(`/ads/new/${id}`, { replace: true });
+      navigate(`/create/new/${id}`, { replace: true });
     }
     return d;
   };
@@ -207,16 +240,17 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
     });
     if (alive.current) show(res.data);
   });
+  const view = chosen.includes(shown) ? shown : chosen[0] ?? 'meta';
   const preview = () => run('preview', async () => {
     const d = draft && !editable ? draft : await save();
     setFrame(null);
     // Meta needs a moment for a new picture, and minutes for a new video.
     for (let i = 0; i < 90 && alive.current; i++) {
-      const res = await http.get<Frame | { preparing: true }>(`/drafts/${d.id}/preview`);
+      const res = await http.get<Frame | { preparing: true }>(`/drafts/${d.id}/preview`, { params: { network: view } });
       if (!('preparing' in res.data)) { if (alive.current) setFrame(res.data); return; }
       await new Promise((r) => { setTimeout(r, PREVIEW_EVERY); });
     }
-    if (alive.current) setErrors(['Meta is still preparing the video. Try the preview again in a few minutes.']);
+    if (alive.current) setErrors(['The platform is still preparing the video. Try the preview again in a few minutes.']);
   });
   const askApprove = () => run('save', async () => { await save(); if (alive.current) setAsking(true); });
   const approve = () => run('approve', async () => {
@@ -226,14 +260,15 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
     } finally { if (alive.current) setAsking(false); }
   });
 
-  const title = <header className="page-head"><div><h1>Create ad</h1><p className="muted">Puppy creates the ad in your Meta ad account, paused. It spends nothing until you turn it on in Ads Manager.</p></div><Link className="btn btn-outline-secondary" to="/ads">Back to Ads</Link></header>;
+  const title = <header className="page-head"><div><h1>New ad</h1><p className="muted">Fill it in once. Puppy creates it on every platform you choose, paused. It spends nothing until you turn it on there.</p></div><Link className="btn btn-outline-secondary" to="/create">Back to Create ads</Link></header>;
+  if (!canCreate) return <div className="page">{title}<div className="panel empty"><p>Ad creation is not open for your workspace yet.</p><Link className="btn btn-primary" to="/ads">Back to Ads</Link></div></div>;
   const failed = loadError || (!connections.data && connections.error);
-  if (failed) return <div className="page">{title}<div className="panel empty"><p role="alert">{failed}</p><Link className="btn btn-primary" to="/ads">Back to Ads</Link></div></div>;
+  if (failed) return <div className="page">{title}<div className="panel empty"><p role="alert">{failed}</p><Link className="btn btn-primary" to="/create">Back to Create ads</Link></div></div>;
   if (!connections.data || (draftId && !draft)) return <div className="page">{title}<div className="panel empty"><div className="spinner-border text-primary" role="status"><span className="visually-hidden">Loading</span></div></div></div>;
-  if (!accounts.length && editable) {
+  if (!PUBLISH_NETWORKS.some((n) => accounts[n].length) && editable) {
     return <div className="page">{title}<div className="panel empty">
-      <p>{admin ? 'No Meta ad account can create ads yet. Turn on ad creation for your Meta login first.' : 'Ad creation is not open for your workspace yet.'}</p>
-      {admin && <Link className="btn btn-primary" to="/networks">Go to Ad networks</Link>}
+      <p>No Meta ad account can create ads yet. Turn on ad creation for your Meta login first.</p>
+      <Link className="btn btn-primary" to="/networks">Go to Ad networks</Link>
     </div></div>;
   }
 
@@ -241,31 +276,34 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
   const ctas = PUBLISH_CTAS[form.objective];
   const video = draft?.creative.format === 'video';
   const today = todayIn(account?.timezone);
-  const [statusName, tone] = DRAFT_STATUS[draft?.status ?? 'draft'];
+  const daily = pending.reduce((sum, n) => sum + whole(form.targets[n]!.budget), 0);
+  const currencies = new Set(pending.map((n) => accountOf(n)?.currency ?? 'INR'));
+  const total = totalLine(form, daily, currencies.size === 1 ? [...currencies][0]! : null);
+  const have = chosen.filter(locked);
+  const names = (list: LiveNetwork[]) => new Intl.ListFormat('en').format(list.map(shortName));
+  const again = draft?.targets.some((x) => x.status === 'failed');
   return (
     <div className="page create-ad">
       {title}
-      {draft && <StatusNote d={draft} account={account} />}
+      {draft?.targets.map((x) => <StatusNote key={x.network} t={x} account={accountOf(x.network)} />)}
+      {editable && have.length > 0 && <p className="note">{names(have)} already {have.length === 1 ? 'has' : 'have'} this ad. Changes you make here go only to {pending.length ? names(pending) : 'the other platforms'}.</p>}
       <fieldset disabled={!editable || !!busy} className="stack">
-        <Section n={1} title="Where">
+        <Section n={1} title="Platforms">
+          <div className="ad-field">
+            <div className="where-list" role="group" aria-label="Platforms">{LIVE_NETWORKS.map((n) => {
+              const ready = PUBLISH_NETWORKS.includes(n), t = targetOf(n);
+              const note = !ready ? 'Coming soon' : t?.started ? 'Already started there' : !accounts[n].length ? 'Turn on ad creation first' : n === 'meta' ? 'Facebook and Instagram' : '';
+              return (
+                <label key={n} className={`where${form.targets[n] ? ' on' : ''}${ready ? '' : ' off'}`}>
+                  <input className="form-check-input" type="checkbox" checked={!!form.targets[n]} disabled={!ready || !!t?.started || locked(n)} onChange={() => toggle(n)} />
+                  <span><b>{networkName(n)}</b><small className="muted">{note}</small></span>
+                </label>
+              );
+            })}</div>
+            {!chosen.length && <small className="text-danger">Choose at least one platform.</small>}
+          </div>
           <div className="idea-fields">
-            <label className="wide">Name of the ad<input className="form-control" maxLength={DRAFT_LIMITS.name} value={form.name} onChange={(e) => change({ name: e.target.value })} placeholder="For example: Java batch – Hyderabad" /><small className="muted">People who see the ad do not see this name. It appears here and in Ads Manager.</small></label>
-            <label>Ad account
-              <select className="form-select" value={form.accountId ?? ''} onChange={(e) => change({ accountId: e.target.value || null, pageId: '', pageName: '', leadFormId: '' })}>
-                <option value="" disabled>Choose an ad account</option>
-                {form.accountId && !account && <option value={form.accountId}>An account that is not available now</option>}
-                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency})</option>)}
-              </select>
-            </label>
-            <label>Facebook Page
-              <select className="form-select" value={form.pageId} disabled={!pages.items} onChange={(e) => change({ pageId: e.target.value, pageName: pages.items!.find((p) => p.id === e.target.value)?.name ?? '', leadFormId: '' })}>
-                <option value="">{pages.url && !pages.items && !pages.error ? 'Reading your Pages…' : 'Choose a Page'}</option>
-                {form.pageId && !pages.items?.some((p) => p.id === form.pageId) && <option value={form.pageId}>{form.pageName || form.pageId}</option>}
-                {pages.items?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-              {pages.error && <small className="text-danger" role="alert">{pages.error} <button type="button" className="btn btn-link p-0" onClick={pages.retry}>Try again</button></small>}
-              {pages.items?.length === 0 && <small className="text-danger">Meta listed no Pages for this login.</small>}
-            </label>
+            <label className="wide">Name of the ad<input className="form-control" maxLength={DRAFT_LIMITS.name} value={form.name} onChange={(e) => change({ name: e.target.value })} placeholder="For example: Java batch – Hyderabad" /><small className="muted">People who see the ad do not see this name. It appears here and in your ad accounts.</small></label>
             <div className="wide ad-field"><span id="goal">What should people do?</span>
               <div className="seg big" role="group" aria-labelledby="goal">
                 {([['leads', 'Fill in a lead form'], ['traffic', 'Visit a website']] as const).map(([id, l]) => (
@@ -273,27 +311,47 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
                 ))}
               </div>
             </div>
-            {form.objective === 'leads' ? (
-              <label className="wide">Lead form
-                <select className="form-select" value={form.leadFormId} disabled={!forms.items} onChange={(e) => change({ leadFormId: e.target.value })}>
-                  <option value="">{!form.pageId ? 'Choose a Page first' : forms.url && !forms.items && !forms.error ? 'Reading the forms…' : 'Choose a lead form'}</option>
-                  {form.leadFormId && !forms.items?.some((f) => f.id === form.leadFormId) && <option value={form.leadFormId}>Form {form.leadFormId}</option>}
+            {form.objective === 'traffic' && <label className="wide">Website address<input className="form-control" type="url" maxLength={1000} value={form.link} onChange={(e) => change({ link: e.target.value.trim() })} placeholder="https://" /></label>}
+          </div>
+          {m && <fieldset disabled={!metaOpen} className="where-part">
+            <h3>For Meta</h3>
+            <div className="idea-fields">
+              <label>Ad account
+                <select className="form-select" value={m.accountId ?? ''} onChange={(e) => part('meta', { accountId: e.target.value || null, pageId: '', pageName: '', leadFormId: '' })}>
+                  <option value="" disabled>Choose an ad account</option>
+                  {m.accountId && !account && <option value={m.accountId}>An account that is not available now</option>}
+                  {accounts.meta.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency})</option>)}
+                </select>
+              </label>
+              <label>Facebook Page
+                <select className="form-select" value={m.pageId} disabled={!pages.items} onChange={(e) => part('meta', { pageId: e.target.value, pageName: pages.items!.find((p) => p.id === e.target.value)?.name ?? '', leadFormId: '' })}>
+                  <option value="">{pages.url && !pages.items && !pages.error ? 'Reading your Pages…' : 'Choose a Page'}</option>
+                  {m.pageId && !pages.items?.some((p) => p.id === m.pageId) && <option value={m.pageId}>{m.pageName || m.pageId}</option>}
+                  {pages.items?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+                {pages.error && <small className="text-danger" role="alert">{pages.error} <button type="button" className="btn btn-link p-0" onClick={pages.retry}>Try again</button></small>}
+                {pages.items?.length === 0 && <small className="text-danger">Meta listed no Pages for this login.</small>}
+              </label>
+              {form.objective === 'leads' && <label className="wide">Lead form
+                <select className="form-select" value={m.leadFormId} disabled={!forms.items} onChange={(e) => part('meta', { leadFormId: e.target.value })}>
+                  <option value="">{!m.pageId ? 'Choose a Page first' : forms.url && !forms.items && !forms.error ? 'Reading the forms…' : 'Choose a lead form'}</option>
+                  {m.leadFormId && !forms.items?.some((f) => f.id === m.leadFormId) && <option value={m.leadFormId}>Form {m.leadFormId}</option>}
                   {forms.items?.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                 </select>
                 {forms.error && <small className="text-danger" role="alert">{forms.error} <button type="button" className="btn btn-link p-0" onClick={forms.retry}>Try again</button></small>}
                 {forms.items?.length === 0 && <small className="text-danger">This Page has no active lead form. Make one in Meta first, then <button type="button" className="btn btn-link p-0" onClick={forms.retry}>look again</button>.</small>}
-              </label>
-            ) : <label className="wide">Website address<input className="form-control" type="url" maxLength={1000} value={form.link} onChange={(e) => change({ link: e.target.value.trim() })} placeholder="https://" /></label>}
-          </div>
+              </label>}
+            </div>
+          </fieldset>}
         </Section>
 
         <Section n={2} title="Budget and dates">
           <div className="idea-fields three">
-            <label>Daily budget ({currency})<input className="form-control" inputMode="numeric" value={form.budget} onChange={(e) => change({ budget: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="For example: 500" /></label>
+            {chosen.map((n) => <label key={n}>Daily budget{chosen.length > 1 ? ` on ${shortName(n)}` : ''} ({accountOf(n)?.currency ?? 'INR'})<input className="form-control" inputMode="numeric" disabled={locked(n)} value={form.targets[n]!.budget} onChange={(e) => part(n, { budget: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="For example: 500" /></label>)}
             <label>First day<input className="form-control" type="date" min={today} value={form.startDate} onChange={(e) => change({ startDate: e.target.value })} /></label>
             <label><span>Last day <small className="muted">(optional)</small></span><input className="form-control" type="date" min={form.startDate || today} value={form.endDate ?? ''} onChange={(e) => change({ endDate: e.target.value || null })} /></label>
           </div>
-          <p className="note" role="status">{totalLine(form, currency)} Meta may spend more than the daily budget on some days and less on others.</p>
+          <p className="note" role="status">{total} {pending.length > 1 && 'That is all platforms together. '}A platform may spend more than the daily budget on some days and less on others.</p>
         </Section>
 
         <Section n={3} title="Audience">
@@ -349,17 +407,18 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
 
       <div className="stack mt-3">
         <Section n={5} title={editable ? 'Preview and approve' : 'Preview'}>
+          {chosen.length > 1 && <div className="seg mb-3" role="group" aria-label="Platform to preview">{chosen.map((n) => <button key={n} type="button" aria-pressed={view === n} disabled={!!busy} onClick={() => { setShown(n); setFrame(null); }}>{shortName(n)}</button>)}</div>}
           {frame ? <div className="preview-box"><iframe title="Preview of the ad" src={frame.url} width={frame.width} height={Math.max(frame.height, video ? 820 : 620)} sandbox="allow-scripts allow-same-origin allow-popups" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowFullScreen referrerPolicy="no-referrer" /></div>
             : <div className="preview-box"><div className="text-center">
-              {busy === 'preview' ? <p role="status"><span className="spinner-border spinner-border-sm me-2" aria-hidden />Asking Meta for the preview. A new video can take a few minutes.</p> : <p className="muted">See the ad exactly as Meta will show it on a phone.</p>}
-              <Button variant="outline-secondary" disabled={!!busy || !!(draft && isBusy(draft))} onClick={preview}><Eye size={16} aria-hidden /> Show preview</Button>
+              {busy === 'preview' ? <p role="status"><span className="spinner-border spinner-border-sm me-2" aria-hidden />Asking {shortName(view)} for the preview. A new video can take a few minutes.</p> : <p className="muted">See the ad as {shortName(view)} will show it.</p>}
+              <Button variant="outline-secondary" disabled={!!busy || !chosen.length || !!(draft && isBusy(draft))} onClick={preview}><Eye size={16} aria-hidden /> Show preview</Button>
             </div></div>}
           {errors.length > 0 && <div className="alert alert-danger mt-3 mb-0" role="alert">{errors.length === 1 ? errors[0] : <><b>Before this ad can be created:</b><ul className="mb-0">{errors.map((e) => <li key={e}>{e}</li>)}</ul></>}</div>}
           {editable && <div className="ad-send">
-            <Button disabled={!!busy} onClick={askApprove}><Rocket size={16} aria-hidden /> {draft?.status === 'failed' ? 'Try again (paused)' : 'Approve and create (paused)'}</Button>
+            <Button disabled={!!busy} onClick={askApprove}><Rocket size={16} aria-hidden /> {again ? 'Try again (paused)' : 'Approve and create (paused)'}</Button>
             <Button variant="outline-secondary" disabled={!!busy || (!dirty && !!draft)} onClick={() => run('save', async () => { await save(); if (alive.current) setSaved(true); })}><Save size={16} aria-hidden /> {busy === 'save' ? 'Saving…' : 'Save draft'}</Button>
             <small className="muted" role="status">{saved && !dirty ? 'Saved.' : dirty && draft ? 'You have changes that are not saved.' : ''}</small>
-            <span className={`pill ${tone} ms-auto`}>{statusName}</span>
+            <span className="made-where ms-auto">{(draft?.targets ?? []).map((x) => { const [label, tone] = statusOf(x); return <span key={x.network} className={`pill ${tone}`}>{draft!.targets.length > 1 ? `${shortName(x.network)}: ` : ''}{label}</span>; })}</span>
           </div>}
         </Section>
       </div>
@@ -368,13 +427,11 @@ export function CreateAdPage({ admin }: { admin: boolean }) {
         <Modal.Header closeButton><Modal.Title id="ask-title">Create this ad?</Modal.Title></Modal.Header>
         <Modal.Body>
           <dl className="ask-list">
-            <div><dt>Daily budget</dt><dd><b>{form.budget ? money(Number(form.budget), currency) : 'Not set'}</b></dd></div>
-            <div><dt>Total</dt><dd>{totalLine(form, currency)}</dd></div>
+            {pending.map((n) => <div key={n}><dt>{shortName(n)}</dt><dd><b>{whole(form.targets[n]!.budget) ? `${money(whole(form.targets[n]!.budget), accountOf(n)?.currency ?? 'INR')} a day` : 'No budget set'}</b><br />{[accountOf(n)?.name ?? 'No ad account', form.targets[n]!.pageName].filter(Boolean).join(' · ')}</dd></div>)}
+            <div><dt>Total</dt><dd>{total}</dd></div>
             <div><dt>Dates</dt><dd>{form.startDate ? shortDate(form.startDate) : 'Not set'} {form.endDate ? `to ${shortDate(form.endDate)}` : 'with no end date'}</dd></div>
-            <div><dt>Ad account</dt><dd>{account?.name ?? 'Not set'}</dd></div>
-            <div><dt>Page</dt><dd>{form.pageName || 'Not set'}</dd></div>
           </dl>
-          <p className="mb-0">Puppy creates the campaign, ad set and ad <b>paused</b>. Nothing is spent until you turn them on in Ads Manager.</p>
+          <p className="mb-0">Puppy creates everything <b>paused</b>. Nothing is spent until you turn it on{pending.length ? ` on ${names(pending)}` : ''}.</p>
         </Modal.Body>
         <Modal.Footer>
           <Button variant="outline-secondary" disabled={busy === 'approve'} onClick={() => setAsking(false)}>Not yet</Button>

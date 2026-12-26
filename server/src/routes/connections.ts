@@ -4,7 +4,7 @@ import { body, param, query, validationResult } from 'express-validator';
 import { connectsWithKey, isLiveNetwork, LIVE_NETWORKS, networkName, NETWORKS, type ActivityDto, type AvailableAccountsDto, type ConnectionDto, type Health, type NetworkDto } from '@puppy/shared';
 import { env, missingKeys } from '../env';
 import { queueSync } from '../jobs/queue';
-import { requireOwner, requirePlatformAdmin, requireUser, type Session } from '../middleware/auth';
+import { canCreateAds, requireAdCreator, requireOwner, requireUser, type Session } from '../middleware/auth';
 import { Account, Activity, AdMetric, Connection, Creative, logActivity, OAuthState, type ConnectionDoc, type Id, type OAuthStateDoc } from '../models';
 import { ProviderError, providers } from '../providers';
 import type { Grant } from '../providers/types';
@@ -71,7 +71,7 @@ oauth.get('/:network/callback', async (req, res) => {
     return back('/networks?problem=expired');
   }
   const publishing = saved.purpose === 'publish';
-  if (publishing && !session.platformAdmin) return back('/networks?problem=expired');
+  if (publishing && !canCreateAds(session)) return back('/networks?problem=expired');
   if (error || typeof code !== 'string') return back(`/networks?problem=${publishing ? 'publish_cancelled' : 'cancelled'}`);
   const { tenantId, name } = session;
   const exchange = providers[network].exchange;
@@ -151,8 +151,8 @@ api.post('/connections/:network/start', requireOwner, async (req, res) => {
   res.json({ url: authUrl(state) });
 });
 
-/** Only Puppy admins for now: until Meta approves the new permissions, customers cannot grant them. */
-api.post('/connections/meta/publish/start', requireOwner, requirePlatformAdmin, body('connectionId').isString().isMongoId(), async (req, res) => {
+/** Only Puppy admins until ad creation is opened in Setup: before Meta approves the new permissions, customers cannot grant them. */
+api.post('/connections/meta/publish/start', requireAdCreator, body('connectionId').isString().isMongoId(), async (req, res) => {
   const { tenantId, userId } = me(req);
   const connection = validationResult(req).isEmpty()
     ? await Connection.findOne({ _id: req.body.connectionId, tenantId, network: 'meta', isDemo: false }) : null;

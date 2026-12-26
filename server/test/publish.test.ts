@@ -59,7 +59,7 @@ const upload = (agent: any, id: string, file: Buffer) => agent.post(`/api/drafts
 async function readyDraft(agent: any, over: object = {}): Promise<string> {
   const { id } = (await agent.post('/api/drafts').send({}).expect(201)).body;
   await agent.put(`/api/drafts/${id}`).send({
-    name: 'Java batch', pageId: '55', pageName: 'CodeBegun', objective: 'leads', leadFormId: '77', dailyBudget: 500, startDate: addDays(today, 1), endDate: addDays(today, 3),
+    name: 'Java batch', targets: { meta: { pageId: '55', pageName: 'CodeBegun', leadFormId: '77', dailyBudget: 500 } }, objective: 'leads', startDate: addDays(today, 1), endDate: addDays(today, 3),
     targeting: { cities: [{ key: '1035921', name: 'Hyderabad', radius: 25 }], ageMin: 20, ageMax: 30, genders: 'men', languages: [{ key: 46, name: 'Hindi' }], advantageAudience: false },
     creative: { primaryText: 'Learn Java', headline: 'New batch', description: 'Free demo', cta: 'APPLY_NOW' }, ...over,
   }).expect(200);
@@ -67,7 +67,9 @@ async function readyDraft(agent: any, over: object = {}): Promise<string> {
   return id;
 }
 const approve = (agent: any, id: string) => agent.post(`/api/drafts/${id}/approve`);
-const publish = (id: string) => publishDraft(new Types.ObjectId(id));
+const publish = (id: string) => publishDraft(new Types.ObjectId(id), 'meta');
+const budget = (dailyBudget: number) => ({ targets: { meta: { pageId: '55', leadFormId: '77', dailyBudget } } });
+const metaOf = async (id: unknown) => (await AdDraft.findById(id as string))!.toObject().targets!.meta!;
 
 test('each call to Meta sends the right fields, and everything is PAUSED', async () => {
   const { owner } = await workspace();
@@ -76,7 +78,7 @@ test('each call to Meta sends the right fields, and everything is PAUSED', async
   const sent = allPosts(), creative = onPost('adcreatives', { id: '300' });
   await approve(owner, id).expect(202);
   await publish(id);
-  expect((await AdDraft.findById(id))!.toObject()).toMatchObject({ status: 'published', error: null });
+  expect(await metaOf(id)).toMatchObject({ status: 'published', error: null });
 
   expect(sent.image[0]!.fields.bytes).toBe(PNG.toString('base64'));
   expect(sent.campaign[0]!.fields).toMatchObject({ name: 'Java batch', objective: 'OUTCOME_LEADS', status: 'PAUSED', special_ad_categories: '[]', is_adset_budget_sharing_enabled: 'false' });
@@ -104,7 +106,7 @@ test('a failure at the creative, then a retry, makes no second campaign', async 
   await approve(owner, id).expect(202);
   await publish(id);
   expect([first.campaign, first.adset, refused, first.ad].map((x) => x.length)).toEqual([1, 1, 1, 0]);
-  expect((await AdDraft.findById(id))!.toObject()).toMatchObject({ status: 'failed', metaIds: { campaignId: '100', adsetId: '200' } });
+  expect(await metaOf(id)).toMatchObject({ status: 'failed', ids: { campaignId: '100', adsetId: '200' } });
   nock.cleanAll();
   onAccount();
   const second = allPosts(), creative = onPost('adcreatives', { id: '300' });
@@ -118,30 +120,30 @@ test('a budget below the minimum, over the ceiling or over the daily limit is re
   onAccount();
   const { owner, tenantId } = await workspace({ monthlyBudget: 1000 });
   const problems = async (id: string) => (await approve(owner, id).expect(400)).body.problems;
-  expect(await problems(await readyDraft(owner, { dailyBudget: 93 }))).toEqual([expect.stringMatching(/too low.*₹94/)]);
+  expect(await problems(await readyDraft(owner, budget(93)))).toEqual([expect.stringMatching(/too low.*₹94/)]);
   // One day is enough to pass the ceiling, whatever day of the month this runs on.
-  expect(await problems(await readyDraft(owner, { dailyBudget: 1001 }))).toEqual([expect.stringMatching(/monthly ceiling of ₹1,000/)]);
+  expect(await problems(await readyDraft(owner, budget(1001)))).toEqual([expect.stringMatching(/monthly ceiling of ₹1,000/)]);
   await Tenant.updateOne({ _id: tenantId }, { performance: null });
-  expect(await problems(await readyDraft(owner, { dailyBudget: 5001 }))).toEqual([expect.stringMatching(/limit of ₹5,000 a day/)]);
+  expect(await problems(await readyDraft(owner, budget(5001)))).toEqual([expect.stringMatching(/limit of ₹5,000 a day/)]);
   expect(queuePublish).not.toHaveBeenCalled();
 });
 
 test('the daily limit adds up all ads from Puppy that could still spend', async () => {
   onAccount();
   const { owner, tenantId, account, connection } = await workspace({ dailyBudgetLimit: 1000 });
-  const base = { tenantId, accountId: account._id, connectionId: connection._id, createdBy: 'A', status: 'published', dailyBudget: 600 };
-  const [running] = await Promise.all([{}, { endDate: addDays(today, -1) }, { removedAt: new Date() }, { status: 'draft' }].map((x) => new AdDraft({ ...base, metaIds: { adId: '401' }, ...x }).save()));
+  const own = { accountId: account._id, connectionId: connection._id, status: 'published', dailyBudget: 600 };
+  const [running] = await Promise.all([{}, { endsOn: addDays(today, -1) }, { removedAt: new Date() }, { status: 'draft' }].map((x) => new AdDraft({ tenantId, createdBy: 'A', targets: { meta: { ...own, ids: { adId: '401' }, ...x } } }).save()));
   const id = await readyDraft(owner);
   expect((await approve(owner, id).expect(400)).body.problems).toEqual([expect.stringMatching(/₹500 a day is above your limit of ₹1,000 a day.*1 other ad takes ₹600/)]);
   // Deleting the other ad at Meta makes room again.
   nock(HOST).get(/\/401$/).query(true).reply(200, { effective_status: 'DELETED' });
   await checkReviews(tenantId);
-  expect((await AdDraft.findById(running!._id))!.removedAt).toBeTruthy();
+  expect((await metaOf(running!._id)).removedAt).toBeTruthy();
   await approve(owner, id).expect(202);
   // Two at once: each fits alone, but not both.
-  const pair = [await readyDraft(owner, { dailyBudget: 300 }), await readyDraft(owner, { dailyBudget: 300 })];
+  const pair = [await readyDraft(owner, budget(300)), await readyDraft(owner, budget(300))];
   await Promise.all(pair.map((x) => approve(owner, x)));
-  const total = (await AdDraft.find({ tenantId, status: 'approved' })).reduce((t, d) => t + d.dailyBudget, 0);
+  const total = (await AdDraft.find({ tenantId, 'targets.meta.status': 'approved' })).reduce((t, d) => t + d.targets!.meta!.dailyBudget, 0);
   expect(total).toBeLessThanOrEqual(1000);
 });
 
@@ -164,12 +166,12 @@ test('a viewer cannot create, change, upload, approve or delete', async () => {
   const id = await readyDraft(owner);
   const viewer = await sessionOf('viewer', tenantId);
   await viewer.post('/api/drafts').send({}).expect(403);
-  await viewer.put(`/api/drafts/${id}`).send({ dailyBudget: 100 }).expect(403);
+  await viewer.put(`/api/drafts/${id}`).send(budget(100)).expect(403);
   await upload(viewer, id, PNG).expect(403);
   await approve(viewer, id).expect(403);
   await viewer.delete(`/api/drafts/${id}`).expect(403);
   await viewer.post('/api/connections/meta/publish/start').send({}).expect(403);
-  expect((await AdDraft.findById(id))!.toObject()).toMatchObject({ status: 'draft', dailyBudget: 500 });
+  expect(await metaOf(id)).toMatchObject({ status: 'draft', dailyBudget: 500 });
   expect(queuePublish).not.toHaveBeenCalled();
 });
 
@@ -179,10 +181,10 @@ test('sample data can never publish, even if its records are changed', async () 
   await Connection.updateOne({ _id: connection._id }, { isDemo: true });
   await Account.updateOne({ _id: account._id }, { isDemo: true });
   expect((await approve(owner, id).expect(400)).body.problems).toEqual(['That Meta ad account is no longer connected. Choose another one.']);
-  await AdDraft.updateOne({ _id: id }, { status: 'approved' });
+  await AdDraft.updateOne({ _id: id }, { 'targets.meta.status': 'approved' });
   // No call to Meta is allowed here, so any would show up as a different error.
   await publish(id);
-  expect((await AdDraft.findById(id))!.toObject()).toMatchObject({ status: 'failed', error: 'That Meta ad account is no longer connected. Choose another one.' });
+  expect(await metaOf(id)).toMatchObject({ status: 'failed', error: 'That Meta ad account is no longer connected. Choose another one.' });
 });
 
 test('only JPG, PNG and MP4 are taken, whatever the file is called, and never above the size limit', async () => {
@@ -197,7 +199,7 @@ test('only JPG, PNG and MP4 are taken, whatever the file is called, and never ab
 
 test('a rejection by Meta raises an ad_rejected alert with the reason', async () => {
   const { tenantId, account, connection } = await workspace();
-  await AdDraft.create({ tenantId, accountId: account._id, connectionId: connection._id, createdBy: 'A', name: 'Java batch', status: 'published', publishedAt: new Date(), metaIds: { adId: '400' } });
+  await AdDraft.create({ tenantId, createdBy: 'A', name: 'Java batch', targets: { meta: { accountId: account._id, connectionId: connection._id, status: 'published', publishedAt: new Date(), ids: { adId: '400' } } } });
   nock(HOST).get(/\/400$/).query(true).reply(200, { effective_status: 'DISAPPROVED', ad_review_feedback: { global: { Claims: 'Do not promise jobs.' } } });
   await checkReviews(tenantId);
   await checkAlerts(tenantId);

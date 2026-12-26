@@ -1,52 +1,66 @@
-import { openAsBlob } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import path from 'node:path';
 import { Types } from 'mongoose';
-import { dailyLimitOf, DRAFT_LIMITS, PUBLISH_CTAS, type AdDraftDto, type IdeaCta } from '@puppy/shared';
-import { env } from '../env';
+import { dailyLimitOf, DRAFT_LIMITS, LIVE_NETWORKS, type AdDraftDto, type IdeaCta, type LiveNetwork } from '@puppy/shared';
 import { Account, AdDraft, Connection, IdeaSet, logActivity, Metric, Tenant, type AccountDoc, type AdDraftDoc, type ConnectionDoc, type Id } from '../models';
 import { ProviderError } from '../providers';
-import { metaPublisher, type NewCreative } from '../providers/meta-publish';
 import { money } from './dashboard';
-import { addDays, dayStart, todayIn } from './dates';
+import { addDays, todayIn } from './dates';
+import { mediaPath } from './media-path';
 import { formatMoney, settingsOf } from './performance';
+import { DraftError, PLATFORMS, type AdPlatform, type Frame, type Job, type Login, type Target, type Wait } from './platforms';
 import { readTokens } from './sync';
 
-/** Text that is safe to show to the owner. */
-export class DraftError extends Error {}
-
-const VIDEO_WAIT = { every: 10_000, tries: 60 };
 // Longer than any upload and wait together. A job that died with the server never finishes on its own.
 const STALE = 30 * 60_000;
 
-export const mediaPath = (d: Pick<AdDraftDoc, 'tenantId'>, file: string) => path.resolve(env.mediaDir, String(d.tenantId), file);
+export function platform(network: LiveNetwork): AdPlatform {
+  const p = PLATFORMS[network];
+  if (!p) throw new DraftError('Puppy cannot create ads on this platform yet.');
+  return p;
+}
+
+/** The platforms chosen for an ad, each with its own part. */
+export const targetsOf = (d: AdDraftDoc): [LiveNetwork, Target][] =>
+  LIVE_NETWORKS.flatMap((n) => { const t = d.targets?.[n]; return t ? [[n, t] as [LiveNetwork, Target]] : []; });
+/** Not created yet: a draft, or a failed try. */
+export const isOpen = (t: { status: string }) => t.status === 'draft' || t.status === 'failed';
+const isBusy = (t: { status: string }) => t.status === 'approved' || t.status === 'publishing';
+export const openTargets = (d: AdDraftDoc) => targetsOf(d).filter(([, t]) => isOpen(t));
+/** An ad can be edited until every platform has it. While one is being created, nothing may change under it. */
+export const canEdit = (d: AdDraftDoc) => !targetsOf(d).some(([, t]) => isBusy(t)) && (!targetsOf(d).length || !!openTargets(d).length);
+/** Matches the draft only while every platform is still as it was read. */
+export const asRead = (d: AdDraftDoc): Record<string, unknown> => ({ _id: d._id, ...Object.fromEntries(LIVE_NETWORKS.map((n) => [`targets.${n}.status`, d.targets?.[n]?.status ?? null])) });
+const some = (status: object) => ({ $or: LIVE_NETWORKS.map((n) => ({ [`targets.${n}.status`]: status })) });
 
 /** The login to publish with. Only one where the owner turned on ad creation will do. */
-export async function publishLogin(tenantId: Id, accountId?: Id | string | null): Promise<{ connection: ConnectionDoc; token: string; account: AccountDoc | null }> {
-  const account = accountId ? await Account.findOne({ _id: accountId, tenantId, network: 'meta', isDemo: false }) : null;
-  if (accountId && !account) throw new DraftError('That Meta ad account is no longer connected. Choose another one.');
-  const connection = (await Connection.findOne({ tenantId, network: 'meta', isDemo: false, ...(account ? { _id: account.connectionId } : { canPublish: true, status: { $ne: 'needs_reconnect' } }) })
+export async function publishLogin(tenantId: Id, network: LiveNetwork, accountId?: Id | string | null): Promise<{ connection: ConnectionDoc; token: string; account: AccountDoc | null }> {
+  const { name } = platform(network);
+  const account = accountId ? await Account.findOne({ _id: accountId, tenantId, network, isDemo: false }) : null;
+  if (accountId && !account) throw new DraftError(`That ${name} ad account is no longer connected. Choose another one.`);
+  const connection = (await Connection.findOne({ tenantId, network, isDemo: false, ...(account ? { _id: account.connectionId } : { canPublish: true, status: { $ne: 'needs_reconnect' } }) })
     .select('+sealedToken')) as ConnectionDoc | null;
-  if (!connection?.canPublish) throw new DraftError('Turn on ad creation for this Meta login on the Ad networks page first.');
-  if (connection.status === 'needs_reconnect') throw new DraftError('Reconnect this Meta login on the Ad networks page first.');
+  if (!connection?.canPublish) throw new DraftError(`Turn on ad creation for this ${name} login on the Ad networks page first.`);
+  if (connection.status === 'needs_reconnect') throw new DraftError(`Reconnect this ${name} login on the Ad networks page first.`);
   return { connection, account, token: readTokens(connection).accessToken };
 }
 
-async function forAccount(d: AdDraftDoc) {
-  if (!d.accountId) throw new DraftError('Choose an ad account.');
-  const { token, account } = await publishLogin(d.tenantId, d.accountId);
+async function loginFor(d: AdDraftDoc, network: LiveNetwork): Promise<Login> {
+  const id = d.targets?.[network]?.accountId;
+  if (!id) throw new DraftError('Choose an ad account.');
+  const { token, account } = await publishLogin(d.tenantId, network, id);
   return { token, account: account!, act: account!.externalId };
 }
 
-/** The first Meta ad account that ads can be created in, so a new draft starts with one chosen. */
-async function firstAccount(tenantId: Id) {
-  const logins = await Connection.find({ tenantId, network: 'meta', isDemo: false, canPublish: true }).select('_id');
+/** The first ad account that ads can be created in, so a platform starts with one chosen. */
+export async function firstAccount(tenantId: Id, network: LiveNetwork) {
+  const logins = await Connection.find({ tenantId, network, isDemo: false, canPublish: true }).select('_id');
   const account = await Account.findOne({ tenantId, connectionId: { $in: logins.map((c) => c._id) } }).sort({ name: 1 });
   return { accountId: account?._id ?? null, connectionId: account?.connectionId ?? null };
 }
+const startWithMeta = async (tenantId: Id) => ({ meta: await firstAccount(tenantId, 'meta') });
 
 export const createEmptyDraft = async (tenantId: Id, createdBy: string): Promise<AdDraftDoc> =>
-  AdDraft.create({ tenantId, createdBy, ...(await firstAccount(tenantId)) });
+  AdDraft.create({ tenantId, createdBy, targets: await startWithMeta(tenantId) });
 
 export async function createDraftFromIdea(tenantId: Id, ideaSetId: string, n: number, createdBy: string): Promise<AdDraftDoc> {
   const set = await IdeaSet.findOne({ _id: ideaSetId, tenantId, state: 'done' });
@@ -54,7 +68,7 @@ export async function createDraftFromIdea(tenantId: Id, ideaSetId: string, n: nu
   if (!set || !idea) throw new DraftError('That idea no longer exists.');
   if (idea.status !== 'approved') throw new DraftError('Approve the idea first.');
   return AdDraft.create({
-    tenantId, createdBy, ...(await firstAccount(tenantId)), ideaSetId: set._id, ideaIndex: n, name: idea.name || 'Ad idea',
+    tenantId, createdBy, targets: await startWithMeta(tenantId), ideaSetId: set._id, ideaIndex: n, name: idea.name || 'Ad idea',
     creative: {
       // A carousel cannot be published yet, so it starts as a single picture.
       format: idea.format === 'video' ? 'video' : 'image',
@@ -65,50 +79,59 @@ export async function createDraftFromIdea(tenantId: Id, ideaSetId: string, n: nu
 
 const isWebsite = (link: string) => { try { return new URL(link).protocol === 'https:'; } catch { return false; } };
 
-/** What the ad itself still needs. Enough for a preview. */
+/** What the text, picture and link still need, on any platform. Enough for a preview. */
 function creativeProblems(d: AdDraftDoc): string[] {
   const c = d.creative!, out: string[] = [];
-  if (!d.pageId) out.push('Choose the Facebook Page the ad comes from.');
-  if (d.objective === 'leads' ? !d.leadFormId : !isWebsite(d.link)) out.push(d.objective === 'leads' ? 'Choose a lead form.' : 'Add the website address, starting with https://.');
+  if (d.objective === 'traffic' && !isWebsite(d.link)) out.push('Add the website address, starting with https://.');
   if (!c.primaryText.trim()) out.push('Write the main text.');
   if (!c.headline.trim()) out.push('Write a headline.');
   for (const [field, label] of [['primaryText', 'main text'], ['headline', 'headline'], ['description', 'description']] as const) {
     if (c[field].length > DRAFT_LIMITS[field]) out.push(`Shorten the ${label} to ${DRAFT_LIMITS[field]} letters.`);
   }
-  if (!PUBLISH_CTAS[d.objective].includes(c.cta as IdeaCta)) out.push('Meta does not accept this button for this kind of ad. Choose another one.');
   if (!c.mediaFile) out.push(c.format === 'video' ? 'Add a video.' : 'Add a picture.');
   else if (/\.(mp4|mov)$/.test(c.mediaFile) !== (c.format === 'video')) out.push(c.format === 'video' ? 'This ad needs a video, not a picture.' : 'This ad needs a picture, not a video.');
   return out;
 }
 
-/** Every reason the draft cannot be published yet, in plain words. Asks Meta for the account's minimum budget. */
+/** With several platforms, each problem says which one it is about. */
+const labelled = (d: AdDraftDoc, network: LiveNetwork, problems: string[]) => (targetsOf(d).length > 1 ? problems.map((p) => `${platform(network).name}: ${p}`) : problems);
+
+/** Every reason the ad cannot be created yet, in plain words. Only platforms that do not have it yet are checked. */
 export async function validateDraft(d: AdDraftDoc, now = new Date()): Promise<string[]> {
-  const out = creativeProblems(d);
-  const c = d.creative!, t = d.targeting!;
+  const open = openTargets(d);
+  const out = [...creativeProblems(d), ...open.flatMap(([n, t]) => labelled(d, n, platform(n).check(d, t)))];
+  const c = d.creative!, a = d.targeting!;
+  if (!open.length) out.push('Choose at least one platform.');
   if (!d.name.trim()) out.push('Give the ad a name.');
   // Claude leaves blanks such as [course length] for facts it was not given.
   if ([c.primaryText, c.headline, c.description].some((s) => /\[[^\]]+\]/.test(s))) out.push('Fill in the parts in [square brackets].');
-  if (!t.cities.length) out.push('Choose at least one city.');
-  if (t.ageMin > t.ageMax) out.push('The youngest age must not be above the oldest age.');
+  if (!a.cities.length) out.push('Choose at least one city.');
+  if (a.ageMin > a.ageMax) out.push('The youngest age must not be above the oldest age.');
 
-  let login;
-  try { login = await forAccount(d); } catch (e) {
-    if (!(e instanceof DraftError)) throw e;
-    return [...out, e.message];
+  const logins: [LiveNetwork, Target, Login][] = [];
+  for (const [n, t] of open) {
+    try { logins.push([n, t, await loginFor(d, n)]); } catch (e) {
+      if (!(e instanceof DraftError)) throw e;
+      out.push(...labelled(d, n, [e.message]));
+    }
   }
-  const { account, token, act } = login;
-  const today = todayIn(account.timezone, now);
+  if (!logins.length) return out;
+  const { timezone } = logins[0]![2].account;
+  const today = todayIn(timezone, now);
   // A retry can come after the start day has passed. The ad then simply starts from now.
   if (!d.startDate) out.push('Choose a start date.');
-  else if (d.startDate < today && d.status !== 'failed') out.push('The start date has passed. Choose today or later.');
+  else if (d.startDate < today && !open.some(([, t]) => t.status === 'failed')) out.push('The start date has passed. Choose today or later.');
   const start = d.startDate > today ? d.startDate : today;
   if (d.endDate && d.endDate < start) out.push('The end date must not be before the start date.');
   else if (d.endDate && d.endDate === today) out.push('The ad must run for at least 24 hours. Choose a later end date.');
 
-  const f = (n: number) => formatMoney(n, account.currency);
-  const least = Math.ceil((await metaPublisher.minimumDailyBudget(token, act)).amount);
-  if (!(d.dailyBudget >= least)) out.push(`The daily budget is too low. This ad account needs at least ${f(least)} a day.`);
-  for (const tooMuch of [await overDailyLimit(d, now), await overCeiling(d, account, start, now)]) if (tooMuch) out.push(tooMuch);
+  const least = await Promise.all(logins.map(([n, , login]) => platform(n).minimumDailyBudget(login)));
+  logins.forEach(([n, t, { account }], i) => {
+    const min = Math.ceil(least[i]!);
+    if (!(t.dailyBudget >= min)) out.push(...labelled(d, n, [`The daily budget is too low. This ad account needs at least ${formatMoney(min, account.currency)} a day.`]));
+  });
+  const networks = open.map(([n]) => n);
+  for (const tooMuch of [await overDailyLimit(d, networks, now), await overCeiling(d, networks, start, timezone, now)]) if (tooMuch) out.push(tooMuch);
   return out;
 }
 
@@ -116,41 +139,58 @@ export async function validateDraft(d: AdDraftDoc, now = new Date()): Promise<st
 const mainCurrency = (accounts: { currency: string }[]) =>
   accounts.map((a) => a.currency).sort((a, b) => Number(b === 'INR') - Number(a === 'INR') || a.localeCompare(b))[0];
 
-/** Every ad made in Puppy that could still spend counts, paused or not: a paused ad can be turned on at any time. */
-export async function overDailyLimit(d: AdDraftDoc, now = new Date()): Promise<string | null> {
+/** What these platforms together would spend in a day, counting only accounts in the main currency. */
+const dailyOf = (d: AdDraftDoc, networks: LiveNetwork[], counts: (accountId: unknown) => boolean) =>
+  targetsOf(d).reduce((sum, [n, t]) => sum + (networks.includes(n) && counts(t.accountId) ? t.dailyBudget : 0), 0);
+
+/**
+ * Every ad made in Puppy that could still spend counts, on every platform, paused or not: a paused ad can be turned on at any time.
+ * `networks` are the platforms about to be created for this ad.
+ */
+export async function overDailyLimit(d: AdDraftDoc, networks: LiveNetwork[], now = new Date()): Promise<string | null> {
   const accounts = await Account.find({ tenantId: d.tenantId }).select('currency timezone');
   const main = mainCurrency(accounts), byId = new Map(accounts.map((a) => [String(a._id), a]));
-  if (!main || byId.get(String(d.accountId))?.currency !== main) return null;
+  if (!main) return null;
   const limit = dailyLimitOf(settingsOf(await Tenant.findById(d.tenantId)), main);
-  if (limit === null) return null;
-  const others = (await AdDraft.find({ tenantId: d.tenantId, _id: { $ne: d._id }, removedAt: null, status: { $nin: ['draft', 'failed'] } }).select('accountId dailyBudget endDate')).filter((x) => {
-    const account = byId.get(String(x.accountId));
-    return account?.currency === main && (!x.endDate || x.endDate >= todayIn(account.timezone, now));
-  });
-  const taken = others.reduce((t, x) => t + x.dailyBudget, 0);
-  if (taken + d.dailyBudget <= limit) return null;
-  const f = (n: number) => formatMoney(n, main);
-  return `This ad's ${f(d.dailyBudget)} a day is above your limit of ${f(limit)} a day for ads created in Puppy${taken ? `, because ${others.length} other ${others.length === 1 ? 'ad takes' : 'ads take'} ${f(taken)} of it` : ''}. Lower the budget, or change the limit in Performance settings.`;
+  const asked = dailyOf(d, networks, (id) => byId.get(String(id))?.currency === main);
+  if (limit === null || !asked) return null;
+  let taken = 0;
+  const ads = new Set<string>();
+  for (const x of await AdDraft.find({ tenantId: d.tenantId, ...some({ $nin: ['draft', 'failed', null] }) }).select('targets')) {
+    for (const [n, t] of targetsOf(x)) {
+      const account = byId.get(String(t.accountId));
+      if (isOpen(t) || t.removedAt || account?.currency !== main || (t.endsOn && t.endsOn < todayIn(account.timezone, now))) continue;
+      if (x._id.equals(d._id) && networks.includes(n)) continue;
+      taken += t.dailyBudget;
+      ads.add(String(x._id));
+    }
+  }
+  if (taken + asked <= limit) return null;
+  const f = (n: number) => formatMoney(n, main), already = ads.delete(String(d._id)), n = ads.size;
+  const who = [n ? `${n} other ${n === 1 ? 'ad' : 'ads'}` : '', already ? 'what this ad already has' : ''].filter(Boolean).join(' and ');
+  return `This ad's ${f(asked)} a day is above your limit of ${f(limit)} a day for ads created in Puppy${taken ? `, because ${who} ${n + Number(already) === 1 ? 'takes' : 'take'} ${f(taken)} of it` : ''}. Lower the budget, or change the limit in Performance settings.`;
 }
 
 /** The ceiling covers a calendar month, so this ad is measured month by month, with this month's spend so far added. */
-async function overCeiling(d: AdDraftDoc, account: AccountDoc, start: string, now: Date): Promise<string | null> {
+async function overCeiling(d: AdDraftDoc, networks: LiveNetwork[], start: string, timezone: string, now: Date): Promise<string | null> {
   const { monthlyBudget: ceiling } = settingsOf(await Tenant.findById(d.tenantId));
   const accounts = await Account.find({ tenantId: d.tenantId }).select('currency');
   const main = mainCurrency(accounts);
-  if (!ceiling || account.currency !== main) return null;
-  const f = (n: number) => formatMoney(n, account.currency);
+  if (!ceiling || !main) return null;
+  const daily = dailyOf(d, networks, (id) => accounts.some((a) => a._id.equals(id as Id) && a.currency === main));
+  if (!daily) return null;
+  const f = (n: number) => formatMoney(n, main);
   let from = start;
   for (let i = 0; i < 3 && (!d.endDate || from <= d.endDate); i++) {
     const month = from.slice(0, 7);
     const last = addDays(`${addDays(`${month}-28`, 4).slice(0, 7)}-01`, -1);
     const until = d.endDate && d.endDate < last ? d.endDate : last;
     const days = Math.round((Date.parse(until) - Date.parse(from)) / 864e5) + 1;
-    const [row] = month === todayIn(account.timezone, now).slice(0, 7) ? await Metric.aggregate<{ s: number }>([
+    const [row] = month === todayIn(timezone, now).slice(0, 7) ? await Metric.aggregate<{ s: number }>([
       { $match: { tenantId: d.tenantId, accountId: { $in: accounts.filter((a) => a.currency === main).map((a) => a._id) }, date: { $gte: `${month}-01` } } },
       { $group: { _id: null, s: { $sum: '$spendMicros' } } },
     ]) : [];
-    const spent = money(row?.s ?? 0), cost = d.dailyBudget * days;
+    const spent = money(row?.s ?? 0), cost = daily * days;
     if (spent + cost > ceiling) {
       return `This ad could spend ${f(cost)} in ${days} ${days === 1 ? 'day' : 'days'} of ${month}${spent ? `, on top of ${f(spent)} already spent` : ''}. That is above your monthly ceiling of ${f(ceiling)}. Lower the budget, or change the ceiling in Performance settings.`;
     }
@@ -159,203 +199,144 @@ async function overCeiling(d: AdDraftDoc, account: AccountDoc, start: string, no
   return null;
 }
 
-type Made = 'imageHash' | 'videoId' | 'campaignId' | 'adsetId' | 'creativeId' | 'adId';
-const EVERYTHING: Made[] = ['imageHash', 'videoId', 'campaignId', 'adsetId', 'creativeId', 'adId'];
-/** What a failed try already made at Meta that no longer fits after an edit, and so must be made again. */
-const REMAKE: [field: RegExp, made: Made[]][] = [
-  [/^accountId$/, EVERYTHING],
-  [/^objective$/, ['campaignId', 'adsetId', 'creativeId', 'adId']],
-  [/^pageId$/, ['adsetId', 'creativeId', 'adId']],
-  [/^(dailyBudget|startDate|endDate|targeting\..+)$/, ['adsetId', 'adId']],
-  [/^(leadFormId|link|creative\..+)$/, ['creativeId', 'adId']],
-  [/^media$/, ['imageHash', 'videoId', 'creativeId', 'adId']],
-];
-/** The Mongo `$unset` for the changed fields. */
-export const outdated = (changed: string[]): Record<string, ''> => Object.fromEntries(
-  REMAKE.filter(([field]) => changed.some((c) => field.test(c))).flatMap(([, made]) => made.map((m) => [`metaIds.${m}`, ''])));
-
-/** An ad can be edited until it is approved, and again after a failed try. */
-export const canEdit = (d: AdDraftDoc) => d.status === 'draft' || d.status === 'failed';
-
-/** Sends the picture or video to the media library once, and remembers it only if the draft still uses that file and account. */
-async function uploadOnce(d: AdDraftDoc, token: string, act: string): Promise<{ imageHash?: string; videoId?: string }> {
-  const video = d.creative!.format === 'video';
-  const field = video ? 'videoId' : 'imageHash';
-  const saved = d.metaIds?.[field];
-  if (saved) return { [field]: saved };
-  const file = d.creative!.mediaFile;
-  if (!file) throw new DraftError(video ? 'Add a video.' : 'Add a picture.');
-  let data: Blob;
-  try { data = await openAsBlob(mediaPath(d, file)); } catch { throw new DraftError('The saved picture or video is missing. Upload it again.'); }
-  const id = await (video ? metaPublisher.uploadVideo : metaPublisher.uploadImage)(token, act, { name: file, data });
-  // Without touching updatedAt, which approval uses to notice an edit.
-  await AdDraft.updateOne({ _id: d._id, accountId: d.accountId, 'creative.mediaFile': file }, { [`metaIds.${field}`]: id }, { timestamps: false });
-  return { [field]: id };
-}
+/** Saves an uploaded file's id without touching updatedAt, which approval uses to notice an edit. */
+const mediaKeeper = (d: AdDraftDoc, network: LiveNetwork, t: Target): Job['keepMedia'] => async (id, value) => {
+  await AdDraft.updateOne({ _id: d._id, [`targets.${network}.accountId`]: t.accountId, 'creative.mediaFile': d.creative!.mediaFile }, { [`targets.${network}.ids.${id}`]: value }, { timestamps: false });
+};
 
 /** Runs in the background after an upload. Creates no ad. Never throws: a problem is saved on the draft. */
 export async function prepareMedia(draftId: Id): Promise<void> {
   const d = await AdDraft.findById(draftId);
-  if (!d || d.status !== 'draft' || !d.creative?.mediaFile) return;
-  try {
-    const { token, act } = await forAccount(d);
-    await uploadOnce(d, token, act);
-  } catch (e) {
-    await AdDraft.updateOne({ _id: d._id, status: 'draft', 'creative.mediaFile': d.creative.mediaFile }, { error: await explain(e, d) }, { timestamps: false });
-  }
-}
-
-function creativeOf(d: AdDraftDoc, media: NewCreative['media']): NewCreative {
-  const c = d.creative!;
-  return {
-    name: d.name, pageId: d.pageId, message: c.primaryText, headline: c.headline, description: c.description, cta: c.cta as IdeaCta, media,
-    target: d.objective === 'leads' ? { kind: 'form', leadFormId: d.leadFormId } : { kind: 'link', url: d.link },
-  };
-}
-
-/** Null while Meta is still preparing a video. */
-async function readyMedia(token: string, up: { imageHash?: string; videoId?: string }): Promise<NewCreative['media'] | null> {
-  if (up.imageHash) return { kind: 'image', imageHash: up.imageHash };
-  const { state, thumbnailUrl } = await metaPublisher.videoState(token, up.videoId!);
-  if (state === 'failed') throw new DraftError('Meta could not use this video. Upload another file.');
-  return state === 'ready' && thumbnailUrl ? { kind: 'video', videoId: up.videoId!, thumbnailUrl } : null;
-}
-
-/** Meta's own preview. 'waiting' means the picture or video is not at Meta yet; 'preparing' means Meta is working on it. */
-export async function previewOf(d: AdDraftDoc): Promise<{ url: string; width: number; height: number } | 'waiting' | 'preparing' | null> {
-  if (d.metaIds?.creativeId) return metaPublisher.preview((await forAccount(d)).token, d.metaIds.creativeId);
-  const problems = creativeProblems(d);
-  if (problems.length) throw new DraftError(problems[0]);
-  const { token, act } = await forAccount(d);
-  const up = d.creative!.format === 'video' ? { videoId: d.metaIds?.videoId ?? undefined } : { imageHash: d.metaIds?.imageHash ?? undefined };
-  if (!up.videoId && !up.imageHash) {
-    if (d.error) throw new DraftError(d.error);
-    return 'waiting';
-  }
-  const media = await readyMedia(token, up);
-  return media ? metaPublisher.previewDraft(token, act, creativeOf(d, media)) : 'preparing';
-}
-
-/** Runs in the background after approval. Never throws: the outcome is saved on the draft for the page to show. */
-export async function publishDraft(draftId: Id, wait = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); })): Promise<void> {
-  // Claimed in one step, so a job that runs twice (for example after a restart) publishes once.
-  const d = (await AdDraft.findOneAndUpdate({ _id: draftId, status: 'approved' }, { status: 'publishing', error: null }, { returnDocument: 'after' })) as AdDraftDoc | null;
-  if (!d) return;
-  const ids: Record<string, string | null | undefined> = { ...(d.toObject().metaIds ?? {}) };
-  const once = async (field: 'campaignId' | 'adsetId' | 'creativeId' | 'adId', make: () => Promise<string>): Promise<string> => {
-    if (ids[field]) return ids[field]!;
-    const id = await make();
-    await AdDraft.updateOne({ _id: d._id }, { [`metaIds.${field}`]: id });
-    return (ids[field] = id);
-  };
-  try {
-    const { token, account, act } = await forAccount(d);
-    const up = await uploadOnce(d, token, act);
-    let media = ids.creativeId ? null : await readyMedia(token, up);
-    // The video is waited for first, so nothing is created around one Meta cannot use.
-    for (let i = 0; !media && !ids.creativeId; i++) {
-      if (i >= VIDEO_WAIT.tries) throw new DraftError('Meta is still preparing the video. Try again in a few minutes.');
-      await wait(VIDEO_WAIT.every);
-      media = await readyMedia(token, up);
+  if (!d?.creative?.mediaFile) return;
+  await Promise.all(targetsOf(d).filter(([, t]) => t.status === 'draft').map(async ([network, t]) => {
+    try {
+      await platform(network).prepareMedia({ d, t, login: await loginFor(d, network), keepMedia: mediaKeeper(d, network, t) });
+    } catch (e) {
+      await AdDraft.updateOne({ _id: d._id, [`targets.${network}.status`]: 'draft', 'creative.mediaFile': d.creative!.mediaFile }, { [`targets.${network}.error`]: await explain(e, d, network) }, { timestamps: false });
     }
-    const goal = d.objective;
-    const campaignId = await once('campaignId', () => metaPublisher.createCampaign(token, act, { name: d.name, goal, specialAdCategories: [] }));
-    const adSetId = await once('adsetId', () => {
-      const t = d.targeting!, start = dayStart(d.startDate, account.timezone);
-      return metaPublisher.createAdSet(token, act, {
-        name: d.name, campaignId, goal, pageId: d.pageId, dailyBudgetMicros: Math.round(d.dailyBudget * 1e6),
-        cities: t.cities.map((c) => ({ key: c.key!, radiusKm: c.radius ?? null })), ageMin: t.ageMin, ageMax: t.ageMax,
-        gender: t.genders, locales: t.languages.map((l) => l.key!), advantageAudience: t.advantageAudience,
-        startAt: start.getTime() > Date.now() ? start : null, endAt: d.endDate ? dayStart(addDays(d.endDate, 1), account.timezone) : null,
-      });
+  }));
+}
+
+/** The platform's own preview. */
+export async function previewOf(d: AdDraftDoc, network: LiveNetwork): Promise<Frame | 'waiting' | 'preparing' | null> {
+  const t = d.targets?.[network];
+  if (!t) throw new DraftError('Choose this platform for the ad first.');
+  const p = platform(network);
+  if (isOpen(t)) {
+    const problem = [...p.check(d, t), ...creativeProblems(d)][0];
+    if (problem) throw new DraftError(problem);
+  }
+  const preview = await p.preview(d, t, await loginFor(d, network));
+  if (preview === 'waiting' && t.error) throw new DraftError(t.error);
+  return preview;
+}
+
+/** Runs in the background after approval, once for each platform. Never throws: the outcome is saved on the draft for the page to show. */
+export async function publishDraft(draftId: Id, network: LiveNetwork, wait: Wait = (ms) => new Promise<void>((r) => { setTimeout(r, ms); })): Promise<void> {
+  const at = `targets.${network}`;
+  // Claimed in one step, so a job that runs twice (for example after a restart) publishes once.
+  const d = (await AdDraft.findOneAndUpdate({ _id: draftId, [`${at}.status`]: 'approved' }, { [`${at}.status`]: 'publishing', [`${at}.error`]: null }, { returnDocument: 'after' })) as AdDraftDoc | null;
+  const t = d?.targets?.[network];
+  if (!d || !t) return;
+  const ids: Record<string, string> = { ...t.ids };
+  const name = PLATFORMS[network]?.name ?? network;
+  try {
+    const p = platform(network);
+    await p.publish({
+      d, t, wait, login: await loginFor(d, network), keepMedia: mediaKeeper(d, network, t),
+      once: async (id, make) => {
+        if (ids[id]) return ids[id];
+        const made = await make();
+        await AdDraft.updateOne({ _id: d._id }, { [`${at}.ids.${id}`]: made });
+        return (ids[id] = made);
+      },
     });
-    const creativeId = await once('creativeId', () => metaPublisher.createCreative(token, act, creativeOf(d, media!)));
-    await once('adId', () => metaPublisher.createAd(token, act, { name: d.name, adSetId, creativeId }));
-    await AdDraft.updateOne({ _id: d._id }, { status: 'published', publishedAt: new Date() });
-    await logActivity(d.tenantId, d.approvedBy ?? 'Puppy', `Approved and published the ad "${d.name}" (paused)`);
+    await AdDraft.updateOne({ _id: d._id }, { [`${at}.status`]: 'published', [`${at}.publishedAt`]: new Date() });
+    await logActivity(d.tenantId, d.approvedBy ?? 'Puppy', `Approved and published the ad "${d.name}" on ${name} (paused)`);
   } catch (e) {
-    let error = await explain(e, d);
-    // After a timeout nobody knows whether Meta made it. A leftover is paused and spends nothing.
-    if (e instanceof ProviderError && e.kind === 'temporary') error += ' Before you try again, check Ads Manager for a paused copy.';
-    await AdDraft.updateOne({ _id: d._id }, { status: 'failed', error });
-    await logActivity(d.tenantId, 'Puppy', `Could not publish the ad "${d.name}"`);
+    let error = await explain(e, d, network);
+    // After a timeout nobody knows whether the platform made it. A leftover is paused and spends nothing.
+    if (e instanceof ProviderError && e.kind === 'temporary') error += ` Before you try again, check ${PLATFORMS[network]?.manager} for a paused copy.`;
+    await AdDraft.updateOne({ _id: d._id }, { [`${at}.status`]: 'failed', [`${at}.error`]: error });
+    await logActivity(d.tenantId, 'Puppy', `Could not publish the ad "${d.name}" on ${name}`);
   }
 }
 
-async function explain(e: unknown, d: AdDraftDoc): Promise<string> {
-  if (e instanceof ProviderError && e.kind === 'reconnect') await markLost(d);
+async function explain(e: unknown, d: AdDraftDoc, network: LiveNetwork): Promise<string> {
+  if (e instanceof ProviderError && e.kind === 'reconnect') await markLost(d, network);
   if (e instanceof ProviderError || e instanceof DraftError) return e.message;
-  console.error(`[publish] ${d._id}: ${(e as Error)?.stack ?? e}`);
-  return 'Something went wrong while talking to Meta. Try again.';
+  console.error(`[publish] ${d._id} ${network}: ${(e as Error)?.stack ?? e}`);
+  return `Something went wrong while talking to ${PLATFORMS[network]?.name ?? 'the platform'}. Try again.`;
 }
 
-async function markLost(d: Pick<AdDraftDoc, 'tenantId' | 'accountId'>): Promise<void> {
-  const account = await Account.findOne({ _id: d.accountId, tenantId: d.tenantId });
+async function markLost(d: AdDraftDoc, network: LiveNetwork): Promise<void> {
+  const account = await Account.findOne({ _id: d.targets?.[network]?.accountId, tenantId: d.tenantId });
   if (account) await Connection.updateOne({ _id: account.connectionId, tenantId: d.tenantId }, { status: 'needs_reconnect' });
 }
 
 /** A job that died with the server would otherwise look busy for ever. */
-export const failStale = (tenantId: Id) => AdDraft.updateMany(
-  { tenantId, status: { $in: ['approved', 'publishing'] }, updatedAt: { $lt: new Date(Date.now() - STALE) } },
-  { status: 'failed', error: 'Publishing stopped before it finished. Check Ads Manager for a paused copy, then try again.' });
+export const failStale = (tenantId: Id) => Promise.all(LIVE_NETWORKS.map((n) => AdDraft.updateMany(
+  { tenantId, [`targets.${n}.status`]: { $in: ['approved', 'publishing'] }, updatedAt: { $lt: new Date(Date.now() - STALE) } },
+  { [`targets.${n}.status`]: 'failed', [`targets.${n}.error`]: `Publishing stopped before it finished. Check ${PLATFORMS[n]?.manager} for a paused copy, then try again.` },
+  // Untouched, so a second platform of the same ad is still seen as old.
+  { timestamps: false })));
 
-const REVIEW: Record<string, 'in_review' | 'active' | 'rejected'> = {
-  PENDING_REVIEW: 'in_review', IN_PROCESS: 'in_review', DISAPPROVED: 'rejected', ACTIVE: 'active',
-};
-
-/** Runs every hour. An ad that passed review but is still paused shows as published. */
+/** Runs every hour for the newest ads. */
 export async function checkReviews(tenantId: Id): Promise<void> {
-  const drafts = await AdDraft.find({ tenantId, status: { $in: ['published', 'in_review', 'active', 'rejected'] }, removedAt: null, 'metaIds.adId': { $ne: null } }).sort({ publishedAt: -1 }).limit(100);
-  const logins = new Map<string, string | null>();
-  for (const d of drafts) {
-    const key = String(d.accountId);
+  const drafts = await AdDraft.find({ tenantId, ...some({ $in: ['published', 'in_review', 'active', 'rejected'] }) }).sort({ approvedAt: -1 }).limit(100);
+  const logins = new Map<string, Login | null>();
+  for (const d of drafts) for (const [network, t] of targetsOf(d)) {
+    const p = PLATFORMS[network], adId = t.ids?.adId, at = `targets.${network}`;
+    if (!p || !adId || t.removedAt || isOpen(t) || isBusy(t)) continue;
+    const key = String(t.accountId);
     try {
-      if (!logins.has(key)) logins.set(key, await forAccount(d).then((l) => l.token, () => null));
-      const token = logins.get(key);
-      if (!token) continue;
-      const { status: said, reasons } = await metaPublisher.reviewStatus(token, d.metaIds!.adId!);
-      if (/DELETED|ARCHIVED/.test(said)) {
-        await AdDraft.updateOne({ _id: d._id }, { removedAt: new Date() });
-        await logActivity(tenantId, 'Puppy', `The ad "${d.name}" was deleted or archived at Meta`);
+      if (!logins.has(key)) logins.set(key, await loginFor(d, network).catch(() => null));
+      const login = logins.get(key);
+      if (!login) continue;
+      const said = await p.review(login, adId);
+      if (said === 'removed') {
+        await AdDraft.updateOne({ _id: d._id }, { [`${at}.removedAt`]: new Date() });
+        await logActivity(tenantId, 'Puppy', `The ad "${d.name}" was deleted or archived at ${p.name}`);
         continue;
       }
-      const status = REVIEW[said] ?? 'published';
-      const reviewNote = reasons.join(' ').slice(0, 1000) || null;
-      if (status === d.status && reviewNote === (d.reviewNote ?? null)) continue;
-      await AdDraft.updateOne({ _id: d._id }, { status, reviewNote });
-      if (status !== d.status && (status === 'rejected' || status === 'active')) {
-        await logActivity(tenantId, 'Puppy', status === 'rejected' ? `Meta rejected the ad "${d.name}"` : `The ad "${d.name}" is running`);
+      if (said.status === t.status && said.note === (t.reviewNote ?? null)) continue;
+      await AdDraft.updateOne({ _id: d._id }, { [`${at}.status`]: said.status, [`${at}.reviewNote`]: said.note });
+      if (said.status !== t.status && (said.status === 'rejected' || said.status === 'active')) {
+        await logActivity(tenantId, 'Puppy', said.status === 'rejected' ? `${p.name} rejected the ad "${d.name}"` : `The ad "${d.name}" is running on ${p.name}`);
       }
     } catch (e) {
       // One unreadable ad does not hide the others. A lost or busy login is left until the next hour.
-      if (e instanceof ProviderError && e.kind === 'reconnect') await markLost(d);
+      if (e instanceof ProviderError && e.kind === 'reconnect') await markLost(d, network);
       if (!(e instanceof ProviderError) || e.kind === 'reconnect' || e.kind === 'temporary') logins.set(key, null);
-      console.warn(`[publish] review of ${d._id}: ${(e as Error).message}`);
+      console.warn(`[publish] review of ${d._id} ${network}: ${(e as Error).message}`);
     }
   }
 }
 
 export async function removeDraft(d: AdDraftDoc): Promise<boolean> {
-  const gone = await AdDraft.deleteOne({ _id: d._id, status: 'draft' });
+  if (targetsOf(d).some(([, t]) => t.status !== 'draft')) return false;
+  const gone = await AdDraft.deleteOne(asRead(d));
   if (gone.deletedCount && d.creative?.mediaFile) await rm(mediaPath(d, d.creative.mediaFile), { force: true });
   return !!gone.deletedCount;
 }
 
 export function toDraftDto(d: AdDraftDoc): AdDraftDto {
-  const t = d.targeting!, c = d.creative!;
+  const a = d.targeting!, c = d.creative!;
   return {
-    id: String(d._id), name: d.name, status: d.status, accountId: d.accountId ? String(d.accountId) : null,
-    ideaSetId: d.ideaSetId ? String(d.ideaSetId) : null, ideaIndex: d.ideaIndex ?? null,
-    pageId: d.pageId, pageName: d.pageName, objective: d.objective, leadFormId: d.leadFormId, link: d.link,
-    dailyBudget: d.dailyBudget, startDate: d.startDate, endDate: d.endDate ?? null,
+    id: String(d._id), name: d.name, ideaSetId: d.ideaSetId ? String(d.ideaSetId) : null, ideaIndex: d.ideaIndex ?? null,
+    objective: d.objective, link: d.link, startDate: d.startDate, endDate: d.endDate ?? null,
+    targets: targetsOf(d).map(([network, t]) => ({
+      network, status: t.status, accountId: t.accountId ? String(t.accountId) : null, dailyBudget: t.dailyBudget,
+      pageId: t.pageId, pageName: t.pageName, leadFormId: t.leadFormId,
+      started: !!t.ids?.campaignId, adId: t.ids?.adId ?? null, removed: !!t.removedAt, error: t.error ?? null, reviewNote: t.reviewNote ?? null,
+      publishedAt: t.publishedAt?.toISOString() ?? null,
+    })),
     targeting: {
-      cities: t.cities.map((x) => ({ key: x.key ?? '', name: x.name ?? '', radius: x.radius ?? null })),
-      ageMin: t.ageMin, ageMax: t.ageMax, genders: t.genders, languages: t.languages.map((l) => ({ key: l.key ?? 0, name: l.name ?? '' })), advantageAudience: t.advantageAudience,
+      cities: a.cities.map((x) => ({ key: x.key ?? '', name: x.name ?? '', radius: x.radius ?? null })),
+      ageMin: a.ageMin, ageMax: a.ageMax, genders: a.genders, languages: a.languages.map((l) => ({ key: l.key ?? 0, name: l.name ?? '' })), advantageAudience: a.advantageAudience,
     },
     creative: { format: c.format, primaryText: c.primaryText, headline: c.headline, description: c.description, cta: c.cta as IdeaCta, hasMedia: !!c.mediaFile },
-    adId: d.metaIds?.adId ?? null, removed: !!d.removedAt, error: d.error ?? null, reviewNote: d.reviewNote ?? null,
-    createdBy: d.createdBy, createdAt: d.createdAt.toISOString(), approvedBy: d.approvedBy ?? null,
-    approvedAt: d.approvedAt?.toISOString() ?? null, publishedAt: d.publishedAt?.toISOString() ?? null,
+    createdBy: d.createdBy, createdAt: d.createdAt.toISOString(), approvedBy: d.approvedBy ?? null, approvedAt: d.approvedAt?.toISOString() ?? null,
   };
 }
 

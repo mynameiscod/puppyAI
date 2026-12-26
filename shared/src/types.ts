@@ -5,7 +5,9 @@ export interface SessionUser { id: string; name: string; email: string; role: Ro
   /** False until the email service is set up, so nobody is told to look for an email that was never sent. */
   canEmail: boolean;
   /** Runs this Puppy installation. Not the same as owning a workspace. */
-  platformAdmin: boolean }
+  platformAdmin: boolean;
+  /** An owner who may create ads: any owner once it is open to customers, and only Puppy admins until then. */
+  canCreateAds: boolean }
 
 export type SetupGroup = 'meta' | 'google' | 'email' | 'research' | 'ai' | 'speech';
 export interface SetupDto {
@@ -13,6 +15,8 @@ export interface SetupDto {
   groups: Record<SetupGroup, { ready: boolean; saved: Record<string, string | true> }>;
   redirect: Record<'meta' | 'google', string>;
   appUrl: string;
+  /** Can every company owner create ads, and not only Puppy admins? */
+  adCreationOpen: boolean;
 }
 
 export interface NetworkDto extends Network {
@@ -184,23 +188,34 @@ export interface PublishCityDto { key: string; name: string; region: string; cou
 /** `key` is Meta's own number for the language. */
 export interface PublishLanguageDto { key: number; name: string }
 export type DraftStatus = 'draft' | 'approved' | 'publishing' | 'published' | 'in_review' | 'active' | 'rejected' | 'failed';
-export interface AdDraftDto {
-  id: string; name: string; status: DraftStatus; accountId: string | null; ideaSetId: string | null; ideaIndex: number | null;
-  pageId: string; pageName: string; objective: AdGoal; leadFormId: string; link: string;
+/** Platforms Puppy can create ads on today. The others are shown as coming soon. */
+export const PUBLISH_NETWORKS: readonly LiveNetwork[] = ['meta'];
+/** One platform's part of an ad: its account and budget, and what happened there. */
+export interface DraftTargetDto {
+  network: LiveNetwork; status: DraftStatus; accountId: string | null;
   /** Whole units of the ad account's currency. */
-  dailyBudget: number; startDate: string; endDate: string | null;
+  dailyBudget: number;
+  /** Meta only. */
+  pageId: string; pageName: string; leadFormId: string;
+  /** Something for this ad already exists there, so the platform cannot be taken off the ad. */
+  started: boolean;
+  /** The platform's id of the ad, once it exists. */
+  adId: string | null;
+  /** The ad was deleted or archived there. */
+  removed: boolean;
+  error: string | null; reviewNote: string | null; publishedAt: string | null;
+}
+/** An ad filled in once, for one or more platforms. */
+export interface AdDraftDto {
+  id: string; name: string; targets: DraftTargetDto[]; ideaSetId: string | null; ideaIndex: number | null;
+  objective: AdGoal; link: string; startDate: string; endDate: string | null;
   targeting: {
     /** In kilometres. Null means the city itself. */
     cities: { key: string; name: string; radius: number | null }[];
     ageMin: number; ageMax: number; genders: 'all' | 'men' | 'women'; languages: PublishLanguageDto[]; advantageAudience: boolean;
   };
   creative: { format: 'image' | 'video'; primaryText: string; headline: string; description: string; cta: IdeaCta; hasMedia: boolean };
-  /** Meta's id of the ad, once it exists. */
-  adId: string | null;
-  /** The ad was deleted or archived at Meta. */
-  removed: boolean;
-  error: string | null; reviewNote: string | null;
-  createdBy: string; createdAt: string; approvedBy: string | null; approvedAt: string | null; publishedAt: string | null;
+  createdBy: string; createdAt: string; approvedBy: string | null; approvedAt: string | null;
 }
 export interface IdeaBrief { product: string; offer: string; city: string; language: IdeaLanguage; notes: string }
 export interface IdeaSetDto {
