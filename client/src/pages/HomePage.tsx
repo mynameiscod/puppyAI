@@ -187,7 +187,7 @@ export function HomePage() {
             <li><b>What it reads:</b> the email of the Google login you connect, your Google Ads account names, your campaigns and ads, and their daily spend, views, clicks and results.</li>
             <li><b>What it never does:</b> create, change or pause anything in Google Ads. Google has one permission for both viewing and managing ads, so its sign-in screen mentions managing. Puppy only reads.</li>
             <li><b>Not for sale:</b> Puppy does not sell your data or use it to advertise to you.</li>
-            <li><b>You stay in control:</b> disconnect Google at any time, and Puppy deletes its access key and the Google Ads numbers it saved.</li>
+            <li><b>You stay in control:</b> disconnect Google at any time, and Puppy deletes its access key, your Google Ads accounts and their daily numbers.</li>
           </ul>
           <p>Read the <Link to="/privacy">privacy policy</Link> for the full details.</p>
         </section>
