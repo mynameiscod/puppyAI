@@ -62,6 +62,7 @@ Puppy is live at https://$DOMAIN
 Give these addresses to Meta and Google:
   Meta redirect     https://$DOMAIN/api/oauth/meta/callback
   Google redirect   https://$DOMAIN/api/oauth/google/callback
+  Home page         https://$DOMAIN
   Privacy policy    https://$DOMAIN/privacy
   Terms             https://$DOMAIN/terms
   Data deletion     https://$DOMAIN/privacy#delete

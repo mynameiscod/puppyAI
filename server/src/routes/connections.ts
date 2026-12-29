@@ -45,7 +45,7 @@ oauth.get('/:network/callback', async (req, res) => {
   // Consumed before anything else: a state works once, and only for the person who started it.
   const saved = typeof state === 'string' ? ((await OAuthState.findOneAndDelete({ _id: state })) as unknown as OAuthStateDoc | null) : null;
   const session = req.session;
-  if (!session) return back('/');
+  if (!session) return back('/signin');
   if (!isLiveNetwork(network) || !saved || saved.network !== network || saved.expiresAt < new Date()
     || !saved.userId.equals(session.userId) || !saved.tenantId.equals(session.tenantId) || session.role !== 'owner') {
     return back('/networks?problem=expired');

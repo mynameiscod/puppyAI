@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const http = axios.create({ baseURL: '/api', headers: { 'X-Puppy': '1' } });
 http.interceptors.response.use(undefined, (e: AxiosError) => {
-  if (e.response?.status === 401 && !e.config?.url?.startsWith('/auth')) window.location.assign('/');
+  if (e.response?.status === 401 && !e.config?.url?.startsWith('/auth')) window.location.assign('/signin');
   return Promise.reject(e);
 });
 
