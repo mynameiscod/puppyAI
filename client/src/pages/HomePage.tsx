@@ -124,7 +124,7 @@ export function HomePage() {
         <section className="home-hero">
           <div>
             <h1>All your ads, from idea to results, in one place.</h1>
-            <p>Connect your ad accounts to Puppy. See which competitor ads last, get new ad ideas{AD_CREATION_OPEN && ', create your ads'}, and check what every rupee brings back.</p>
+            <p>Connect every ad account to a single app. See which competitor ads last, get new ad ideas{AD_CREATION_OPEN && ', create your ads'}, and check what every rupee brings back.</p>
             <Link className="btn btn-primary btn-lg" to="/signup">Create account<ArrowRight size={18} aria-hidden /></Link>
           </div>
           <DashboardPreview />
@@ -158,10 +158,13 @@ export function HomePage() {
 
         <section className="home-create" id="create" aria-labelledby="create-title">
           <div>
-            <Soon />
-            <h2 id="create-title">Create the ad and publish it with one click</h2>
-            <p>Add your text, picture or video, budget and audience, and see how the ad will look. Click once to approve, and Puppy builds the whole ad in your Facebook and Instagram ad account.</p>
-            <p>It starts paused, so nothing is spent until you turn it on.</p>
+            <h2 id="create-title">Create, manage and pause your ads from one app</h2>
+            <p>Add your text, picture or video, budget and audience, and see how the ad will look. Click once to approve, and Puppy builds the whole ad in your ad account. It starts paused, so nothing is spent until you turn it on.</p>
+            <ul className="home-stages">
+              <li><b>Create and publish on Facebook and Instagram</b><Soon /></li>
+              <li><b>Pause and manage running ads</b><span className="home-planned">Planned</span></li>
+              <li><b>The same for Google and ChatGPT Ads</b><span className="home-planned">Planned</span></li>
+            </ul>
           </div>
           <Publish />
         </section>
@@ -178,18 +181,22 @@ export function HomePage() {
           </div>
         </section>
 
-        <section className="home-data" aria-labelledby="google-data">
+        <section className="home-data" aria-labelledby="your-data">
           <div>
-            <h2 id="google-data">How Puppy uses your Google data</h2>
-            <p>Connecting Google Ads is your choice. When you do, Puppy uses your Google data only to show you how your ads are doing.</p>
+            <h2 id="your-data">Your ad accounts stay yours</h2>
+            <p>You choose which accounts to connect. Puppy uses their data to show you how your ads are doing and what to do next.</p>
+            <p>Read the <Link to="/privacy">privacy policy</Link> for the full details.</p>
           </div>
+          <dl>
+            <div><dt><Logo id="meta" name="Meta" size={28} />Meta</dt><dd>Puppy reads your ad accounts, campaigns, ads and daily results. Creating ads needs a separate permission, which you give only if you want it.</dd></div>
+            <div><dt><Logo id="google" name="Google" size={28} />Google</dt><dd>Puppy reads the email of the login you connect, your Google Ads account names, campaigns, ads and daily results. Google has one permission for viewing and managing ads. Today Puppy uses it only to read, and changes nothing in Google Ads.</dd></div>
+            <div><dt><Logo id="openai" name="ChatGPT" size={28} />ChatGPT</dt><dd>You connect with an API key from your ads account. Puppy reads your campaigns, ads and daily results.</dd></div>
+          </dl>
           <ul>
-            <li><b>What it reads:</b> the email of the Google login you connect, your Google Ads account names, your campaigns and ads, and their daily spend, views, clicks and results.</li>
-            <li><b>What it never does:</b> create, change or pause anything in Google Ads. Google has one permission for both viewing and managing ads, so its sign-in screen mentions managing. Puppy only reads.</li>
-            <li><b>Not for sale:</b> Puppy does not sell your data or use it to advertise to you.</li>
-            <li><b>You stay in control:</b> disconnect Google at any time, and Puppy deletes its access key, your Google Ads accounts and their daily numbers.</li>
+            <li><b>Nothing goes live without you.</b> Puppy creates an ad only after you approve it.</li>
+            <li><b>Never sold.</b> Puppy does not sell your data or use it to advertise to you.</li>
+            <li><b>Leave at any time.</b> Disconnect a login, and Puppy deletes its access key, ad accounts and daily numbers.</li>
           </ul>
-          <p>Read the <Link to="/privacy">privacy policy</Link> for the full details.</p>
         </section>
 
         <section className="home-end">
