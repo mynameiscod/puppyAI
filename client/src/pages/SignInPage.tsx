@@ -20,7 +20,7 @@ export function SignInPage({ signup = false, onDone }: { signup?: boolean; onDon
         {signup && <p className="muted small">By creating an account, you accept the <Link to="/terms">terms</Link> and <Link to="/privacy">privacy policy</Link>.</p>}
         {alert}
         <Button type="submit" size="lg" className="w-100" disabled={busy}>{busy ? 'One moment…' : <>{signup ? 'Create account' : 'Sign in'}<ArrowRight size={18} aria-hidden /></>}</Button>
-        <p className="swap">{signup ? <>Already have an account? <Link to="/">Sign in</Link></> : <>New to Puppy? <Link to="/signup">Create an account</Link></>}</p>
+        <p className="swap">{signup ? <>Already have an account? <Link to="/signin">Sign in</Link></> : <>New to Puppy? <Link to="/signup">Create an account</Link></>}</p>
       </Form>
     </AuthLayout>
   );

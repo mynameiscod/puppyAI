@@ -14,7 +14,7 @@ export function ForgotPage() {
         <p>If <b>{sentTo}</b> has a Puppy account, a link to choose a new password is on its way. It works for one hour.</p>
         <p className="muted">Nothing after a few minutes? Look in your spam folder, and check that you used the right email.</p>
         <Button variant="outline-secondary" onClick={() => setSentTo('')}>Try another email</Button>
-        <p className="swap"><Link to="/">Back to sign in</Link></p>
+        <p className="swap"><Link to="/signin">Back to sign in</Link></p>
       </AuthLayout>
     );
   }
@@ -26,7 +26,7 @@ export function ForgotPage() {
         <Form.Group className="mb-3" controlId="email"><Form.Label>Work email</Form.Label><Form.Control name="email" type="email" required autoComplete="username" autoFocus placeholder="you@company.com" /></Form.Group>
         {alert}
         <Button type="submit" size="lg" className="w-100" disabled={busy}>{busy ? 'One moment…' : 'Send the link'}</Button>
-        <p className="swap"><Link to="/">Back to sign in</Link></p>
+        <p className="swap"><Link to="/signin">Back to sign in</Link></p>
       </Form>
     </AuthLayout>
   );
@@ -72,7 +72,7 @@ export function ConfirmPage({ onDone }: { onDone: () => Promise<void> }) {
         {state === 'ok' && <p>Thank you. You can now reset your password by email if you ever forget it.</p>}
         {state === 'failed' && <p>{problem}</p>}
       </div>
-      {state !== 'busy' && <Link className="btn btn-primary btn-lg w-100 mt-2" to="/">Continue to Puppy</Link>}
+      {state !== 'busy' && <Link className="btn btn-primary btn-lg w-100 mt-2" to="/signin">Continue to Puppy</Link>}
     </AuthLayout>
   );
 }

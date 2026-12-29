@@ -9,6 +9,7 @@ import { CompetitorsPage } from './pages/CompetitorsPage';
 import { CreateAdPage } from './pages/CreateAdPage';
 import { CreateAdsPage } from './pages/CreateAdsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { HomePage } from './pages/HomePage';
 import { IdeasPage } from './pages/IdeasPage';
 import { PrivacyPage, TermsPage } from './pages/LegalPages';
 import { NetworksPage } from './pages/NetworksPage';
@@ -37,6 +38,7 @@ export function App() {
   if (!data.user) {
     return (
       <Routes>
+        <Route path="/" element={<HomePage />} />
         <Route path="/signup" element={<SignInPage key="up" signup onDone={reload} />} />
         <Route path="/forgot" element={<ForgotPage />} />
         <Route path="*" element={<SignInPage key="in" onDone={reload} />} />
