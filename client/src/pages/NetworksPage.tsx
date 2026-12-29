@@ -90,7 +90,7 @@ export function NetworksPage({ owner, admin, canCreate }: { owner: boolean; admi
   return (
     <div className="page">
       <header className="page-head">
-        <div><h1>Ad networks</h1><p className="muted">Connect the accounts you already advertise with. Puppy only reads, unless you turn on ad creation for a Meta login.</p></div>
+        <div><h1>Ad networks</h1><p className="muted">Connect the accounts you already advertise with. Puppy only reads, unless you turn on ad creation for a Meta login. That also lets you pause and restart its ads here.</p></div>
       </header>
       {problem && <div className="alert alert-warning alert-dismissible" role="alert">{problem}<button className="btn-close" aria-label="Dismiss" onClick={() => setParams({}, { replace: true })} /></div>}
       {error && !picked && !removing && <div className="alert alert-danger" role="alert">{error}</div>}

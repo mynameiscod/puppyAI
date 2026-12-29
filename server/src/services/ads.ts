@@ -1,5 +1,5 @@
 import { LIVE_NETWORKS, type AdKind, type AdRow, type AdsDto, type AdsetRow, type LiveNetwork } from '@puppy/shared';
-import { AdMetric, Creative, type Id } from '../models';
+import { AdMetric, Connection, Creative, Metric, type Id } from '../models';
 import { addDays, todayIn } from './dates';
 import { isRunning, money, pickAccounts, ratio, RESULT_LABEL } from './dashboard';
 
@@ -33,6 +33,15 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
     } },
   ]);
 
+  const ids = accounts.filter((a) => a.network === 'meta' && !a.isDemo).map((a) => a.connectionId);
+  const logins = new Set((await Connection.find({ tenantId, _id: { $in: ids }, canPublish: true, status: { $ne: 'needs_reconnect' } }).select('_id')).map((c) => String(c._id)));
+  const canControl = (a: { network: string; isDemo: boolean; connectionId: Id }) => a.network === 'meta' && !a.isDemo && logins.has(String(a.connectionId));
+  const campaignRows = await Metric.aggregate<{ _id: { a: Id; c: string }; name: string; status: string }>([
+    { $match: { tenantId, accountId: { $in: accounts.map((a) => a._id) }, date: { $gte: from } } },
+    { $sort: { date: 1 } },
+    { $group: { _id: { a: '$accountId', c: '$campaignId' }, name: { $last: '$campaignName' }, status: { $last: '$campaignStatus' } } },
+  ]);
+
   const creatives = await Creative.find({ tenantId, accountId: { $in: accounts.map((a) => a._id) }, creativeId: { $in: [...new Set(rows.map((r) => r.creativeId).filter(Boolean))] } });
   const look = new Map(creatives.map((c) => [`${c.accountId}:${c.creativeId}`, c]));
 
@@ -48,7 +57,7 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
       running: isRunning(r.adStatus) && (account.network === 'meta' || isRunning(r.adsetStatus)),
       kind: (c?.kind as AdKind | undefined) ?? null, image: c?.imageType ? `/api/ad-images/${c._id}` : null,
       title: c?.title ?? '', body: c?.body ?? '', cta: c?.cta ?? '',
-      canPreview: account.network === 'meta' && !account.isDemo,
+      canPreview: account.network === 'meta' && !account.isDemo, canControl: canControl(account),
       ...numbers(r),
     };
     return { r, ad };
@@ -65,7 +74,7 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
   }
   const adsets: AdsetRow[] = [...sets.values()].map(({ first: { r, ad }, sum, ads: count, images }) => ({
     key: ad.adsetKey, network: ad.network, account: ad.account, campaignKey: ad.campaignKey, campaign: ad.campaign,
-    name: ad.adset, status: r.adsetStatus, running: isRunning(r.adsetStatus), ads: count, images, ...numbers(sum),
+    name: ad.adset, status: r.adsetStatus, running: isRunning(r.adsetStatus), ads: count, images, canControl: ad.canControl, ...numbers(sum),
   })).sort((a, b) => b.spend - a.spend);
 
   const networks = LIVE_NETWORKS.filter((n) => accounts.some((a) => a.network === n)).map((network) => {
@@ -80,6 +89,8 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
     range: { days, from, to }, currency, currencies,
     choices: inCurrency.map((a) => ({ id: String(a._id), name: a.name, network: a.network })), selected: picked.map((a) => String(a._id)),
     networks, adsets, ads,
+    campaigns: campaignRows.map((c) => ({ key: `${c._id.a}:${c._id.c}`, name: c.name || 'Unnamed campaign', status: c.status, canControl: canControl(byId.get(String(c._id.a))!) })),
+    metaReadOnly: ids.some((id) => !logins.has(String(id))),
     problems: accounts.filter((a) => a.adsError).map((a) => ({ account: a.name, message: a.adsError! })),
     syncing: allAccounts.some((a) => a.syncState === 'queued' || a.syncState === 'syncing'),
   };

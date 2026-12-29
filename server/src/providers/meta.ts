@@ -34,7 +34,7 @@ export async function get(path: string, params: Record<string, string>, token: s
   return body;
 }
 
-/** Only for providers/meta-publish.ts. Never retried here: after a timeout Meta may already have created the thing. */
+/** Only for meta-publish.ts and meta-control.ts. Never retried here: after a timeout Meta may already have created the thing. */
 export async function post(path: string, form: FormData, token: string, refuse: typeof fail, timeoutMs?: number): Promise<any> {
   form.set('appsecret_proof', proofOf(token));
   const { status, body } = await request('Meta', `${graph()}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form }, timeoutMs);

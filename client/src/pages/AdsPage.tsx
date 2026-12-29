@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { Button } from 'react-bootstrap';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AccountFilter } from '../components/AccountFilter';
+import { ControlButton, ControlDialog, type ControlTarget } from '../components/AdControl';
 import { AdPreview } from '../components/AdPreview';
 import { CostChart, PROVEN } from '../components/CostChart';
 import { Logo } from '../components/Logo';
@@ -47,7 +48,7 @@ function Picture({ ad, small }: { ad: AdRow; small?: boolean }) {
   );
 }
 
-function AdCard({ ad, label, currency, badge, onPreview }: { ad: AdRow; label: string; currency: string; badge?: Badge; onPreview: (ad: AdRow) => void }) {
+function AdCard({ ad, label, currency, badge, onPreview, onControl }: { ad: AdRow; label: string; currency: string; badge?: Badge; onPreview: (ad: AdRow) => void; onControl?: (t: ControlTarget) => void }) {
   const Icon = badge?.tone === 'good' ? CircleCheck : AlertTriangle;
   return (
     <article className="ad-card">
@@ -69,6 +70,7 @@ function AdCard({ ad, label, currency, badge, onPreview }: { ad: AdRow; label: s
           <div><dt>Click rate</dt><dd>{percent(ad.ctr)}</dd></div>
         </dl>
         {ad.results > 0 && ad.results < PROVEN && <small className="muted">Fewer than {PROVEN} {label}s, too early to judge</small>}
+        {onControl && <ControlButton level="ad" item={ad} onOpen={onControl} />}
       </div>
     </article>
   );
@@ -77,7 +79,7 @@ function AdCard({ ad, label, currency, badge, onPreview }: { ad: AdRow; label: s
 const AD_COLS = (label: string): [SortKey, string][] => [['name', 'Ad'], ['spend', 'Spend'], ['impressions', 'Views'], ['clicks', 'Clicks'], ['ctr', 'Click rate'], ['results', label], ['costPerResult', 'Cost each']];
 const SORTS: [SortKey, boolean, string][] = [['results', true, 'Most results'], ['costPerResult', false, 'Lowest cost each'], ['spend', true, 'Most spend'], ['ctr', true, 'Highest click rate']];
 
-export function AdsPage() {
+export function AdsPage({ canCreate }: { canCreate: boolean }) {
   const [params, setParams] = useSearchParams();
   const [days, setDays] = useState(30);
   const [currency, setCurrency] = useState('');
@@ -91,6 +93,9 @@ export function AdsPage() {
   const [setSort, setSetSort] = useState<Sort>({ key: 'spend', down: true });
   const [all, setAll] = useState(false);
   const [previewing, setPreviewing] = useState<AdRow | null>(null);
+  const [target, setTarget] = useState<ControlTarget | null>(null);
+  const [done, setDone] = useState('');
+  const onControl = canCreate ? (t: ControlTarget) => { setDone(''); setTarget(t); } : undefined;
   const { data: d, error, loading, reload } = useApi<AdsDto>(`/ads?days=${days}${currency ? `&currency=${currency}` : ''}${accounts.length ? `&accounts=${accounts.join(',')}` : ''}`);
   usePolling(!!d?.syncing, reload);
   const campaign = params.get('campaign') ?? '';
@@ -147,6 +152,7 @@ export function AdsPage() {
   const group = net?.groupLabel ?? 'Ad sets';
   const one = group.slice(0, -1).toLowerCase();
   const campaignName = campaigns.find(([k]) => k === campaign)?.[1].name;
+  const campaignNow = d.campaigns.find((c) => c.key === campaign);
   const adsetName = mine.find((a) => a.adsetKey === adset)?.adset;
   const SHOW = layout === 'grid' ? 12 : 15;
   const exportRows = () => view === 'ads'
@@ -168,6 +174,7 @@ export function AdsPage() {
         </div>
       </header>
       {error && <div className="alert alert-danger" role="alert">{error}</div>}
+      {done && <div className="alert alert-success" role="status">{done}</div>}
       {d.problems.map((p) => <div key={p.account} className="alert alert-warning" role="status"><b>Ad details for {p.account} could not be read.</b> {p.message} Campaign numbers on the Overview are still up to date.</div>)}
 
       <div className={`stack ${stale ? 'stale' : ''}`}>
@@ -177,6 +184,7 @@ export function AdsPage() {
             <option value="">All campaigns ({campaigns.length})</option>
             {campaigns.map(([k, c]) => <option key={k} value={k}>{c.name}</option>)}
           </select>
+          {onControl && campaignNow && <ControlButton level="campaign" item={campaignNow} onOpen={onControl} />}
           {adsetName && <span className="chip">{group.slice(0, -1)}: {adsetName}<button onClick={() => pick({ adset: '' })} aria-label={`Show all ${group.toLowerCase()}`}><X size={14} /></button></span>}
           {campaign && !campaignName && <span className="chip">That campaign had no ads in this period<button onClick={() => pick({ campaign: '' })} aria-label="Show all campaigns"><X size={14} /></button></span>}
         </div>
@@ -220,14 +228,14 @@ export function AdsPage() {
             </div>
 
             {view === 'ads' ? (!ads.length ? <p className="muted mb-0">No ad matches. Clear the search or choose All.</p> : layout === 'grid' ? (
-              <div className="ad-grid">{(all ? ads : ads.slice(0, SHOW)).map((a) => <AdCard key={a.key} ad={a} label={label} currency={d.currency} badge={badges.get(a.key)} onPreview={setPreviewing} />)}</div>
+              <div className="ad-grid">{(all ? ads : ads.slice(0, SHOW)).map((a) => <AdCard key={a.key} ad={a} label={label} currency={d.currency} badge={badges.get(a.key)} onPreview={setPreviewing} onControl={onControl} />)}</div>
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table className="data camp-table">
                   <Head cols={AD_COLS(net?.resultsLabel ?? 'Results')} sort={adSort} onSort={setAdSort} />
                   <tbody>{(all ? ads : ads.slice(0, SHOW)).map((a) => (
                     <tr key={a.key}>
-                      <td><span className="cell-name">{a.canPreview ? <button className="thumb thumb-btn" onClick={() => setPreviewing(a)} aria-label={`${a.kind === 'video' ? 'Play' : 'Preview'} ${a.name}`}><Picture ad={a} small />{a.kind === 'video' && <Play size={16} aria-hidden />}</button> : <span className="thumb"><Picture ad={a} small /></span>}<span><strong>{a.name}</strong><small><i className={`dot ${a.running ? 'on' : ''}`} />{readable(a.status)}, {a.adset}</small></span></span></td>
+                      <td><span className="cell-name">{a.canPreview ? <button className="thumb thumb-btn" onClick={() => setPreviewing(a)} aria-label={`${a.kind === 'video' ? 'Play' : 'Preview'} ${a.name}`}><Picture ad={a} small />{a.kind === 'video' && <Play size={16} aria-hidden />}</button> : <span className="thumb"><Picture ad={a} small /></span>}<span><strong>{a.name}</strong><small><i className={`dot ${a.running ? 'on' : ''}`} />{readable(a.status)}, {a.adset}</small>{onControl && <ControlButton level="ad" item={a} onOpen={onControl} />}</span></span></td>
                       <td className="num">{money(a.spend, d.currency)}</td><td className="num">{count(a.impressions)}</td><td className="num">{count(a.clicks)}</td>
                       <td className="num">{percent(a.ctr)}</td><td className="num">{count(a.results)}</td><td className="num">{money(a.costPerResult, d.currency)}</td>
                     </tr>
@@ -241,7 +249,7 @@ export function AdsPage() {
                   <tbody>{(all ? setRows : setRows.slice(0, SHOW)).map((s: AdsetRow) => (
                     <tr key={s.key}>
                       <td><span className="cell-name"><span className="thumbs" aria-hidden>{s.images.length ? s.images.map((src) => <img key={src} src={src} alt="" loading="lazy" />) : <Logo id={s.network} name={networkName(s.network)} size={30} />}</span>
-                        <span><button className="name-link" onClick={() => { pick({ adset: s.key, campaign: s.campaignKey }); setView('ads'); }}>{s.name}</button><small><i className={`dot ${s.running ? 'on' : ''}`} />{readable(s.status)}, {s.campaign}</small></span></span></td>
+                        <span><button className="name-link" onClick={() => { pick({ adset: s.key, campaign: s.campaignKey }); setView('ads'); }}>{s.name}</button><small><i className={`dot ${s.running ? 'on' : ''}`} />{readable(s.status)}, {s.campaign}</small>{onControl && <ControlButton level="adset" item={s} onOpen={onControl} />}</span></span></td>
                       <td className="num"><span className="spend-bar">{money(s.spend, d.currency)}<i style={{ width: `${(s.spend / most) * 100}%`, background: `var(--net-${s.network})` }} /></span></td>
                       <td className="num">{count(s.impressions)}</td><td className="num">{count(s.clicks)}</td><td className="num">{percent(s.ctr)}</td>
                       <td className="num">{count(s.results)}</td><td className="num">{money(s.costPerResult, d.currency)}</td><td className="num">{s.ads}</td>
@@ -251,10 +259,12 @@ export function AdsPage() {
               </div>
             ))}
             {(view === 'ads' ? ads.length : setRows.length) > SHOW && <button className="text-btn mt-3" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${view === 'ads' ? ads.length : setRows.length}`}</button>}
+            {canCreate && net?.network === 'meta' && d.metaReadOnly && <p className="note">To pause and restart ads here, turn on ad creation for your Meta login on the <Link to="/networks">Ad networks</Link> page.</p>}
             <p className="note">{view === 'sets' ? `Open ${one === 'ad set' ? 'an ad set' : 'an ad group'} to see its ads. ` : ''}{net?.network === 'meta' ? 'Leads are counted by Meta. Ads with another goal, such as messages, can show 0.' : net?.network === 'openai' ? 'Conversions are counted by ChatGPT Ads, and only once conversion tracking is set up in ChatGPT Ads Manager.' : 'Conversions are counted by Google, as set up in your Google Ads account.'}</p>
           </section>
         </>}
       </div>
+      <ControlDialog target={target} onClose={() => setTarget(null)} onDone={(message) => { setTarget(null); setDone(message); void reload(); }} />
       <AdPreview ad={previewing} onClose={() => setPreviewing(null)} />
     </div>
   );

@@ -36,8 +36,8 @@ export interface VideoState { state: 'processing' | 'ready' | 'failed'; thumbnai
 export interface ReviewState { status: string; reasons: string[] }
 
 /**
- * Everything that writes to an ad network. Kept apart from AdProvider, which only reads.
- * Campaigns, ad sets and ads are always created paused, and nothing here can start one.
+ * Everything that creates something at an ad network. Kept apart from AdProvider, which only reads.
+ * Campaigns, ad sets and ads are always created paused, and nothing here can start one. That is only in meta-control.ts.
  * A create call is never repeated by itself: after a timeout the thing may already exist.
  */
 export interface AdPublisher {
@@ -66,18 +66,18 @@ const DAY_MS = 86_400_000;
 /** A lead form opens inside the ad, but Meta still wants a link and accepts only this one. */
 const FORM_LINK = 'http://fb.me/';
 /** Currencies Meta counts in whole units. All others are sent in hundredths, such as paise. */
-const WHOLE_UNITS = new Set(['CLP', 'COP', 'CRC', 'HUF', 'IDR', 'ISK', 'JPY', 'KRW', 'PYG', 'TWD', 'VND']);
+export const WHOLE_UNITS = new Set(['CLP', 'COP', 'CRC', 'HUF', 'IDR', 'ISK', 'JPY', 'KRW', 'PYG', 'TWD', 'VND']);
 
 const reject = (message: string) => new ProviderError('rejected', message);
 
 /** Ids become part of the address, so anything but digits is refused. */
-function num(id: string): string {
+export function num(id: string): string {
   if (!/^\d{1,30}$/.test(id)) throw reject('One of the Meta ids is not valid.');
   return id;
 }
 
 /** Meta writes `error_user_msg` for people to read. Links are removed because they can carry tokens. */
-function refuse(status: number, body: any): never {
+export function refuse(status: number, body: any): never {
   try {
     fail(status, body);
   } catch (e) {
@@ -91,7 +91,7 @@ function refuse(status: number, body: any): never {
 }
 
 type Value = string | number | boolean | Blob | object;
-function form(fields: Record<string, Value | undefined>): FormData {
+export function form(fields: Record<string, Value | undefined>): FormData {
   const out = new FormData();
   for (const [name, value] of Object.entries(fields)) {
     if (value !== undefined) out.set(name, value instanceof Blob ? value : typeof value === 'object' ? JSON.stringify(value) : String(value));

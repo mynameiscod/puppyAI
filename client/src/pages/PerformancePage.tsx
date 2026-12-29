@@ -142,7 +142,7 @@ export function PerformancePage({ owner }: { owner: boolean }) {
   return (
     <div className="page">
       <header className="page-head">
-        <div><h1>Performance</h1><p className="muted">Puppy checks your ads every hour, like a performance marketer would, and tells you what needs attention. It changes nothing in your ad accounts.</p></div>
+        <div><h1>Performance</h1><p className="muted">Puppy checks your ads every hour, like a performance marketer would, and tells you what needs attention. It changes nothing in your ad accounts by itself.</p></div>
         {owner && <div className="controls"><Link className="btn btn-outline-secondary" to="/performance/settings"><Settings2 size={16} aria-hidden /> Settings and CRM</Link></div>}
       </header>
       <PerfTabs />

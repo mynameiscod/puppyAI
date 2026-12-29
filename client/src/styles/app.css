@@ -1119,3 +1119,11 @@ span.made-where { flex: none; }
 }
 @media (max-width: 480px) { .home-top .home-account { width: 100%; justify-content: space-between; } }
 @media (min-width: 1500px) { .hm-pub-ad .hm-poster { aspect-ratio: 4 / 3; } .hm-lib .hm-poster { aspect-ratio: 1; } }
+
+/* Pause and restart */
+.control-btn { width: fit-content; margin-top: 8px; }
+.filter-row .control-btn { margin-top: 0; min-height: 44px; }
+.control-name { display: grid; }
+.control-budget { display: grid; padding: 12px 14px; border-radius: var(--puppy-radius-md); background: var(--puppy-selected); }
+.control-warn { display: flex; gap: 10px; padding: 10px 14px; border-radius: var(--puppy-radius-md); background: var(--puppy-warning-bg); color: var(--puppy-warning-text); }
+.control-warn svg { flex: none; margin-top: 2px; }

@@ -5,7 +5,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { DashboardPreview } from '../components/AuthShowcase';
 import { BrandLockup, Logo } from '../components/Logo';
 
-/** Set to true when ad creation is opened to customers, to take the "Opening soon" labels off. */
+/** Set to true when ad creation, with pause and restart, is opened to customers, to take the "Opening soon" labels off. */
 const AD_CREATION_OPEN = false;
 const Soon = () => (AD_CREATION_OPEN ? null : <span className="home-soon">Opening soon</span>);
 
@@ -162,7 +162,7 @@ export function HomePage() {
             <p>Add your text, picture or video, budget and audience, and see how the ad will look. Click once to approve, and Puppy builds the whole ad in your ad account. It starts paused, so nothing is spent until you turn it on.</p>
             <ul className="home-stages">
               <li><b>Create and publish on Facebook and Instagram</b><Soon /></li>
-              <li><b>Pause and manage running ads</b><span className="home-planned">Planned</span></li>
+              <li><b>Pause and restart on Facebook and Instagram</b><Soon /></li>
               <li><b>The same for Google and ChatGPT Ads</b><span className="home-planned">Planned</span></li>
             </ul>
           </div>
@@ -188,12 +188,12 @@ export function HomePage() {
             <p>Read the <Link to="/privacy">privacy policy</Link> for the full details.</p>
           </div>
           <dl>
-            <div><dt><Logo id="meta" name="Meta" size={28} />Meta</dt><dd>Puppy reads your ad accounts, campaigns, ads and daily results. Creating ads needs a separate permission, which you give only if you want it.</dd></div>
+            <div><dt><Logo id="meta" name="Meta" size={28} />Meta</dt><dd>Puppy reads your ad accounts, campaigns, ads and daily results. Creating, pausing and restarting ads needs a separate permission, which you give only if you want it.</dd></div>
             <div><dt><Logo id="google" name="Google" size={28} />Google</dt><dd>Puppy reads the email of the login you connect, your Google Ads account names, campaigns, ads and daily results. Google has one permission for viewing and managing ads. Today Puppy uses it only to read, and changes nothing in Google Ads.</dd></div>
             <div><dt><Logo id="openai" name="ChatGPT" size={28} />ChatGPT</dt><dd>You connect with an API key from your ads account. Puppy reads your campaigns, ads and daily results.</dd></div>
           </dl>
           <ul>
-            <li><b>Nothing goes live without you.</b> Puppy creates an ad only after you approve it.</li>
+            <li><b>Nothing changes without you.</b> Puppy creates, pauses or restarts an ad only when you say so.</li>
             <li><b>Never sold.</b> Puppy does not sell your data or use it to advertise to you.</li>
             <li><b>Leave at any time.</b> Disconnect a login, and Puppy deletes its access key, ad accounts and daily numbers.</li>
           </ul>

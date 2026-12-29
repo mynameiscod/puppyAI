@@ -30,12 +30,12 @@ export function AuthLayout({ children }: { children: ReactNode }) {
       <main className="auth-side">
         <div className="auth-top">
           <span className="auth-top-brand"><Brand /></span>
-          <p className="auth-readonly"><ShieldCheck size={16} aria-hidden />Read-only ad account access</p>
+          <p className="auth-readonly"><ShieldCheck size={16} aria-hidden />You approve every change</p>
         </div>
         <div className="auth-center">
           <div className="auth-card">
             {children}
-            <p className="auth-note"><Lock size={15} aria-hidden />Your campaigns remain unchanged.</p>
+            <p className="auth-note"><Lock size={15} aria-hidden />Nothing changes in your ad accounts without you.</p>
           </div>
           <nav className="auth-links" aria-label="Legal"><Link to="/privacy">Privacy policy</Link><Link to="/terms">Terms of service</Link></nav>
         </div>

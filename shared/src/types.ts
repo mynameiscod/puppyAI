@@ -101,12 +101,29 @@ export interface AdRow extends AdNumbers {
   kind: AdKind | null; image: string | null; title: string; body: string; cta: string;
   /** The network can show its own preview of this ad, which plays videos. */
   canPreview: boolean;
+  /** Its Meta login allows changes. Whether this person may make them is a separate check. */
+  canControl: boolean;
+}
+export type ControlLevel = 'campaign' | 'adset' | 'ad';
+export type ControlAction = 'pause' | 'restart';
+/** What can be done from a Meta status. Null when something above it decides, or Meta rejected or closed it. */
+export const controlFor = (status: string): ControlAction | null =>
+  status === 'PAUSED' ? 'restart' : ['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW', 'PREAPPROVED', 'WITH_ISSUES', 'PENDING_BILLING_INFO'].includes(status) ? 'pause' : null;
+/** One campaign, ad set or ad, read from Meta at this moment. */
+export interface ControlDto {
+  level: ControlLevel; key: string; name: string; account: string; currency: string;
+  /** Its own switch. `status` is Meta's word, which also takes in what is above it. */
+  state: 'on' | 'paused' | 'closed'; status: string;
+  dailyBudget: number | null; totalBudget: number | null; budgetOn: ControlLevel | null;
+  /** Worth knowing before a restart. */
+  warnings: string[];
 }
 export interface AdsetRow extends AdNumbers {
   key: string; network: LiveNetwork; account: string; campaignKey: string; campaign: string;
   name: string; status: string; running: boolean; ads: number;
   /** Up to three pictures from its ads, most spend first. */
   images: string[];
+  canControl: boolean;
 }
 export interface AdsDto {
   mode: 'empty' | 'demo' | 'live';
@@ -116,6 +133,9 @@ export interface AdsDto {
   /** Meta says ad sets and leads, Google says ad groups and conversions. */
   networks: { network: LiveNetwork; groupLabel: string; resultsLabel: string; spend: number; results: number; costPerResult: number | null }[];
   adsets: AdsetRow[]; ads: AdRow[];
+  campaigns: { key: string; name: string; status: string; canControl: boolean }[];
+  /** A real Meta account is connected with a login that only allows reading. */
+  metaReadOnly: boolean;
   /** Accounts whose ad details could not be read, with the reason. */
   problems: { account: string; message: string }[];
   syncing: boolean;

@@ -78,7 +78,7 @@ function AdCreation({ open, onSaved }: { open: boolean; onSaved: () => Promise<v
       <span className="mail-icon"><SquarePlus size={24} aria-hidden /></span>
       <div>
         <h2 id="open-title">Ad creation for customers</h2>
-        <small className="muted">{open ? 'On. Every company owner can create ads in their own Meta account, after turning on ad creation for their Meta login.' : 'Off. Only Puppy admins can create ads. Turn it on after Meta approves the ad creation permissions for your app.'}</small>
+        <small className="muted">{open ? 'On. Every company owner can create, pause and restart ads in their own Meta account, after turning on ad creation for their Meta login.' : 'Off. Only Puppy admins can create, pause and restart ads. Turn it on after Meta approves the ad creation permissions for your app.'}</small>
         {error && <p className="text-danger small mb-0" role="alert">{error}</p>}
       </div>
       <Form.Check type="switch" id="ad-creation" aria-labelledby="open-title" checked={open} disabled={busy} onChange={() => (open ? void save(false) : setAsking(true))} />

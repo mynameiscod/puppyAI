@@ -136,7 +136,7 @@ export async function validateDraft(d: AdDraftDoc, now = new Date()): Promise<st
 }
 
 /** Rupees when there are any, as on the Performance page. Limits are in this currency, and other currencies are never added to it. */
-const mainCurrency = (accounts: { currency: string }[]) =>
+export const mainCurrency = (accounts: { currency: string }[]) =>
   accounts.map((a) => a.currency).sort((a, b) => Number(b === 'INR') - Number(a === 'INR') || a.localeCompare(b))[0];
 
 /** What these platforms together would spend in a day, counting only accounts in the main currency. */

@@ -52,7 +52,7 @@ export function App() {
     <Shell user={data.user} canCreate={canCreate} onSignOut={reload}>
       <Routes>
         <Route path="/" element={<DashboardPage user={data.user} />} />
-        <Route path="/ads" element={<AdsPage />} />
+        <Route path="/ads" element={<AdsPage canCreate={canCreate} />} />
         <Route path="/create" element={canCreate ? <CreateAdsPage /> : <Navigate to="/ads" replace />} />
         <Route path="/create/new/:draftId?" element={owner ? <CreateAdPage canCreate={canCreate} /> : <Navigate to="/ads" replace />} />
         <Route path="/performance" element={<PerformancePage owner={owner} />} />

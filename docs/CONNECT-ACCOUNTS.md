@@ -37,6 +37,8 @@ Connecting an account only lets Puppy read. Creating ads needs a second Meta sig
 
 Every ad is created paused, after the owner approves it. To start one, turn on its campaign, ad set and ad in Ads Manager. Performance settings hold two limits that are checked at approval: the monthly ceiling, and a daily limit for all ads created in Puppy (₹5,000 until the owner changes it).
 
+The same permission lets the owner pause and restart campaigns, ad sets and ads on the **Ads** page. Puppy reads the current state from Meta first, and shows the budget before a restart. A restart that could pass the monthly ceiling shows a warning, but is not blocked.
+
 If you made a **Facebook Login for Business** configuration, put its ID in `META_PUBLISH_CONFIG_ID` and restart. The permissions then come from the configuration, so it must include all six. Choose the **User access token** type: a system user token belongs to a different login, and Puppy will refuse it.
 
 On a live site set up before ad creation existed, copy the `/api/drafts/` block from `deploy/nginx.conf` into the installed nginx file and reload nginx. Without it, uploads over 1 MB are refused.
