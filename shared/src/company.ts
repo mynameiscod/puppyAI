@@ -10,5 +10,5 @@ export const COMPANY = {
   /** City whose courts handle disputes, such as Hyderabad. */
   city: 'Hyderabad',
   /** The day you publish the pages, such as 5 January 2027. */
-  effectiveDate: '',
+  effectiveDate: '31 December 2026',
 };
