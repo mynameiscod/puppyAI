@@ -980,14 +980,17 @@ div.legend > span > i { margin: 0; width: 10px; height: 10px; border-radius: 3px
 .where.on { border-color: var(--link); background: var(--puppy-selected); }
 .where.off { opacity: 0.65; }
 .where small { display: block; }
-.where-part { padding-top: 16px !important; margin-top: 18px !important; border-top: 1px solid var(--line) !important; }
-.where-part h3 { font-size: 15px; margin-bottom: 12px; }
 .made-where { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; flex: 1 1 240px; }
 .made-where li, span.made-where { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 !important; border: 0 !important; }
 .made-where li small { flex-basis: 100%; }
 span.made-where { flex: none; }
 @media (min-width: 821px) { .made-list > li > .made-actions { flex: 0 0 160px; justify-content: flex-end; } }
 .create-ad > .note { margin: 0 0 12px; }
+.net-part { border-top: 4px solid var(--net-meta); }
+.net-part.openai { border-top-color: var(--net-openai); }
+.net-part h3 { margin: 24px 0 12px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 15px; font-weight: 600; }
+.net-part fieldset > h3:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.net-part fieldset > .ad-field { margin-top: 16px; }
 
 /* Setup: the switch that opens ad creation to customers */
 .setup-switch { margin: 16px 0; padding: 20px 22px; display: flex; align-items: center; gap: 14px; }

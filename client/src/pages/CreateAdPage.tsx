@@ -60,8 +60,9 @@ function Letters({ text, max }: { text: string; max: number }) {
   return <small className={text.length >= max ? 'text-danger' : 'muted'}>{text.length} / {max} letters</small>;
 }
 
-function Section({ n, title, children }: { n: number; title: string; children: ReactNode }) {
-  return <section className="panel" aria-labelledby={`step-${n}`}><h2 id={`step-${n}`} className="ad-step"><span aria-hidden>{n}</span>{title}</h2>{children}</section>;
+/** With a `network`, the part of one platform, in its own colour. */
+function Section({ n, title, network, children }: { n: number; title: string; network?: LiveNetwork; children: ReactNode }) {
+  return <section className={`panel${network ? ` net-part ${network}` : ''}`} aria-labelledby={`step-${n}`}><h2 id={`step-${n}`} className="ad-step"><span aria-hidden>{n}</span>{title}</h2>{children}</section>;
 }
 
 /** Pages and lead forms are read from Meta each time, so a new one appears without reconnecting. */
@@ -124,6 +125,8 @@ export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
   const [asking, setAsking] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
+  /** What was filled in for a platform that is unticked now, in case it is ticked again. */
+  const aside = useRef<Partial<Record<LiveNetwork, Part>>>({});
   const stayAt = useRef<number | null>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -132,6 +135,7 @@ export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
     // After the first save the address gets the new id. That draft is already here.
     if (draft?.id === draftId) return;
     let live = true;
+    aside.current = {};
     setDraft(null); setForm(blank); setFrame(null); setErrors([]); setLoadError(''); setSaved(false);
     if (draftId) http.get<AdDraftDto>(`/drafts/${draftId}`).then((r) => { if (live) show(r.data); }, (e) => { if (live) setLoadError(errorText(e)); });
     return () => { live = false; };
@@ -183,10 +187,12 @@ export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
   const change = (next: Partial<Form>) => { setForm((f) => ({ ...f, ...next })); setFrame(null); setErrors([]); setSaved(false); };
   const part = (n: LiveNetwork, next: Partial<Part>) => change({ targets: { ...form.targets, [n]: { ...(form.targets[n] ?? NO_PART), ...next } } });
   const toggle = (n: LiveNetwork) => {
+    const kept = aside.current[n];
+    aside.current[n] = form.targets[n];
     const { [n]: had, ...rest } = form.targets, { headline, description } = form.creative;
     // Text written for Meta is a start for ChatGPT when it is short enough.
     const start = n === 'openai' ? { ...NO_PART, title: headline.length <= CHATGPT_LIMITS.title ? headline : '', body: description.length <= CHATGPT_LIMITS.body ? description : '' } : NO_PART;
-    change({ targets: had ? rest : { ...rest, [n]: start } });
+    change({ targets: had ? rest : { ...rest, [n]: kept ?? start } });
   };
   const aim = (next: Partial<Form['targeting']>) => change({ targeting: { ...form.targeting, ...next } });
   const write = (next: Partial<Form['creative']>) => change({ creative: { ...form.creative, ...next } });
@@ -293,131 +299,15 @@ export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
             })}</div>
             {!chosen.length && <small className="text-danger">Choose at least one platform.</small>}
           </div>
+          {chosen.length > 0 && <small className="muted">Each platform you tick has its own part below, with only its own fields.</small>}
+        </Section>
+
+        {chosen.length > 0 && <Section n={++step} title={chosen.length > 1 ? 'For all platforms' : 'Name, dates and picture'}>
           <div className="idea-fields">
             <label className="wide">Name of the ad<input className="form-control" maxLength={DRAFT_LIMITS.name} value={form.name} onChange={(e) => change({ name: e.target.value })} placeholder="For example: Java batch – Hyderabad" /><small className="muted">People who see the ad do not see this name. It appears here and in your ad accounts.</small></label>
-            {m && <div className="wide ad-field"><span id="goal">What should people do{o ? ' on Meta' : ''}?</span>
-              <div className="seg big" role="group" aria-labelledby="goal">
-                {([['leads', 'Fill in a lead form'], ['traffic', 'Visit a website']] as const).map(([id, l]) => (
-                  <button key={id} type="button" aria-pressed={form.objective === id} onClick={() => change({ objective: id, creative: { ...c, cta: PUBLISH_CTAS[id].includes(c.cta) ? c.cta : 'LEARN_MORE' } })}>{l}</button>
-                ))}
-              </div>
-            </div>}
-            {m && form.objective === 'traffic' && <label className="wide">Website address<input className="form-control" type="url" maxLength={1000} value={form.link} onChange={(e) => change({ link: e.target.value.trim() })} placeholder="https://" /></label>}
-          </div>
-          {m && <fieldset disabled={!metaOpen} className="where-part">
-            <h3>For Meta</h3>
-            <div className="idea-fields">
-              <label>Ad account
-                <select className="form-select" value={m.accountId ?? ''} onChange={(e) => part('meta', { accountId: e.target.value || null, pageId: '', pageName: '', leadFormId: '' })}>
-                  <option value="" disabled>Choose an ad account</option>
-                  {m.accountId && !account && <option value={m.accountId}>An account that is not available now</option>}
-                  {accounts.meta.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency})</option>)}
-                </select>
-              </label>
-              <label>Facebook Page
-                <select className="form-select" value={m.pageId} disabled={!pages.items} onChange={(e) => part('meta', { pageId: e.target.value, pageName: pages.items!.find((p) => p.id === e.target.value)?.name ?? '', leadFormId: '' })}>
-                  <option value="">{pages.url && !pages.items && !pages.error ? 'Reading your Pages…' : 'Choose a Page'}</option>
-                  {m.pageId && !pages.items?.some((p) => p.id === m.pageId) && <option value={m.pageId}>{m.pageName || m.pageId}</option>}
-                  {pages.items?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-                {pages.error && <small className="text-danger" role="alert">{pages.error} <button type="button" className="btn btn-link p-0" onClick={pages.retry}>Try again</button></small>}
-                {pages.items?.length === 0 && <small className="text-danger">Meta listed no Pages for this login.</small>}
-              </label>
-              {form.objective === 'leads' && <label className="wide">Lead form
-                <select className="form-select" value={m.leadFormId} disabled={!forms.items} onChange={(e) => part('meta', { leadFormId: e.target.value })}>
-                  <option value="">{!m.pageId ? 'Choose a Page first' : forms.url && !forms.items && !forms.error ? 'Reading the forms…' : 'Choose a lead form'}</option>
-                  {m.leadFormId && !forms.items?.some((f) => f.id === m.leadFormId) && <option value={m.leadFormId}>Form {m.leadFormId}</option>}
-                  {forms.items?.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                </select>
-                {forms.error && <small className="text-danger" role="alert">{forms.error} <button type="button" className="btn btn-link p-0" onClick={forms.retry}>Try again</button></small>}
-                {forms.items?.length === 0 && <small className="text-danger">This Page has no active lead form. Make one in Meta first, then <button type="button" className="btn btn-link p-0" onClick={forms.retry}>look again</button>.</small>}
-              </label>}
-            </div>
-          </fieldset>}
-          {o && <fieldset disabled={!chatOpen} className="where-part">
-            <h3>For ChatGPT</h3>
-            <div className="idea-fields">
-              <label>Ad account
-                <select className="form-select" value={o.accountId ?? ''} onChange={(e) => part('openai', { accountId: e.target.value || null, goalId: '', goalName: '' })}>
-                  <option value="" disabled>Choose an ad account</option>
-                  {o.accountId && !chat && <option value={o.accountId}>An account that is not available now</option>}
-                  {accounts.openai.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency})</option>)}
-                </select>
-              </label>
-              <label>What OpenAI should aim for
-                <select className="form-select" value={o.goalId} onChange={(e) => part('openai', { goalId: e.target.value, goalName: goals.items?.find((g) => g.id === e.target.value)?.name ?? '' })}>
-                  <option value="">Clicks to the website</option>
-                  {o.goalId && !goals.items?.some((g) => g.id === o.goalId) && <option value={o.goalId}>Conversions: {o.goalName || o.goalId}</option>}
-                  {goals.items?.map((g) => <option key={g.id} value={g.id}>Conversions: {g.name}</option>)}
-                </select>
-                {goals.error ? <small className="text-danger" role="alert">{goals.error} <button type="button" className="btn btn-link p-0" onClick={goals.retry}>Try again</button></small>
-                  : <small className="muted">{goals.items && !goals.items.length ? 'To aim for leads, set up a conversion in ChatGPT Ads Manager first.' : 'You pay for clicks either way.'}</small>}
-              </label>
-              <label className="wide"><span>Website address{m && form.objective === 'traffic' ? <small className="muted"> (empty uses the one above)</small> : ''}</span><input className="form-control" type="url" maxLength={1000} value={o.link} onChange={(e) => part('openai', { link: e.target.value.trim() })} placeholder="https://" /><small className="muted">ChatGPT ads have no lead form. People go to this page, so your form should be on it. OpenAI must be able to open it.</small></label>
-            </div>
-          </fieldset>}
-        </Section>
-
-        <Section n={++step} title="Budget and dates">
-          <div className="idea-fields three">
-            {chosen.map((n) => <label key={n}>Daily budget{chosen.length > 1 ? ` on ${shortName(n)}` : ''} ({accountOf(n)?.currency ?? 'INR'})<input className="form-control" inputMode="numeric" disabled={locked(n)} value={form.targets[n]!.budget} onChange={(e) => part(n, { budget: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="For example: 500" /></label>)}
             <label>First day<input className="form-control" type="date" min={today} value={form.startDate} onChange={(e) => change({ startDate: e.target.value })} /></label>
             <label><span>Last day <small className="muted">(optional)</small></span><input className="form-control" type="date" min={form.startDate || today} value={form.endDate ?? ''} onChange={(e) => change({ endDate: e.target.value || null })} /></label>
-          </div>
-          {chatOpen && <p className="note">OpenAI has a lowest daily budget for each currency. If yours is too low, Puppy shows the amount OpenAI asks for, and nothing is created.</p>}
-          <p className="note" role="status">{total} {pending.length > 1 && 'That is all platforms together. '}A platform may spend more than the daily budget on some days and less on others.</p>
-        </Section>
-
-        {m && <Section n={++step} title={o ? 'Audience on Meta' : 'Audience'}>
-          <div className="ad-field"><span>Places</span>
-            <CityPicker accountId={(editable && account?.id) || null} cities={t.cities} onChange={(cities) => aim({ cities })} />
-          </div>
-          <div className="idea-fields three">
-            <label>Youngest age<select className="form-select" value={t.ageMin} onChange={(e) => { const v = Number(e.target.value); aim({ ageMin: v, ageMax: Math.max(v, t.ageMax) }); }}>{AGES.map((a) => <option key={a}>{a}</option>)}</select></label>
-            <label>Oldest age<select className="form-select" value={t.ageMax} onChange={(e) => { const v = Number(e.target.value); aim({ ageMax: v, ageMin: Math.min(v, t.ageMin) }); }}>{AGES.map((a) => <option key={a} value={a}>{a === 65 ? '65 and over' : a}</option>)}</select></label>
-            <label>Gender<select className="form-select" value={t.genders} onChange={(e) => aim({ genders: e.target.value as Form['targeting']['genders'] })}><option value="all">Everyone</option><option value="men">Men</option><option value="women">Women</option></select></label>
-          </div>
-          <div className="ad-field"><span>Languages <small className="muted">(optional)</small></span>
-            <small className="muted">The language people use Facebook in. Many Telugu and Hindi speakers use it in English, so leave this empty unless you are sure.</small>
-            {editable && account && <Finder<PublishLanguageDto> label="Search for a language" placeholder="Search for a language, such as Telugu" url={`/publish/languages?account=${account.id}`} read={(d) => d.languages} show={(x) => x.name}
-              onPick={(x) => { if (!t.languages.some((y) => y.key === x.key)) aim({ languages: [...t.languages, x] }); }} />}
-            {t.languages.length > 0 && <div className="filter-row">{t.languages.map((x) => <span key={x.key} className="chip">{x.name}<button type="button" aria-label={`Remove ${x.name}`} onClick={() => aim({ languages: t.languages.filter((y) => y.key !== x.key) })}><X size={14} /></button></span>)}</div>}
-          </div>
-          <label className="form-check form-switch ad-switch"><input className="form-check-input" type="checkbox" role="switch" checked={t.advantageAudience} onChange={(e) => aim({ advantageAudience: e.target.checked })} />
-            <span className="form-check-label"><b>Advantage+ audience</b><small className="muted">Lets Meta show the ad beyond the ages and gender above when it expects better results. Off keeps to your choices.</small></span></label>
-        </Section>}
-
-        {o && <Section n={++step} title={m ? 'Audience on ChatGPT' : 'Audience'}>
-          <fieldset disabled={!chatOpen} className="stack">
-            <div className="ad-field"><span>Places</span>
-              <PlacePicker accountId={(chatOpen && chat?.id) || null} places={o.places} onChange={(places) => part('openai', { places })} />
-              <small className="muted">ChatGPT ads cannot be aimed by age or gender. They show only on its Free and Go plans.</small></div>
-            <div className="idea-fields">
-              <label className="wide"><span>Topics, one on each line <small className="muted">(optional)</small></span><textarea className="form-control" rows={5} value={o.hints} onChange={(e) => part('openai', { hints: e.target.value })} placeholder={'For example:\nLearning Java after a degree\nFull stack courses in Hyderabad'} /><small className={linesOf(o.hints).length > CHATGPT_LIMITS.hints || linesOf(o.hints).some((l) => l.length > CHATGPT_LIMITS.hint) ? 'text-danger' : 'muted'}>What people are talking about when the ad should show. Up to {CHATGPT_LIMITS.hints} lines of {CHATGPT_LIMITS.hint} letters. A guide for OpenAI, not exact keywords.</small></label>
-              <label><span>Average cost for each {o.goalId ? 'conversion' : 'click'} ({chat?.currency ?? 'INR'}) <small className="muted">(optional)</small></span><input className="form-control" inputMode="decimal" value={o.bid} onChange={(e) => part('openai', { bid: e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1').slice(0, 9) })} placeholder="Empty lets OpenAI decide" /><small className="muted">OpenAI aims for this average. Empty gets the most {o.goalId ? 'conversions' : 'clicks'} from the daily budget.</small></label>
-            </div>
-          </fieldset>
-        </Section>}
-
-        <Section n={++step} title="Ad">
-          <div className="idea-fields">
-            {o && <fieldset disabled={!chatOpen} className="wide idea-fields">
-              {m && <h3 className="wide">Text on ChatGPT</h3>}
-              <label>Title<input className="form-control" maxLength={CHATGPT_LIMITS.title} value={o.title} onChange={(e) => part('openai', { title: e.target.value })} /><Letters text={o.title} max={CHATGPT_LIMITS.title} /></label>
-              <label>Text<input className="form-control" maxLength={CHATGPT_LIMITS.body} value={o.body} onChange={(e) => part('openai', { body: e.target.value })} /><Letters text={o.body} max={CHATGPT_LIMITS.body} /></label>
-              <small className="wide muted">OpenAI rejects promises you cannot prove, such as a guaranteed job.</small>
-            </fieldset>}
-            {m && <>
-            {o && <h3 className="wide">Text on Meta</h3>}
-            <label className="wide">Main text<textarea className="form-control" rows={6} maxLength={DRAFT_LIMITS.primaryText} value={c.primaryText} onChange={(e) => write({ primaryText: e.target.value })} /><Letters text={c.primaryText} max={DRAFT_LIMITS.primaryText} /></label>
-            <label>Headline<input className="form-control" maxLength={DRAFT_LIMITS.headline} value={c.headline} onChange={(e) => write({ headline: e.target.value })} /><Letters text={c.headline} max={DRAFT_LIMITS.headline} /></label>
-            <label><span>Description <small className="muted">(optional)</small></span><input className="form-control" maxLength={DRAFT_LIMITS.description} value={c.description} onChange={(e) => write({ description: e.target.value })} /><Letters text={c.description} max={DRAFT_LIMITS.description} /></label>
-            <label>Button<select className="form-select" value={c.cta} onChange={(e) => write({ cta: e.target.value as typeof c.cta })}>
-              {!ctas.includes(c.cta) && <option value={c.cta}>{CTA_LABEL[c.cta]} (not possible for this ad)</option>}
-              {ctas.map((x) => <option key={x} value={x}>{CTA_LABEL[x]}</option>)}
-            </select>{!ctas.includes(c.cta) && <small className="text-danger">Choose another button.</small>}</label>
-            </>}
-            <div className="ad-field"><span>{m ? 'Picture or video' : 'Picture'}</span>
+            <div className="wide ad-field"><span>{m ? 'Picture or video' : 'Picture'}</span>
               <input ref={file} type="file" className="visually-hidden" tabIndex={-1} aria-hidden accept={m ? 'image/jpeg,image/png,video/mp4' : 'image/jpeg,image/png'} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f); }} />
               <div className="media-row">
                 {editable && <Button variant="outline-secondary" onClick={() => file.current?.click()}><Upload size={16} aria-hidden /> {busy === 'upload' ? `Uploading ${sent}%` : draft?.creative.hasMedia ? 'Replace' : video ? 'Upload the video' : 'Upload'}</Button>}
@@ -428,12 +318,122 @@ export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
               {chatOpen && targetOf('openai')?.status === 'draft' && targetOf('openai')?.error && <small className="text-danger" role="alert">{targetOf('openai')!.error}</small>}
             </div>
           </div>
+        </Section>}
+
+        {m && <Section n={++step} title={networkName('meta')} network="meta">
+          <fieldset disabled={!metaOpen}>
+          <h3>Goal, account and budget</h3>
+          <div className="idea-fields">
+            <div className="wide ad-field"><span id="goal">What should people do?</span>
+              <div className="seg big" role="group" aria-labelledby="goal">
+                {([['leads', 'Fill in a lead form'], ['traffic', 'Visit a website']] as const).map(([id, l]) => (
+                  <button key={id} type="button" aria-pressed={form.objective === id} onClick={() => change({ objective: id, creative: { ...c, cta: PUBLISH_CTAS[id].includes(c.cta) ? c.cta : 'LEARN_MORE' } })}>{l}</button>
+                ))}
+              </div>
+            </div>
+            {form.objective === 'traffic' && <label className="wide">Website address<input className="form-control" type="url" maxLength={1000} value={form.link} onChange={(e) => change({ link: e.target.value.trim() })} placeholder="https://" /></label>}
+            <label>Ad account
+              <select className="form-select" value={m.accountId ?? ''} onChange={(e) => part('meta', { accountId: e.target.value || null, pageId: '', pageName: '', leadFormId: '' })}>
+                <option value="" disabled>Choose an ad account</option>
+                {m.accountId && !account && <option value={m.accountId}>An account that is not available now</option>}
+                {accounts.meta.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency})</option>)}
+              </select>
+            </label>
+            <label>Facebook Page
+              <select className="form-select" value={m.pageId} disabled={!pages.items} onChange={(e) => part('meta', { pageId: e.target.value, pageName: pages.items!.find((p) => p.id === e.target.value)?.name ?? '', leadFormId: '' })}>
+                <option value="">{pages.url && !pages.items && !pages.error ? 'Reading your Pages…' : 'Choose a Page'}</option>
+                {m.pageId && !pages.items?.some((p) => p.id === m.pageId) && <option value={m.pageId}>{m.pageName || m.pageId}</option>}
+                {pages.items?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              {pages.error && <small className="text-danger" role="alert">{pages.error} <button type="button" className="btn btn-link p-0" onClick={pages.retry}>Try again</button></small>}
+              {pages.items?.length === 0 && <small className="text-danger">Meta listed no Pages for this login.</small>}
+            </label>
+            {form.objective === 'leads' && <label className="wide">Lead form
+              <select className="form-select" value={m.leadFormId} disabled={!forms.items} onChange={(e) => part('meta', { leadFormId: e.target.value })}>
+                <option value="">{!m.pageId ? 'Choose a Page first' : forms.url && !forms.items && !forms.error ? 'Reading the forms…' : 'Choose a lead form'}</option>
+                {m.leadFormId && !forms.items?.some((f) => f.id === m.leadFormId) && <option value={m.leadFormId}>Form {m.leadFormId}</option>}
+                {forms.items?.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+              </select>
+              {forms.error && <small className="text-danger" role="alert">{forms.error} <button type="button" className="btn btn-link p-0" onClick={forms.retry}>Try again</button></small>}
+              {forms.items?.length === 0 && <small className="text-danger">This Page has no active lead form. Make one in Meta first, then <button type="button" className="btn btn-link p-0" onClick={forms.retry}>look again</button>.</small>}
+            </label>}
+            <label>Daily budget ({accountOf('meta')?.currency ?? 'INR'})<input className="form-control" inputMode="numeric" value={m.budget} onChange={(e) => part('meta', { budget: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="For example: 500" /></label>
+          </div>
+          <h3>Audience</h3>
+          <div className="ad-field"><span>Places</span>
+            <CityPicker accountId={(metaOpen && account?.id) || null} cities={t.cities} onChange={(cities) => aim({ cities })} />
+          </div>
+          <div className="idea-fields three">
+            <label>Youngest age<select className="form-select" value={t.ageMin} onChange={(e) => { const v = Number(e.target.value); aim({ ageMin: v, ageMax: Math.max(v, t.ageMax) }); }}>{AGES.map((a) => <option key={a}>{a}</option>)}</select></label>
+            <label>Oldest age<select className="form-select" value={t.ageMax} onChange={(e) => { const v = Number(e.target.value); aim({ ageMax: v, ageMin: Math.min(v, t.ageMin) }); }}>{AGES.map((a) => <option key={a} value={a}>{a === 65 ? '65 and over' : a}</option>)}</select></label>
+            <label>Gender<select className="form-select" value={t.genders} onChange={(e) => aim({ genders: e.target.value as Form['targeting']['genders'] })}><option value="all">Everyone</option><option value="men">Men</option><option value="women">Women</option></select></label>
+          </div>
+          <div className="ad-field"><span>Languages <small className="muted">(optional)</small></span>
+            <small className="muted">The language people use Facebook in. Many Telugu and Hindi speakers use it in English, so leave this empty unless you are sure.</small>
+            {metaOpen && account && <Finder<PublishLanguageDto> label="Search for a language" placeholder="Search for a language, such as Telugu" url={`/publish/languages?account=${account.id}`} read={(d) => d.languages} show={(x) => x.name}
+              onPick={(x) => { if (!t.languages.some((y) => y.key === x.key)) aim({ languages: [...t.languages, x] }); }} />}
+            {t.languages.length > 0 && <div className="filter-row">{t.languages.map((x) => <span key={x.key} className="chip">{x.name}<button type="button" aria-label={`Remove ${x.name}`} onClick={() => aim({ languages: t.languages.filter((y) => y.key !== x.key) })}><X size={14} /></button></span>)}</div>}
+          </div>
+          <label className="form-check form-switch ad-switch"><input className="form-check-input" type="checkbox" role="switch" checked={t.advantageAudience} onChange={(e) => aim({ advantageAudience: e.target.checked })} />
+            <span className="form-check-label"><b>Advantage+ audience</b><small className="muted">Lets Meta show the ad beyond the ages and gender above when it expects better results. Off keeps to your choices.</small></span></label>
+          <h3>Text and button</h3>
+          <div className="idea-fields">
+            <label className="wide">Main text<textarea className="form-control" rows={6} maxLength={DRAFT_LIMITS.primaryText} value={c.primaryText} onChange={(e) => write({ primaryText: e.target.value })} /><Letters text={c.primaryText} max={DRAFT_LIMITS.primaryText} /></label>
+            <label>Headline<input className="form-control" maxLength={DRAFT_LIMITS.headline} value={c.headline} onChange={(e) => write({ headline: e.target.value })} /><Letters text={c.headline} max={DRAFT_LIMITS.headline} /></label>
+            <label><span>Description <small className="muted">(optional)</small></span><input className="form-control" maxLength={DRAFT_LIMITS.description} value={c.description} onChange={(e) => write({ description: e.target.value })} /><Letters text={c.description} max={DRAFT_LIMITS.description} /></label>
+            <label>Button<select className="form-select" value={c.cta} onChange={(e) => write({ cta: e.target.value as typeof c.cta })}>
+              {!ctas.includes(c.cta) && <option value={c.cta}>{CTA_LABEL[c.cta]} (not possible for this ad)</option>}
+              {ctas.map((x) => <option key={x} value={x}>{CTA_LABEL[x]}</option>)}
+            </select>{!ctas.includes(c.cta) && <small className="text-danger">Choose another button.</small>}</label>
+          </div>
+          </fieldset>
+        </Section>}
+
+        {o && <Section n={++step} title={networkName('openai')} network="openai">
+          <fieldset disabled={!chatOpen}>
+          <h3>Goal, account and budget</h3>
+          <div className="idea-fields">
+            <label>Ad account
+              <select className="form-select" value={o.accountId ?? ''} onChange={(e) => part('openai', { accountId: e.target.value || null, goalId: '', goalName: '' })}>
+                <option value="" disabled>Choose an ad account</option>
+                {o.accountId && !chat && <option value={o.accountId}>An account that is not available now</option>}
+                {accounts.openai.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency})</option>)}
+              </select>
+            </label>
+            <label>What OpenAI should aim for
+              <select className="form-select" value={o.goalId} onChange={(e) => part('openai', { goalId: e.target.value, goalName: goals.items?.find((g) => g.id === e.target.value)?.name ?? '' })}>
+                <option value="">Clicks to the website</option>
+                {o.goalId && !goals.items?.some((g) => g.id === o.goalId) && <option value={o.goalId}>Conversions: {o.goalName || o.goalId}</option>}
+                {goals.items?.map((g) => <option key={g.id} value={g.id}>Conversions: {g.name}</option>)}
+              </select>
+              {goals.error ? <small className="text-danger" role="alert">{goals.error} <button type="button" className="btn btn-link p-0" onClick={goals.retry}>Try again</button></small>
+                : <small className="muted">{goals.items && !goals.items.length ? 'To aim for leads, set up a conversion in ChatGPT Ads Manager first.' : 'You pay for clicks either way.'}</small>}
+            </label>
+            <label className="wide"><span>Website address{m && form.objective === 'traffic' ? <small className="muted"> (empty uses the one for Meta)</small> : ''}</span><input className="form-control" type="url" maxLength={1000} value={o.link} onChange={(e) => part('openai', { link: e.target.value.trim() })} placeholder="https://" /><small className="muted">ChatGPT ads have no lead form. People go to this page, so your form should be on it. OpenAI must be able to open it.</small></label>
+            <label>Daily budget ({accountOf('openai')?.currency ?? 'INR'})<input className="form-control" inputMode="numeric" value={o.budget} onChange={(e) => part('openai', { budget: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="For example: 500" />{chatOpen && <small className="muted">OpenAI has a lowest daily budget for each currency. If yours is too low, Puppy shows the amount OpenAI asks for, and nothing is created.</small>}</label>
+          </div>
+          <h3>Audience</h3>
+          <div className="ad-field"><span>Places</span>
+            <PlacePicker accountId={(chatOpen && chat?.id) || null} places={o.places} onChange={(places) => part('openai', { places })} />
+            <small className="muted">ChatGPT ads cannot be aimed by age or gender. They show only on its Free and Go plans.</small></div>
+          <div className="idea-fields">
+            <label className="wide"><span>Topics, one on each line <small className="muted">(optional)</small></span><textarea className="form-control" rows={5} value={o.hints} onChange={(e) => part('openai', { hints: e.target.value })} placeholder={'For example:\nLearning Java after a degree\nFull stack courses in Hyderabad'} /><small className={linesOf(o.hints).length > CHATGPT_LIMITS.hints || linesOf(o.hints).some((l) => l.length > CHATGPT_LIMITS.hint) ? 'text-danger' : 'muted'}>What people are talking about when the ad should show. Up to {CHATGPT_LIMITS.hints} lines of {CHATGPT_LIMITS.hint} letters. A guide for OpenAI, not exact keywords.</small></label>
+            <label><span>Average cost for each {o.goalId ? 'conversion' : 'click'} ({chat?.currency ?? 'INR'}) <small className="muted">(optional)</small></span><input className="form-control" inputMode="decimal" value={o.bid} onChange={(e) => part('openai', { bid: e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1').slice(0, 9) })} placeholder="Empty lets OpenAI decide" /><small className="muted">OpenAI aims for this average. Empty gets the most {o.goalId ? 'conversions' : 'clicks'} from the daily budget.</small></label>
+          </div>
+          <h3>Text</h3>
+          <div className="idea-fields">
+            <label>Title<input className="form-control" maxLength={CHATGPT_LIMITS.title} value={o.title} onChange={(e) => part('openai', { title: e.target.value })} /><Letters text={o.title} max={CHATGPT_LIMITS.title} /></label>
+            <label>Text<input className="form-control" maxLength={CHATGPT_LIMITS.body} value={o.body} onChange={(e) => part('openai', { body: e.target.value })} /><Letters text={o.body} max={CHATGPT_LIMITS.body} /></label>
+            <small className="wide muted">OpenAI rejects promises you cannot prove, such as a guaranteed job.</small>
+          </div>
+          </fieldset>
+        </Section>}
           {/\[[^\]]+\]/.test(`${m ? `${c.primaryText} ${c.headline} ${c.description}` : ''} ${o ? `${o.title} ${o.body}` : ''}`) && <p className="alert alert-warning mt-3 mb-0">Fill in the parts in [square brackets] before you approve.</p>}
-        </Section>
       </fieldset>
 
       <div className="stack mt-3">
         <Section n={++step} title={editable ? 'Preview and approve' : 'Preview'}>
+          <p className="note" role="status">{total} {pending.length > 1 && 'That is all platforms together. '}A platform may spend more than the daily budget on some days and less on others.</p>
           {chosen.length > 1 && <div className="seg mb-3" role="group" aria-label="Platform to preview">{chosen.map((n) => <button key={n} type="button" aria-pressed={view === n} disabled={!!busy} onClick={() => { setShown(n); setFrame(null); }}>{shortName(n)}</button>)}</div>}
           {example ? <div className="preview-box"><div className="chat-example">
             {draft?.creative.hasMedia && !video && <img src={`/api/drafts/${draft.id}/media?v=${pictures}`} alt="The picture of the ad" />}

@@ -57,6 +57,7 @@ export function Finder<T>({ label, placeholder, url, read, show, onPick, many }:
   );
 }
 
+const FIRST = 'Choose an ad account first. Then you can search for places here.';
 const PASTE = 'To add several pincodes at once, paste them with commas or on separate lines.';
 /** Where a ChatGPT ad shows. Without an account the places can be seen but not searched. */
 export function PlacePicker({ accountId, places, onChange }: { accountId: string | null; places: PublishPlaceDto[]; onChange: (places: PublishPlaceDto[]) => void }) {
@@ -65,6 +66,7 @@ export function PlacePicker({ accountId, places, onChange }: { accountId: string
       many={{ accountId, room: CHATGPT_LIMITS.places - places.length, onFound: (d: { places: PublishPlaceDto[] }) => onChange([...places, ...d.places.filter((x) => !places.some((y) => y.id === x.id))]) }}
       onPick={(x) => { if (!places.some((y) => y.id === x.id)) onChange([...places, x]); }} />}
     {accountId && places.length < CHATGPT_LIMITS.places && <small className="muted">{PASTE}</small>}
+    {!accountId && !places.length && <small className="muted">{FIRST}</small>}
     {places.length > 0 && <ul className="city-list">{places.map((x) => (
       <li key={x.id}><b>{x.name}</b><button type="button" className="icon-btn" aria-label={`Remove ${x.name}`} onClick={() => onChange(places.filter((y) => y.id !== x.id))}><X size={16} /></button></li>))}</ul>}
   </>;
@@ -88,6 +90,7 @@ export function CityPicker({ accountId, cities, onChange }: { accountId: string 
       many={{ accountId, room: MOST - cities.length, onFound: (d: { cities: PublishCityDto[] }) => onChange([...cities, ...d.cities.map(picked).filter((x) => !cities.some((y) => same(y, x)))]) }}
       onPick={(x) => { const next = picked(x); if (!cities.some((y) => same(y, next))) onChange([...cities, next]); }} />}
     {accountId && cities.length < MOST && <small className="muted">{PASTE}</small>}
+    {!accountId && !cities.length && <small className="muted">{FIRST}</small>}
     {cities.length > 0 && <ul className="city-list">{cities.map((x) => (
       <li key={`${x.kind}:${x.key}`}><b>{x.name}</b>
         {x.kind ? <span className="muted">{WHOLE[x.kind]}</span> : <select className="form-select w-auto" aria-label={`Distance around ${x.name}`} value={x.radius ?? ''} onChange={(e) => onChange(cities.map((y) => (same(y, x) ? { ...y, radius: e.target.value ? Number(e.target.value) : null } : y)))}>
