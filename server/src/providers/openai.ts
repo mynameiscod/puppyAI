@@ -2,30 +2,41 @@ import type { Health } from '@puppy/shared';
 import { ProviderError, request, type AdDailyRow, type AdProvider, type CreativeInfo, type DailyRow, type DiscoveredAccount } from './types';
 
 /**
- * ChatGPT Ads, through OpenAI's Advertiser API. There is no sign-in for other tools: the advertiser creates a
- * read-only API key in Ads Manager (one key per ad account) and pastes it into Puppy, which only reads with it.
+ * ChatGPT Ads, through OpenAI's Advertiser API. There is no sign-in for other tools: the advertiser creates an
+ * API key in Ads Manager (one key per ad account) and pastes it into Puppy. This file only reads with it.
  */
 const BASE = 'https://api.ads.openai.com/v1';
 const NAME = 'ChatGPT Ads';
 
 function fail(status: number, body: any): never {
   const code = String(body?.error?.code ?? body?.error?.type ?? status);
-  if (status === 401) throw new ProviderError('reconnect', 'ChatGPT Ads did not accept the key. It may have been deleted. Paste a new read-only key.');
+  if (status === 401) throw new ProviderError('reconnect', 'ChatGPT Ads did not accept the key. It may have been deleted. Add a new one on the Ad networks page.');
   if (status === 403) throw new ProviderError('permission', 'This ChatGPT Ads key cannot read that ad account.');
   if (status === 429 || status >= 500) throw new ProviderError('temporary', 'ChatGPT Ads is busy or limiting requests right now.');
   throw new ProviderError('rejected', `ChatGPT Ads rejected the request (${code}).`);
 }
 
 type Params = [string, string][];
-async function get(path: string, params: Params, key: string): Promise<any> {
+export async function get(path: string, params: Params, key: string): Promise<any> {
   const query = new URLSearchParams(params).toString();
   const { status, body } = await request(NAME, `${BASE}${path}${query ? `?${query}` : ''}`, { headers: { Authorization: `Bearer ${key}` } });
   if (status >= 400) fail(status, body);
   return body;
 }
 
+/** Only for openai-control.ts. OpenAI's own words are shown, without links, because they say what to fix. */
+export async function post(path: string, key: string): Promise<any> {
+  const { status, body } = await request(NAME, `${BASE}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${key}` } });
+  if (status < 400) return body;
+  if (status === 403) throw new ProviderError('permission', 'ChatGPT Ads did not allow this change. The key in Puppy may be read-only. Create one that can manage ads, then use Replace key on the Ad networks page.');
+  const said = status !== 401 && status !== 429 && status < 500 && typeof body?.error?.message === 'string'
+    ? body.error.message.replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().replace(/[.:]$/, '').slice(0, 300) : '';
+  if (said) throw new ProviderError('rejected', `ChatGPT Ads did not accept this. ${said}.`);
+  return fail(status, body);
+}
+
 /** Follows `last_id` while `has_more`. Stopping early would under-report spend, so too many pages is an error. */
-async function getAll(path: string, params: Params, key: string): Promise<any[]> {
+export async function getAll(path: string, params: Params, key: string): Promise<any[]> {
   const out: any[] = [];
   let after = '';
   for (let page = 0; page < 200; page++) {

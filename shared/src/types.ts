@@ -31,6 +31,8 @@ export interface ConnectionDto {
   id: string; network: LiveNetwork; status: ConnectionStatus; login: string; isDemo: boolean;
   /** Meta only: the owner allowed Puppy to create ads with this login. */
   canPublish: boolean;
+  /** ChatGPT Ads only: the owner lets Puppy pause and restart ads with this key. */
+  canControl: boolean;
   tokenExpiresAt: string | null; connectedAt: string; accounts: AccountDto[];
 }
 
@@ -101,22 +103,24 @@ export interface AdRow extends AdNumbers {
   kind: AdKind | null; image: string | null; title: string; body: string; cta: string;
   /** The network can show its own preview of this ad, which plays videos. */
   canPreview: boolean;
-  /** Its Meta login allows changes. Whether this person may make them is a separate check. */
+  /** Its login or key allows changes. Whether this person may make them is a separate check. */
   canControl: boolean;
 }
 export type ControlLevel = 'campaign' | 'adset' | 'ad';
 export type ControlAction = 'pause' | 'restart';
-/** What can be done from a Meta status. Null when something above it decides, or Meta rejected or closed it. */
+/** What can be done from a network's status. Null when something above it decides, or the network rejected or closed it. */
 export const controlFor = (status: string): ControlAction | null =>
-  status === 'PAUSED' ? 'restart' : ['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW', 'PREAPPROVED', 'WITH_ISSUES', 'PENDING_BILLING_INFO'].includes(status) ? 'pause' : null;
-/** One campaign, ad set or ad, read from Meta at this moment. */
+  status.toUpperCase() === 'PAUSED' ? 'restart' : ['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW', 'PREAPPROVED', 'WITH_ISSUES', 'PENDING_BILLING_INFO'].includes(status.toUpperCase()) ? 'pause' : null;
+/** One campaign, ad set or ad, read from its network at this moment. */
 export interface ControlDto {
   level: ControlLevel; key: string; name: string; account: string; currency: string;
-  /** Its own switch. `status` is Meta's word, which also takes in what is above it. */
+  /** Its own switch. `status` is the network's word, which also takes in what is above it. */
   state: 'on' | 'paused' | 'closed'; status: string;
   dailyBudget: number | null; totalBudget: number | null; budgetOn: ControlLevel | null;
   /** Worth knowing before a restart. */
   warnings: string[];
+  /** Why it can only be restarted at the network itself. */
+  blocked: string | null;
 }
 export interface AdsetRow extends AdNumbers {
   key: string; network: LiveNetwork; account: string; campaignKey: string; campaign: string;
@@ -134,8 +138,8 @@ export interface AdsDto {
   networks: { network: LiveNetwork; groupLabel: string; resultsLabel: string; spend: number; results: number; costPerResult: number | null }[];
   adsets: AdsetRow[]; ads: AdRow[];
   campaigns: { key: string; name: string; status: string; canControl: boolean }[];
-  /** A real Meta account is connected with a login that only allows reading. */
-  metaReadOnly: boolean;
+  /** Networks where a real account could be paused from Puppy, but the owner has not turned that on. */
+  readOnly: LiveNetwork[];
   /** Accounts whose ad details could not be read, with the reason. */
   problems: { account: string; message: string }[];
   syncing: boolean;

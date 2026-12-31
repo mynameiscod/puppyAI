@@ -133,7 +133,7 @@ api.get('/connections', async (req, res) => {
     Connection.find({ tenantId }).sort({ connectedAt: 1 }), Account.find({ tenantId }).sort({ name: 1 }),
   ]);
   res.json(connections.map((c): ConnectionDto => ({
-    id: String(c._id), network: c.network, status: c.status, login: c.login, isDemo: c.isDemo, canPublish: c.canPublish,
+    id: String(c._id), network: c.network, status: c.status, login: c.login, isDemo: c.isDemo, canPublish: c.canPublish, canControl: c.canControl,
     tokenExpiresAt: c.tokenExpiresAt?.toISOString() ?? null, connectedAt: c.connectedAt.toISOString(),
     accounts: accounts.filter((a) => a.connectionId.equals(c._id)).map(toAccountDto),
   })));
@@ -167,7 +167,7 @@ api.post('/connections/meta/publish/start', requireAdCreator, body('connectionId
 });
 
 /**
- * Networks without a sign-in for other tools (ChatGPT Ads): the owner pastes a read-only key for one ad account.
+ * Networks without a sign-in for other tools (ChatGPT Ads): the owner pastes a key for one ad account.
  * The key is checked with the network, kept encrypted, and never sent back to the browser or written to logs.
  */
 api.post('/connections/:network/key', requireOwner, body('key').isString().trim().isLength({ min: 20, max: 400 }).matches(/^\S+$/), async (req, res) => {
@@ -196,6 +196,18 @@ api.post('/connections/:network/key', requireOwner, body('key').isString().trim(
   await logActivity(tenantId, name, `Added a ${networkName(network)} key for ${found.login}`);
   await useAccounts(connection, [found.account.externalId], name);
   res.status(201).json({ ok: true, account: found.account.name });
+});
+
+/** The owner's yes to pausing and restarting with a ChatGPT Ads key. OpenAI does not say what a key may do, so a read-only one is found out on the first change. */
+api.post('/connections/openai/control', requireOwner, body('connectionId').isString().isMongoId(), body('on').isBoolean({ strict: true }), async (req, res) => {
+  const { tenantId, name } = me(req);
+  const on = req.body.on as boolean;
+  if (on === true && !canCreateAds(me(req))) return void res.status(403).json({ error: 'Pause and restart is not open for your workspace yet.' });
+  const connection = validationResult(req).isEmpty()
+    ? await Connection.findOneAndUpdate({ _id: req.body.connectionId, tenantId, network: 'openai', isDemo: false }, { canControl: on }) : null;
+  if (!connection) return void res.status(404).json(notFound);
+  if (connection.canControl !== on) await logActivity(tenantId, name, `Turned ${on ? 'on' : 'off'} pause and restart for ${networkName('openai')} (${connection.login})`);
+  res.json({ ok: true });
 });
 
 async function findConnection(req: Request): Promise<ConnectionDoc | null> {

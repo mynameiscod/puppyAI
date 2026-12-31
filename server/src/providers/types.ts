@@ -32,7 +32,7 @@ export interface AdProvider {
   exchange?(code: string): Promise<Grant>;
   /** A second sign-in that also asks for permission to create ads. Only Meta has one. */
   publishAuthUrl?(state: string): string;
-  /** Key networks (ChatGPT Ads): the advertiser pastes a read-only key for one ad account. */
+  /** Key networks (ChatGPT Ads): the advertiser pastes a key for one ad account. */
   checkKey?(key: string): Promise<{ account: DiscoveredAccount; login: string }>;
   listAccounts(tokens: Tokens): Promise<{ accounts: DiscoveredAccount[]; warnings: string[] }>;
   fetchDaily(tokens: Tokens, account: { externalId: string; managerId?: string | null }, from: string, to: string): Promise<DailyRow[]>;

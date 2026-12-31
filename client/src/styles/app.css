@@ -425,7 +425,8 @@ section + section > .section-title { margin-top: 40px; }
   .kpi dd { font-size: 20px; line-height: 28px; }
   .welcome-logos { display: none; }
   .conn { flex-wrap: wrap; }
-  .conn-side { width: 100%; flex-direction: row; align-items: center; }
+  .conn-side { width: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
+  .conn-side > .d-flex { width: 100%; justify-content: flex-start !important; }
   .save-bar { bottom: 66px; }
   .live-grid { grid-template-columns: minmax(0, 1fr); }
 }

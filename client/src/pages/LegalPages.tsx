@@ -46,8 +46,8 @@ export function PrivacyPage() {
 
       <h2>How we use it</h2>
       <p>We use this information to show you your ads and results, point out problems, write the ad ideas and call reviews you ask for, keep Puppy secure, and send you emails about your account and your ads.</p>
-      <p>Puppy only reads from your ad accounts, unless ad creation is open to you and you turn it on for a Meta login. That is a separate sign-in at Meta. It lets Puppy create and change ads in that login’s ad accounts, and see its Facebook Pages and lead forms. Puppy then creates an ad only when the workspace owner approves it. When you add a picture or video, Puppy sends it to your ad account’s media library at Meta, so you can see a preview first. Every ad is created paused, and spends nothing until someone turns it on.</p>
-      <p>With the same permission, the workspace owner can pause and restart campaigns, ad sets and ads in that Meta login’s ad accounts, including ones made outside Puppy. Puppy does this only when the owner asks for it, and notes it in the activity list.</p>
+      <p>Puppy only reads from your ad accounts, unless ad creation is open to you and you turn it on for a Meta login, or you turn on pause and restart for ChatGPT Ads. Ad creation is a separate sign-in at Meta. It lets Puppy create and change ads in that login’s ad accounts, and see its Facebook Pages and lead forms. Puppy then creates an ad only when the workspace owner approves it. When you add a picture or video, Puppy sends it to your ad account’s media library at Meta, so you can see a preview first. Every ad is created paused, and spends nothing until someone turns it on.</p>
+      <p>With the same permission, the workspace owner can pause and restart campaigns, ad sets and ads in that Meta login’s ad accounts, including ones made outside Puppy. If the owner turns it on for ChatGPT Ads, the same is possible in that ad account, with the API key they gave us. Puppy does this only when the owner asks for it, and notes it in the activity list.</p>
       <p>We do not sell your information or use it to advertise to you.</p>
 
       <h2 id="leads">Leads and sales calls</h2>
@@ -74,6 +74,7 @@ export function PrivacyPage() {
         <li><b>Sarvam AI:</b> it receives call recordings and turns them into text. It is not used when your CRM already provides a transcript, unless you choose the recording.</li>
         <li><b>SearchAPI.io:</b> it receives the competitors and words you search for, and returns public ads. It does not receive your name or your ad results.</li>
         <li><b>Meta:</b> if you turn on ad creation, it receives the ads you prepare, and your requests to pause or restart ads.</li>
+        <li><b>OpenAI, for ChatGPT Ads:</b> if you turn on pause and restart, it receives your requests to pause or restart ads.</li>
       </ul>
       <p>Some of these companies may handle information outside your country, and may keep it for a time under their own terms. We may also share information when the law requires it. Other businesses using Puppy cannot see yours.</p>
 
@@ -131,7 +132,7 @@ export function TermsPage() {
 
       <h2>Ads you create with Puppy</h2>
       <p>Ad creation may not be open to every workspace. If it is open to you and you turn it on, Puppy creates ads in your business’s own Meta ad account when the workspace owner approves them. Use only accounts and Pages you are allowed to advertise with. Ads are created paused. You decide whether to turn them on, and Meta charges you directly for what they spend.</p>
-      <p>The owner can also pause and restart campaigns, ad sets and ads from Puppy. A restarted ad can spend money straight away. Pausing can take Meta a short time, and Meta may charge for what was shown until it stops. If it matters, check in Meta Ads Manager that the change was made.</p>
+      <p>The owner can also pause and restart campaigns, ad sets and ads from Puppy. A restarted ad can spend money straight away. Pausing can take the ad network a short time, and it may charge for what was shown until the ad stops. If it matters, check in the network’s own Ads Manager that the change was made.</p>
       <p>You are responsible for what your ads say and show, for having the right to use the pictures and videos in them, and for following Meta’s advertising rules and the law. Meta may reject an ad. Puppy’s budget limits are checked when an ad is approved. They do not stop spending at Meta, so watch your budgets there too.</p>
 
       <h2>Fair use</h2>

@@ -163,7 +163,8 @@ export function HomePage() {
             <ul className="home-stages">
               <li><b>Create and publish on Facebook and Instagram</b><Soon /></li>
               <li><b>Pause and restart on Facebook and Instagram</b><Soon /></li>
-              <li><b>The same for Google and ChatGPT Ads</b><span className="home-planned">Planned</span></li>
+              <li><b>Pause and restart on ChatGPT Ads</b><Soon /></li>
+              <li><b>Creating ads on Google and ChatGPT</b><span className="home-planned">Planned</span></li>
             </ul>
           </div>
           <Publish />
@@ -190,7 +191,7 @@ export function HomePage() {
           <dl>
             <div><dt><Logo id="meta" name="Meta" size={28} />Meta</dt><dd>Puppy reads your ad accounts, campaigns, ads and daily results. Creating, pausing and restarting ads needs a separate permission, which you give only if you want it.</dd></div>
             <div><dt><Logo id="google" name="Google" size={28} />Google</dt><dd>Puppy reads the email of the login you connect, your Google Ads account names, campaigns, ads and daily results. Google has one permission for viewing and managing ads. Today Puppy uses it only to read, and changes nothing in Google Ads.</dd></div>
-            <div><dt><Logo id="openai" name="ChatGPT" size={28} />ChatGPT</dt><dd>You connect with an API key from your ads account. Puppy reads your campaigns, ads and daily results.</dd></div>
+            <div><dt><Logo id="openai" name="ChatGPT" size={28} />ChatGPT</dt><dd>You connect with an API key from your ads account. Puppy reads your campaigns, ads and daily results. Pausing and restarting them is something you turn on yourself.</dd></div>
           </dl>
           <ul>
             <li><b>Nothing changes without you.</b> Puppy creates, pauses or restarts an ad only when you say so.</li>

@@ -129,7 +129,7 @@ export const NETWORKS: Network[] = rows.map(([id, name, blurb, category, region,
 
 export const LIVE_NETWORKS = ['meta', 'google', 'openai'] as const;
 export type LiveNetwork = (typeof LIVE_NETWORKS)[number];
-/** Networks connected by pasting a read-only key from the network, not by signing in. */
+/** Networks connected by pasting a key from the network, not by signing in. */
 export const KEY_NETWORKS: readonly LiveNetwork[] = ['openai'];
 export const connectsWithKey = (id: string) => KEY_NETWORKS.includes(id as LiveNetwork);
 export const isLiveNetwork = (v: unknown): v is LiveNetwork => LIVE_NETWORKS.includes(v as LiveNetwork);

@@ -1,29 +1,48 @@
 import type { ControlAction, ControlDto, ControlLevel } from '@puppy/shared';
-import { Account, AdMetric, logActivity, Metric, Tenant, type AccountDoc, type Id } from '../models';
-import { metaControl, type ChildStatus, type MetaObject } from '../providers/meta-control';
-import { WHOLE_UNITS } from '../providers/meta-publish';
+import { Account, AdMetric, Connection, logActivity, Metric, Tenant, type AccountDoc, type ConnectionDoc, type Id } from '../models';
+import type { AdControl, ChildStatus, ControlObject, Parents } from '../providers/ad-control';
+import { metaControl } from '../providers/meta-control';
+import { openaiControl } from '../providers/openai-control';
 import { money } from './dashboard';
 import { addDays, todayIn } from './dates';
 import { formatMoney, settingsOf } from './performance';
 import { DraftError } from './platforms';
 import { mainCurrency, publishLogin } from './publish';
+import { readTokens } from './sync';
+
+const CONTROLS: Partial<Record<string, AdControl>> = { meta: metaControl, openai: openaiControl };
 
 const FIELD = { campaign: 'campaignId', adset: 'adsetId', ad: 'adId' } as const;
-export const WORD: Record<ControlLevel, string> = { campaign: 'campaign', adset: 'ad set', ad: 'ad' };
+const word = (c: AdControl, level: ControlLevel) => (level === 'adset' ? c.group : level);
 const over = (end: Date | null, now: Date) => !!end && end <= now;
 
-interface Found { token: string; account: AccountDoc; id: string; object: MetaObject; adsets: ChildStatus[] }
+interface Found { control: AdControl; token: string; account: AccountDoc; id: string; object: ControlObject; parents: Parents; adsets: ChildStatus[] }
+
+/** Changing ads needs the owner's own yes on the Ad networks page: at Meta a second sign-in, for ChatGPT Ads a switch. */
+async function controlLogin(tenantId: Id, accountId: string): Promise<{ control: AdControl; token: string; account: AccountDoc }> {
+  const account = await Account.findOne({ _id: accountId, tenantId, isDemo: false });
+  if (!account) throw new DraftError('That ad account is no longer connected.');
+  const control = CONTROLS[account.network];
+  if (!control) throw new DraftError('Puppy cannot pause or restart ads on this network yet.');
+  if (account.network === 'meta') return { control, account, token: (await publishLogin(tenantId, 'meta', accountId)).token };
+  const connection = (await Connection.findOne({ _id: account.connectionId, tenantId, isDemo: false }).select('+sealedToken')) as ConnectionDoc | null;
+  if (!connection?.canControl) throw new DraftError(`Turn on pause and restart for ${control.name} on the Ad networks page first.`);
+  if (connection.status === 'needs_reconnect') throw new DraftError(`Add a new ${control.name} key on the Ad networks page first.`);
+  return { control, account, token: readTokens(connection).accessToken };
+}
 
 /** Only something Puppy has read for this workspace, in an ad account whose login allows changes. */
 async function find(tenantId: Id, level: ControlLevel, key: string): Promise<Found> {
   const [accountId, id] = key.split(':') as [string, string];
-  const { token, account } = await publishLogin(tenantId, 'meta', accountId);
-  const filter = { tenantId, accountId: account!._id, [FIELD[level]]: id };
-  if (!(await AdMetric.exists(filter)) && !(level === 'campaign' && await Metric.exists(filter))) throw new DraftError(`Puppy does not know this ${WORD[level]}. Update your numbers and try again.`);
-  const object = await metaControl.read(token, level, id);
-  if (object.account !== account!.externalId) throw new DraftError(`This ${WORD[level]} is not in that ad account.`);
-  const adsets = level === 'campaign' ? await metaControl.children(token, id, 'adsets') : [];
-  return { token, account: account!, id, object, adsets };
+  const { control, token, account } = await controlLogin(tenantId, accountId);
+  const filter = { tenantId, accountId: account._id, [FIELD[level]]: id };
+  const known = await AdMetric.findOne(filter).sort({ date: -1 }).select('adsetId campaignId');
+  if (!known && !(level === 'campaign' && await Metric.exists(filter))) throw new DraftError(`Puppy does not know this ${word(control, level)}. Update your numbers and try again.`);
+  const parents = { adsetId: known?.adsetId ?? '', campaignId: known?.campaignId ?? '' };
+  const object = await control.read(token, level, id, parents);
+  if (object.account !== null && object.account !== account.externalId) throw new DraftError(`This ${word(control, level)} is not in that ad account.`);
+  const adsets = level === 'campaign' ? await control.children(token, id, 'adsets') : [];
+  return { control, token, account, id, object, parents, adsets };
 }
 
 /** The most it can spend: a budget sits on the campaign or on its ad sets, never on an ad. */
@@ -54,35 +73,37 @@ async function ceilingWarning(tenantId: Id, account: AccountDoc, daily: number |
 }
 
 async function toDto(tenantId: Id, level: ControlLevel, key: string, f: Found, now: Date): Promise<ControlDto> {
-  const { object, account, adsets } = f;
-  const unit = WHOLE_UNITS.has(account.currency) ? 1 : 100;
+  const { control, object, account, adsets } = f;
+  const unit = control.unit(account.currency), what = word(control, level);
   const b = budgetOf(level, f, now);
   const dailyBudget = b.dailyBudget && b.dailyBudget / unit, totalBudget = b.totalBudget && b.totalBudget / unit;
   const state = object.own === 'ACTIVE' ? 'on' : object.own === 'PAUSED' ? 'paused' : 'closed';
   const warnings: string[] = [];
   if (state === 'paused') {
-    for (const a of object.above.filter((x) => x.own !== 'ACTIVE')) warnings.push(`Its ${WORD[a.level]} "${a.name}" is also paused. This ${WORD[level]} will not run until you restart that too.`);
-    if (level === 'campaign' && !adsets.some((s) => s.own === 'ACTIVE')) warnings.push('All of its ad sets are paused too. Nothing will run until you restart at least one of them.');
-    if (over(object.endsAt, now) || object.above.some((x) => over(x.endsAt, now))) warnings.push('Its end date has passed, so it will not run until you change that date in Meta Ads Manager.');
-    if (account.health === 'problem') warnings.push(`Meta reports a problem with this ad account: ${account.healthNote}. Ads may not run until it is fixed.`);
+    for (const a of object.above.filter((x) => x.own !== 'ACTIVE')) warnings.push(`Its ${word(control, a.level)} "${a.name}" is also paused. This ${what} will not run until you restart that too.`);
+    if (level === 'campaign' && !adsets.some((s) => s.own === 'ACTIVE')) warnings.push(`All of its ${control.group}s are paused too. Nothing will run until you restart at least one of them.`);
+    if (over(object.endsAt, now) || object.above.some((x) => over(x.endsAt, now))) warnings.push(`Its end date has passed, so it will not run until you change that date in ${control.manager}.`);
+    if (account.health === 'problem') warnings.push(`${control.name} reports a problem with this ad account: ${account.healthNote}. Ads may not run until it is fixed.`);
+    warnings.push(...object.issues ?? []);
     const ceiling = await ceilingWarning(tenantId, account, dailyBudget, now);
     if (ceiling) warnings.push(ceiling);
   }
-  return { level, key, name: object.name, account: account.name, currency: account.currency, state, status: object.effective, dailyBudget, totalBudget, budgetOn: b.budgetOn, warnings };
+  return { level, key, name: object.name, account: account.name, currency: account.currency, state, status: object.effective, dailyBudget, totalBudget, budgetOn: b.budgetOn, warnings, blocked: (state === 'paused' && object.blocked) || null };
 }
 
 export async function readControl(tenantId: Id, level: ControlLevel, key: string, now = new Date()): Promise<ControlDto> {
   return toDto(tenantId, level, key, await find(tenantId, level, key), now);
 }
 
-/** Saves Meta's new statuses, so every page agrees before the next hourly update. */
-async function save(tenantId: Id, level: ControlLevel, { token, account, id }: Found, effective: string): Promise<void> {
+/** Saves the network's new statuses, so every page agrees before the next hourly update. */
+async function save(tenantId: Id, level: ControlLevel, { control, token, account, id }: Found, status: string): Promise<void> {
   const mine = { tenantId, accountId: account._id };
-  if (level === 'ad') return void await AdMetric.updateMany({ ...mine, adId: id }, { adStatus: effective });
-  if (level === 'adset') await AdMetric.updateMany({ ...mine, adsetId: id }, { adsetStatus: effective });
-  else await Metric.updateMany({ ...mine, campaignId: id }, { campaignStatus: effective });
+  if (level === 'ad') return void await AdMetric.updateMany({ ...mine, adId: id }, { adStatus: status });
+  if (level === 'adset') await AdMetric.updateMany({ ...mine, adsetId: id }, { adsetStatus: status });
+  else await Metric.updateMany({ ...mine, campaignId: id }, { campaignStatus: status });
+  if (!control.cascades) return;
   // Pausing a campaign or ad set changes the state of everything inside it.
-  const [adsets, ads] = await Promise.all([level === 'campaign' ? metaControl.children(token, id, 'adsets') : [], metaControl.children(token, id, 'ads')]);
+  const [adsets, ads] = await Promise.all([level === 'campaign' ? control.children(token, id, 'adsets') : [], control.children(token, id, 'ads')]);
   const writes = [
     ...adsets.map((s) => ({ updateMany: { filter: { ...mine, adsetId: s.id }, update: { $set: { adsetStatus: s.effective } } } })),
     ...ads.map((a) => ({ updateMany: { filter: { ...mine, adId: a.id }, update: { $set: { adStatus: a.effective } } } })),
@@ -92,21 +113,22 @@ async function save(tenantId: Id, level: ControlLevel, { token, account, id }: F
 
 export async function changeControl(tenantId: Id, actor: string, level: ControlLevel, key: string, action: ControlAction): Promise<{ status: string }> {
   const found = await find(tenantId, level, key);
-  const { token, id, object } = found;
+  const { control, token, id, object, parents } = found, what = word(control, level);
   const want = action === 'pause' ? 'PAUSED' : 'ACTIVE';
-  if (object.own !== 'ACTIVE' && object.own !== 'PAUSED') throw new DraftError(`This ${WORD[level]} is archived or deleted at Meta, so it cannot be changed.`);
+  if (object.own !== 'ACTIVE' && object.own !== 'PAUSED') throw new DraftError(`This ${what} is archived or deleted at ${control.name}, so it cannot be changed.`);
+  if (action === 'restart' && object.own === 'PAUSED' && object.blocked) throw new DraftError(object.blocked);
   const changed = object.own !== want;
   if (changed) {
-    await metaControl.setStatus(token, id, want);
-    await logActivity(tenantId, actor, `${action === 'pause' ? 'Paused' : 'Restarted'} the ${WORD[level]} "${object.name}" on Meta`);
+    await control.setStatus(token, level, id, want);
+    await logActivity(tenantId, actor, `${action === 'pause' ? 'Paused' : 'Restarted'} the ${what} "${object.name}" on ${control.name}`);
   }
   // The change is made. A problem reading it back must not look like a failure.
   let status = changed ? want : object.effective;
   const note = (e: unknown) => console.warn(`[control] ${level} status not read back: ${(e as Error).message}`);
   if (changed) {
-    // Meta can answer with the old state for a moment.
-    await metaControl.read(token, level, id).then((now) => { if (now.own === want) status = now.effective; }, note);
+    // The network can answer with the old state for a moment.
+    await control.read(token, level, id, parents).then((now) => { if (now.own === want) status = now.effective; }, note);
   }
-  await save(tenantId, level, found, status).catch(note);
+  await save(tenantId, level, found, control.cascades ? status : want).catch(note);
   return { status };
 }

@@ -33,14 +33,23 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
     } },
   ]);
 
-  const ids = accounts.filter((a) => a.network === 'meta' && !a.isDemo).map((a) => a.connectionId);
-  const logins = new Set((await Connection.find({ tenantId, _id: { $in: ids }, canPublish: true, status: { $ne: 'needs_reconnect' } }).select('_id')).map((c) => String(c._id)));
-  const canControl = (a: { network: string; isDemo: boolean; connectionId: Id }) => a.network === 'meta' && !a.isDemo && logins.has(String(a.connectionId));
+  const changeable = accounts.filter((a) => (a.network === 'meta' || a.network === 'openai') && !a.isDemo);
+  const logins = new Set((await Connection.find({ tenantId, _id: { $in: changeable.map((a) => a.connectionId) }, $or: [{ network: 'meta', canPublish: true }, { network: 'openai', canControl: true }], status: { $ne: 'needs_reconnect' } }).select('_id')).map((c) => String(c._id)));
+  const canControl = (a: { isDemo: boolean; connectionId: Id }) => !a.isDemo && logins.has(String(a.connectionId));
   const campaignRows = await Metric.aggregate<{ _id: { a: Id; c: string }; name: string; status: string }>([
     { $match: { tenantId, accountId: { $in: accounts.map((a) => a._id) }, date: { $gte: from } } },
     { $sort: { date: 1 } },
     { $group: { _id: { a: '$accountId', c: '$campaignId' }, name: { $last: '$campaignName' }, status: { $last: '$campaignStatus' } } },
   ]);
+
+  const campaignStatus = new Map(campaignRows.map((c) => [`${c._id.a}:${c._id.c}`, c.status]));
+  /** ChatGPT Ads gives each thing only its own switch, so what is above it is added here, in the way Meta does it. */
+  const withAbove = (network: string, own: string, campaignKey: string, adsetStatus = '') => {
+    if (network !== 'openai' || !isRunning(own)) return own;
+    const campaign = campaignStatus.get(campaignKey);
+    if (campaign && !isRunning(campaign)) return `CAMPAIGN_${campaign.toUpperCase()}`;
+    return adsetStatus && !isRunning(adsetStatus) ? `AD_GROUP_${adsetStatus.toUpperCase()}` : own;
+  };
 
   const creatives = await Creative.find({ tenantId, accountId: { $in: accounts.map((a) => a._id) }, creativeId: { $in: [...new Set(rows.map((r) => r.creativeId).filter(Boolean))] } });
   const look = new Map(creatives.map((c) => [`${c.accountId}:${c.creativeId}`, c]));
@@ -48,13 +57,14 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
   const pairs = rows.map((r) => {
     const account = byId.get(String(r._id.a))!;
     const c = look.get(`${r._id.a}:${r.creativeId}`);
+    const adStatus = withAbove(account.network, r.adStatus, `${r._id.a}:${r.campaignId}`, r.adsetStatus);
     const ad: AdRow = {
       key: `${r._id.a}:${r._id.ad}`, network: account.network, account: account.name,
       campaignKey: `${r._id.a}:${r.campaignId}`, campaign: r.campaignName || 'Unnamed campaign',
       adsetKey: `${r._id.a}:${r.adsetId}`, adset: r.adsetName || (account.network === 'meta' ? 'Unnamed ad set' : 'Unnamed ad group'),
-      name: r.adName || 'Unnamed ad', status: r.adStatus,
+      name: r.adName || 'Unnamed ad', status: adStatus,
       // Meta's status already includes the ad set and campaign. Google's does not.
-      running: isRunning(r.adStatus) && (account.network === 'meta' || isRunning(r.adsetStatus)),
+      running: isRunning(adStatus) && (account.network === 'meta' || isRunning(r.adsetStatus)),
       kind: (c?.kind as AdKind | undefined) ?? null, image: c?.imageType ? `/api/ad-images/${c._id}` : null,
       title: c?.title ?? '', body: c?.body ?? '', cta: c?.cta ?? '',
       canPreview: account.network === 'meta' && !account.isDemo, canControl: canControl(account),
@@ -72,9 +82,9 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
     if (p.ad.image && entry.images.length < 3) entry.images.push(p.ad.image);
     sets.set(p.ad.adsetKey, entry);
   }
-  const adsets: AdsetRow[] = [...sets.values()].map(({ first: { r, ad }, sum, ads: count, images }) => ({
+  const adsets: AdsetRow[] = [...sets.values()].map(({ first: { r, ad }, sum, ads: count, images }) => ({ ad, sum, count, images, status: withAbove(ad.network, r.adsetStatus, ad.campaignKey) })).map(({ ad, sum, count, images, status }) => ({
     key: ad.adsetKey, network: ad.network, account: ad.account, campaignKey: ad.campaignKey, campaign: ad.campaign,
-    name: ad.adset, status: r.adsetStatus, running: isRunning(r.adsetStatus), ads: count, images, canControl: ad.canControl, ...numbers(sum),
+    name: ad.adset, status, running: isRunning(status), ads: count, images, canControl: ad.canControl, ...numbers(sum),
   })).sort((a, b) => b.spend - a.spend);
 
   const networks = LIVE_NETWORKS.filter((n) => accounts.some((a) => a.network === n)).map((network) => {
@@ -90,7 +100,7 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
     choices: inCurrency.map((a) => ({ id: String(a._id), name: a.name, network: a.network })), selected: picked.map((a) => String(a._id)),
     networks, adsets, ads,
     campaigns: campaignRows.map((c) => ({ key: `${c._id.a}:${c._id.c}`, name: c.name || 'Unnamed campaign', status: c.status, canControl: canControl(byId.get(String(c._id.a))!) })),
-    metaReadOnly: ids.some((id) => !logins.has(String(id))),
+    readOnly: LIVE_NETWORKS.filter((n) => changeable.some((a) => a.network === n && !logins.has(String(a.connectionId)))),
     problems: accounts.filter((a) => a.adsError).map((a) => ({ account: a.name, message: a.adsError! })),
     syncing: allAccounts.some((a) => a.syncState === 'queued' || a.syncState === 'syncing'),
   };

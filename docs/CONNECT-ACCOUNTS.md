@@ -56,6 +56,17 @@ On a live site set up before ad creation existed, copy the `/api/drafts/` block 
 
 Google has a single ads permission that covers reading and editing, so its consent screen says "manage". Puppy contains only read requests.
 
+## ChatGPT Ads
+
+ChatGPT Ads has no sign-in for other tools. The owner makes an API key at [ads.openai.com/settings](https://ads.openai.com/settings) and pastes it on **Ad networks**. One key covers one ad account.
+
+A read-only key is enough to see numbers. To pause and restart from the **Ads** page:
+
+1. Make a key that can manage ads. If Puppy already has a read-only one, choose **Replace key**.
+2. Choose **Turn on pause and restart** on the connection. The same people see this as see ad creation for Meta.
+
+OpenAI does not tell Puppy what a key may do. If the key is read-only, the first pause fails with a message saying so, and nothing changes. A campaign that OpenAI paused itself can only be restarted in ChatGPT Ads Manager.
+
 ## If something fails
 
 | What you see | Likely reason |

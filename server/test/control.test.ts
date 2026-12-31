@@ -158,6 +158,6 @@ test('only an owner allowed to create ads, with a login that allows it, and only
   await change(owner, 'ad', key('30'), 'delete').expect(400);
   await Connection.updateOne({ _id: connection._id }, { canPublish: false });
   expect((await change(owner, 'ad', key('30'), 'pause').expect(400)).body.error).toMatch(/Turn on ad creation/);
-  expect((await owner.get('/api/ads?days=7')).body).toMatchObject({ metaReadOnly: true, ads: [{ canControl: false }, { canControl: false }, { canControl: false }] });
+  expect((await owner.get('/api/ads?days=7')).body).toMatchObject({ readOnly: ['meta'], ads: [{ canControl: false }, { canControl: false }, { canControl: false }] });
   expect(sent).toEqual([]);
 });

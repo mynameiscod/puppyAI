@@ -78,14 +78,14 @@ function AdCreation({ open, onSaved }: { open: boolean; onSaved: () => Promise<v
       <span className="mail-icon"><SquarePlus size={24} aria-hidden /></span>
       <div>
         <h2 id="open-title">Ad creation for customers</h2>
-        <small className="muted">{open ? 'On. Every company owner can create, pause and restart ads in their own Meta account, after turning on ad creation for their Meta login.' : 'Off. Only Puppy admins can create, pause and restart ads. Turn it on after Meta approves the ad creation permissions for your app.'}</small>
+        <small className="muted">{open ? 'On. Every company owner can create, pause and restart ads in their own Meta account, after turning on ad creation for their Meta login. They can also turn on pause and restart for ChatGPT Ads.' : 'Off. Only Puppy admins can create, pause and restart ads. Turn it on after Meta approves the ad creation permissions for your app.'}</small>
         {error && <p className="text-danger small mb-0" role="alert">{error}</p>}
       </div>
       <Form.Check type="switch" id="ad-creation" aria-labelledby="open-title" checked={open} disabled={busy} onChange={() => (open ? void save(false) : setAsking(true))} />
       <Modal show={asking} onHide={() => !busy && setAsking(false)} centered aria-labelledby="open-ask">
         <Modal.Header closeButton><Modal.Title id="open-ask">Let all customers create ads?</Modal.Title></Modal.Header>
         <Modal.Body>
-          <p>Every company owner will see <b>Create ads</b>. They create ads in their own Meta account, paused, and pay Meta themselves.</p>
+          <p>Every company owner will see <b>Create ads</b>. They create ads in their own Meta account, paused, and pay Meta themselves. They can also pause and restart their own Meta and ChatGPT ads.</p>
           <p className="mb-0">Check first that Meta has approved the ad creation permissions for your app. Until then, customers get stuck on Meta’s sign-in page. You can turn this off again at any time.</p>
         </Modal.Body>
         <Modal.Footer>

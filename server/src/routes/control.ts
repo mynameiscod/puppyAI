@@ -7,13 +7,14 @@ import { ProviderError } from '../providers';
 import { changeControl, readControl } from '../services/control';
 import { DraftError } from '../services/platforms';
 
-/** Pausing and restarting at Meta. Only the owner, and only while ad creation is open to them. */
+/** Pausing and restarting at an ad network. Only the owner, and only while ad creation is open to them. */
 export const control = Router();
 control.use(requireUser, requireAdCreator);
 
 const me = (req: Request) => req.session as Session;
 const LEVELS = ['campaign', 'adset', 'ad'];
-const KEY = /^[a-f0-9]{24}:\d{1,30}$/;
+// Meta's ids are digits. ChatGPT Ads' look like cmpn_123.
+const KEY = /^[a-f0-9]{24}:[A-Za-z0-9_-]{1,80}$/;
 
 async function answer(req: Request, res: Response, key: string, run: () => Promise<unknown>): Promise<void> {
   if (!validationResult(req).isEmpty()) return void res.status(400).json({ error: 'That request is not valid.' });

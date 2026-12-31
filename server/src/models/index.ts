@@ -44,6 +44,8 @@ const connectionSchema = new Schema({
   grantedScopes: { type: [String], default: [] },
   // Turned on only by the ad creation sign-in, never by a normal one.
   canPublish: { type: Boolean, default: false },
+  // ChatGPT Ads only: the owner lets Puppy pause and restart with this key. At Meta, canPublish covers it.
+  canControl: { type: Boolean, default: false },
   connectedAt: { type: Date, required: true },
 }, { timestamps: true });
 connectionSchema.index({ tenantId: 1, network: 1, externalUserId: 1 }, { unique: true });
