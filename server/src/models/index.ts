@@ -237,7 +237,8 @@ const adDraftSchema = new Schema({
   startDate: { type: String, default: '' },
   endDate: { type: String, default: null },
   targeting: {
-    cities: { type: [{ key: String, name: String, radius: { type: Number, default: null }, _id: false }], default: [] },
+    // Cities, and with a `kind` whole states or countries.
+    cities: { type: [{ key: String, name: String, radius: { type: Number, default: null }, kind: { type: String, enum: ['region', 'country'] }, country: String, region: String, _id: false }], default: [] },
     ageMin: { type: Number, default: 18 }, ageMax: { type: Number, default: 65 },
     genders: { type: String, enum: ['all', 'men', 'women'], default: 'all' },
     // Meta's own number for each language, with its name to show. Empty means every language.
@@ -446,6 +447,9 @@ export const Watch = model('CompetitorWatch', watchSchema);
 export const CompetitorAd = model('CompetitorAd', competitorAdSchema);
 export const IdeaSet = model('IdeaSet', ideaSetSchema);
 export const AdDraft = model('AdDraft', adDraftSchema);
+/** Where cities and states lie. Public facts, the same for every workspace. */
+const mapAreaSchema = new Schema({ _id: String, area: { type: Schema.Types.Mixed, default: null }, expiresAt: { type: Date, required: true, expires: 0 } });
+export const MapArea = model('MapArea', mapAreaSchema);
 export const Alert = model('Alert', alertSchema);
 export const Crm = model('CrmConnection', crmSchema);
 export const CrmLead = model('CrmLead', crmLeadSchema);

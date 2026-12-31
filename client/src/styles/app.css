@@ -951,6 +951,15 @@ div.legend > span > i { margin: 0; width: 10px; height: 10px; border-radius: 3px
 .city-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 8px; }
 .city-list li { display: flex; align-items: center; gap: 10px; }
 .city-list b { flex: 1; min-width: 0; }
+.area-box { display: grid; gap: 4px; margin-top: 4px; }
+.area-map { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--line); border-radius: var(--puppy-radius-md); background: #E8F1EB; }
+.area-map img { position: absolute; max-width: none; }
+.area-map svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.area-map .area { fill: rgba(37, 99, 235, .18); stroke: #2563EB; stroke-width: 2.5; }
+.area-map .edge { fill: none; stroke: #103D32; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.area-map .spot { fill: #2563EB; stroke: #fff; stroke-width: 1.5; }
+.area-map text { fill: #142E25; stroke: #fff; stroke-width: 4; paint-order: stroke; font-size: 15px; font-weight: 600; text-anchor: middle; }
+.area-map a { position: absolute; right: 0; bottom: 0; padding: 1px 6px; background: rgba(255, 255, 255, .85); color: #142E25; font-size: 11px; }
 .ad-switch { display: flex; gap: 10px; margin: 0; }
 .ad-switch small { display: block; }
 .media-row, .ad-send { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }

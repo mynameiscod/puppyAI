@@ -67,7 +67,7 @@ async function setup(over: Record<string, any> = {}, { canPublish = true, perfor
 test('an ad set: budget in paise, last day, and an audience where only the change differs', async () => {
   const { look, save, sent, agent } = await setup();
   expect(await look('adset', '20')).toMatchObject({ network: 'meta', dailyBudget: 500, totalBudget: null, ends: true, endDate: null, note: null, places: null, hints: null,
-    audience: { cities: [{ key: '1', name: 'Hyderabad, Telangana', radius: 25 }, { key: '2', name: 'Pune', radius: 16 }], ages: { min: 20, max: 30 }, genders: 'all' } });
+    audience: { cities: [{ key: '1', name: 'Hyderabad, Telangana', radius: 25, country: 'IN' }, { key: '2', name: 'Pune', radius: 16 }], ages: { min: 20, max: 30 }, genders: 'all' } });
   const end = addDays(today, 9);
   expect((await save('adset', '20', { name: 'Set 2', dailyBudget: 650.5, endDate: end, ages: { min: 21, max: 35 }, genders: 'women', cities: [{ key: '2', name: 'Pune', radius: 16 }, { key: '3', name: 'Warangal', radius: null }] })).body).toEqual({ ok: true, review: false });
   expect(sent).toEqual([{ path: '/20', fields: { name: 'Set 2', daily_budget: 65050, end_time: dayStart(addDays(end, 1), TZ).getTime() / 1000,
@@ -90,7 +90,7 @@ test('a last day is taken away with a zero, but not from a total budget', async 
 });
 
 test('what Puppy cannot show whole is left alone and explained', async () => {
-  const { look, save, sent } = await setup({ 20: { targeting: { geo_locations: { countries: ['IN'], cities: [HYD] }, age_min: 18, targeting_automation: { advantage_audience: 1 } } } });
+  const { look, save, sent } = await setup({ 20: { targeting: { geo_locations: { zips: [{ key: 'IN:500001' }], cities: [HYD] }, age_min: 18, targeting_automation: { advantage_audience: 1 } } } });
   expect(await look('adset', '20')).toMatchObject({ audience: { cities: null, ages: null, genders: null }, note: expect.stringMatching(/not only cities.*Advantage\+/) });
   expect((await save('adset', '20', { cities: [{ key: '3', name: 'X', radius: null }], genders: 'men', ages: { min: 18, max: 20 } })).status).toBe(400);
   expect(await look('campaign', '10')).toMatchObject({ dailyBudget: null, ends: false, note: expect.stringMatching(/on its ad sets/) });
@@ -171,4 +171,17 @@ test('a higher budget on an ad made in Puppy respects the limits, and its draft 
   expect((await save('adset', '20', { dailyBudget: 950 }, { sure: true })).body.ok).toBe(true);
   await save('ad', '30', { title: 'New head' });
   expect((await AdDraft.findById(d._id))!.toObject()).toMatchObject({ creative: { headline: 'Old head' }, targets: { meta: { dailyBudget: 950, status: 'in_review' } } });
+});
+
+test('states and countries can be added and taken away, and a city inside a chosen state is refused', async () => {
+  const AP = { key: '1', name: 'Andhra Pradesh', country: 'IN' }, both = { cities: [{ ...HYD, region_id: '5' }], regions: [AP], location_types: ['home', 'recent'] };
+  const { look, save, sent } = await setup({ 20: { targeting: { geo_locations: both, age_min: 18 } } });
+  const now = (await look('adset', '20')).audience.cities;
+  expect(now).toEqual([{ key: '1', name: 'Hyderabad, Telangana', radius: 25, country: 'IN', region: '5' }, { key: '1', name: 'Andhra Pradesh, India', radius: null, kind: 'region', country: 'IN' }]);
+  const US = { key: 'US', name: 'United States', radius: null, kind: 'country', country: 'US' };
+  expect((await save('adset', '20', { cities: [now[0], { key: '5', name: 'Telangana, India', radius: null, kind: 'region', country: 'IN' }] })).body.error).toMatch(/Hyderabad.*already inside Telangana/);
+  expect((await save('adset', '20', { cities: [now[0], US] })).status).toBe(200);
+  expect(sent.at(-1)!.fields.targeting.geo_locations).toEqual({ cities: both.cities, countries: ['US'], location_types: ['home', 'recent'] });
+  expect((await save('adset', '20', { cities: [now[1]] })).status).toBe(200);
+  expect(sent.at(-1)!.fields.targeting.geo_locations).toEqual({ regions: [{ key: '1' }], location_types: ['home', 'recent'] });
 });

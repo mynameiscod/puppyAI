@@ -1,24 +1,29 @@
-import { DRAFT_LIMITS, PUBLISH_CTAS } from '@puppy/shared';
+import { DRAFT_LIMITS, insideOf, insideText, PUBLISH_CTAS } from '@puppy/shared';
 import { metaEditing } from '../../providers/meta-edit';
-import { WHOLE_UNITS } from '../../providers/meta-publish';
+import { geoOf, WHOLE_UNITS } from '../../providers/meta-publish';
 import { addDays, dayStart, todayIn } from '../dates';
 import { formatMoney } from '../performance';
+import { countryName, placeOf } from '../places';
 import { DraftError } from '../platforms';
 import { differs, NOTHING, type Editor, type Now } from './types';
 
 type City = NonNullable<NonNullable<Now['audience']>['cities']>[number];
 const MANAGER = 'Meta Ads Manager';
 const kmOf = (c: any): number | null => (Number(c.radius) > 0 ? Math.round(Number(c.radius) * (c.distance_unit === 'mile' ? 1.609344 : 1)) : null);
-const cityOf = (c: any): City => ({ key: String(c.key), name: [c.name, c.region].filter(Boolean).join(', ') || String(c.key), radius: kmOf(c) });
+const cityOf = (c: any): City => placeOf({ key: String(c.key), name: [c.name, c.region].filter(Boolean).join(', ') || String(c.key), radius: kmOf(c), country: c.country, region: c.region_id && String(c.region_id) });
+const regionOf = (r: any): City => placeOf({ key: String(r.key), name: [r.name ?? String(r.key), r.country && countryName(r.country)].filter(Boolean).join(', '), kind: 'region', country: r.country });
+const countryOf = (code: string): City => placeOf({ key: code, name: countryName(code), kind: 'country', country: code });
+const LISTS = ['cities', 'regions', 'countries'];
 const website = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\//.test(v) && !/^https?:\/\/(fb\.me|m\.me|wa\.me|api\.whatsapp\.com)(\/|$)/.test(v);
 const NO_LINK = /^(WHATSAPP_MESSAGE|MESSAGE_PAGE|INSTAGRAM_MESSAGE|CALL_NOW|CALL)$/;
 
 function audienceOf(t: any): { audience: Now['audience']; note: string | null } {
   const notes: string[] = [], geo = t?.geo_locations ?? {};
-  // Only a plain list of cities can be shown whole. Changing part of a mix would hide what else is in it.
-  const mixed = Object.entries(geo).some(([k, v]) => !['cities', 'location_types'].includes(k) && Array.isArray(v) && v.length);
-  const cities = !mixed && geo.cities?.length ? geo.cities.map(cityOf) : null;
-  if (!cities) notes.push(`Its places are not only cities, so they can be changed in ${MANAGER}.`);
+  // Pins, postcodes and the like cannot be shown. Changing part of such a mix would hide what else is in it.
+  const mixed = Object.entries(geo).some(([k, v]) => ![...LISTS, 'location_types'].includes(k) && Array.isArray(v) && v.length);
+  const all = [...(geo.cities ?? []).map(cityOf), ...(geo.regions ?? []).map(regionOf), ...(geo.countries ?? []).map(countryOf)];
+  const cities = !mixed && all.length ? all : null;
+  if (!cities) notes.push(`Its places are not only cities, states and countries, so they can be changed in ${MANAGER}.`);
   const auto = t?.targeting_automation?.advantage_audience === 1;
   if (auto) notes.push(`Advantage+ audience is on, so Meta decides about ages and gender. That can be changed in ${MANAGER}.`);
   const g = Array.isArray(t?.genders) ? t.genders.map(Number) : [];
@@ -107,13 +112,15 @@ export const metaEditor: Editor = {
       // Meta replaces the whole audience, so everything else in it is sent back as it was.
       const t = structuredClone(raw.targeting ?? {}), before = said.length;
       if (a.cities && differs(ask.cities, a.cities)) {
-        if (!ask.cities!.length) throw new DraftError('Choose at least one city.');
-        const same = new Map<string, any>(raw.targeting.geo_locations.cities.map((c: any) => [String(c.key), c]));
-        t.geo_locations.cities = ask.cities!.map((c) => {
-          const had = same.get(c.key);
-          return had && kmOf(had) === c.radius ? had : { key: c.key, ...(c.radius !== null && { radius: c.radius, distance_unit: 'kilometer' }) };
-        });
-        said.push(`cities to ${ask.cities!.map((c) => c.name).join('; ').slice(0, 200)}`);
+        if (!ask.cities!.length) throw new DraftError('Choose at least one city, state or country.');
+        const inside = insideOf(ask.cities!);
+        if (inside) throw new DraftError(insideText(inside));
+        const same = new Map<string, any>((raw.targeting.geo_locations.cities ?? []).map((c: any) => [String(c.key), c]));
+        for (const k of LISTS) delete t.geo_locations[k];
+        Object.assign(t.geo_locations, geoOf(ask.cities!.map((c) => ({ key: c.key, radiusKm: c.radius, kind: c.kind }))));
+        // A city that did not change goes back exactly as Meta gave it.
+        if (t.geo_locations.cities) t.geo_locations.cities = ask.cities!.filter((c) => !c.kind).map((c, i) => { const had = same.get(c.key); return had && kmOf(had) === c.radius ? had : t.geo_locations.cities[i]; });
+        said.push(`places to ${ask.cities!.map((c) => c.name).join('; ').slice(0, 200)}`);
       }
       if (a.ages && differs(ask.ages, a.ages)) {
         if (ask.ages!.min > ask.ages!.max) throw new DraftError('The youngest age must not be above the oldest age.');

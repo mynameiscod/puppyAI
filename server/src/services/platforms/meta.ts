@@ -88,7 +88,7 @@ export const meta: AdPlatform = {
       const a = d.targeting!, start = dayStart(d.startDate, account.timezone);
       return metaPublisher.createAdSet(token, act, {
         name: d.name, campaignId, goal, pageId: t.pageId, dailyBudgetMicros: Math.round(t.dailyBudget * 1e6),
-        cities: a.cities.map((c) => ({ key: c.key!, radiusKm: c.radius ?? null })), ageMin: a.ageMin, ageMax: a.ageMax,
+        cities: a.cities.map((c) => ({ key: c.key!, radiusKm: c.kind ? null : c.radius ?? null, ...(c.kind && { kind: c.kind }) })), ageMin: a.ageMin, ageMax: a.ageMax,
         gender: a.genders, locales: a.languages.map((l) => l.key!), advantageAudience: a.advantageAudience,
         startAt: start.getTime() > Date.now() ? start : null, endAt: d.endDate ? dayStart(addDays(d.endDate, 1), account.timezone) : null,
       });

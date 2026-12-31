@@ -369,7 +369,7 @@ export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
         </Section>
 
         {m && <Section n={++step} title={o ? 'Audience on Meta' : 'Audience'}>
-          <div className="ad-field"><span>Cities</span>
+          <div className="ad-field"><span>Places</span>
             <CityPicker accountId={(editable && account?.id) || null} cities={t.cities} onChange={(cities) => aim({ cities })} />
           </div>
           <div className="idea-fields three">

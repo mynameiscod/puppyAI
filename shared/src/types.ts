@@ -124,7 +124,19 @@ export interface ControlDto {
   /** Why it can only be restarted at the network itself. */
   blocked: string | null;
 }
-export interface EditCity { key: string; name: string; radius: number | null }
+/** A place on Meta: a city, or with `kind` a whole state or country. Only a city has a radius, in kilometres. `country` (its code) and `region` (Meta's key of its state) tell what lies inside what. */
+export interface EditCity { key: string; name: string; radius: number | null; kind?: 'region' | 'country'; country?: string; region?: string }
+/** The first place that lies inside another one of the list, with that other one. */
+export function insideOf(list: EditCity[]): [inner: EditCity, outer: EditCity] | null {
+  for (const x of list) {
+    const outer = list.find((y) => (y.kind === 'country' && x.kind !== 'country' && x.country === y.key) || (y.kind === 'region' && !x.kind && x.region === y.key));
+    if (outer) return [x, outer];
+  }
+  return null;
+}
+export const insideText = ([inner, outer]: [EditCity, EditCity]) => `${inner.name} is already inside ${outer.name}. Remove one of them.`;
+/** Where a place lies. `rings` are the outlines of its boundary as [latitude, longitude], empty when none is known. */
+export interface MapAreaDto { lat: number; lon: number; rings: [number, number][][] }
 export type EditGender = 'all' | 'men' | 'women';
 /** One campaign, ad set (ad group) or ad at its network, as it is at this moment. What it does not have, or Puppy cannot change, is null. */
 export interface EditDto {
@@ -241,7 +253,8 @@ export interface PublishPlaceDto { id: string; name: string }
 /** A conversion that is set up in ChatGPT Ads Manager. */
 export interface PublishGoalDto { id: string; name: string }
 export interface PublishFormDto { id: string; name: string }
-export interface PublishCityDto { key: string; name: string; region: string; country: string }
+/** A city, state or country at Meta. */
+export interface PublishCityDto { key: string; name: string; region: string; country: string; kind: 'city' | 'region' | 'country'; countryCode: string; regionKey: string }
 /** `key` is Meta's own number for the language. */
 export interface PublishLanguageDto { key: number; name: string }
 export type DraftStatus = 'draft' | 'approved' | 'publishing' | 'published' | 'in_review' | 'active' | 'rejected' | 'failed';
@@ -270,8 +283,8 @@ export interface AdDraftDto {
   id: string; name: string; targets: DraftTargetDto[]; ideaSetId: string | null; ideaIndex: number | null;
   objective: AdGoal; link: string; startDate: string; endDate: string | null;
   targeting: {
-    /** In kilometres. Null means the city itself. */
-    cities: { key: string; name: string; radius: number | null }[];
+    /** Cities, states and countries. */
+    cities: EditCity[];
     ageMin: number; ageMax: number; genders: 'all' | 'men' | 'women'; languages: PublishLanguageDto[]; advantageAudience: boolean;
   };
   creative: { format: 'image' | 'video'; primaryText: string; headline: string; description: string; cta: IdeaCta; hasMedia: boolean };

@@ -13,7 +13,9 @@ import { Account, AdDraft, logActivity, type AdDraftDoc } from '../models';
 import { ProviderError } from '../providers';
 import { metaPublisher } from '../providers/meta-publish';
 import { openaiPublisher } from '../providers/openai-publish';
+import { areaOf } from '../providers/osm';
 import { mediaPath } from '../services/media-path';
+import { isPlaceList, placeOf } from '../services/places';
 import { isHints, isPlaces } from './control';
 import { DraftError, PLATFORMS } from '../services/platforms';
 import { asRead, canEdit, createDraftFromIdea, createEmptyDraft, failStale, firstAccount, isId, isOpen, openTargets, overDailyLimit, platform, previewOf, publishLogin, removeDraft, toDraftDto, validateDraft } from '../services/publish';
@@ -92,8 +94,7 @@ drafts.put('/:id',
   body('objective').optional().isIn(['leads', 'traffic']), text('link', 1000),
   body('startDate').optional().isString().matches(day), body('endDate').optional().custom((v) => v === null || (typeof v === 'string' && day.test(v))),
   // Meta allows 17 to 80 km around a city.
-  body('targeting.cities').optional().custom((v) => Array.isArray(v) && v.length <= 50 && v.every((c) => c && typeof c.key === 'string' && /^\d{1,30}$/.test(c.key)
-    && typeof c.name === 'string' && c.name.length <= 200 && (c.radius === null || (Number.isInteger(c.radius) && c.radius >= 17 && c.radius <= 80)))),
+  body('targeting.cities').optional().custom((v) => isPlaceList(v, 50, 17)),
   body(['targeting.ageMin', 'targeting.ageMax']).optional().custom((v) => Number.isInteger(v) && v >= 13 && v <= 65),
   body('targeting.genders').optional().isIn(['all', 'men', 'women']),
   body('targeting.languages').optional().custom((v) => Array.isArray(v) && v.length <= 50 && v.every((x) => x && Number.isInteger(x.key) && x.key > 0 && typeof x.name === 'string' && x.name.length <= 100)),
@@ -113,7 +114,7 @@ drafts.put('/:id',
     for (const field of FIELDS) {
       let value = at(req.body, field) as any;
       if (value === undefined) continue;
-      if (field === 'targeting.cities') value = value.map((c: any) => ({ key: c.key, name: c.name, radius: c.radius }));
+      if (field === 'targeting.cities') value = value.map(placeOf);
       if (field === 'targeting.languages') value = value.map((l: any) => ({ key: l.key, name: l.name }));
       if (JSON.stringify(value) !== JSON.stringify(at(before, field))) set[field] = value;
     }
@@ -330,6 +331,13 @@ publish.get('/cities', (req, res) => answer(res, async () => {
   if (q.length < 2 || q.length > 100) return void res.json({ cities: [] });
   const cities: PublishCityDto[] = await metaPublisher.searchCities((await login(req)).token, q);
   res.json({ cities });
+}));
+
+/** For the map under the places. Null when the place is not found. */
+publish.get('/area', (req, res) => answer(res, async () => {
+  const { kind, country = '' } = req.query, name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+  if ((kind !== 'city' && kind !== 'region') || !name || name.length > 200 || typeof country !== 'string' || !/^([A-Z]{2})?$/.test(country)) throw new DraftError('Choose a city or a state.');
+  res.json({ area: await areaOf({ kind, name, country: country || null }) });
 }));
 
 publish.get('/languages', (req, res) => answer(res, async () => {

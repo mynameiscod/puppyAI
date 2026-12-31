@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { Types } from 'mongoose';
-import { CHATGPT_LIMITS, connectsWithKey, dailyLimitOf, DRAFT_LIMITS, LIVE_NETWORKS, type AdDraftDto, type IdeaCta, type LiveNetwork } from '@puppy/shared';
+import { CHATGPT_LIMITS, connectsWithKey, dailyLimitOf, DRAFT_LIMITS, insideOf, insideText, LIVE_NETWORKS, type AdDraftDto, type IdeaCta, type LiveNetwork } from '@puppy/shared';
 import { Account, AdDraft, Connection, IdeaSet, logActivity, Metric, Tenant, type AccountDoc, type AdDraftDoc, type ConnectionDoc, type Id } from '../models';
 import { ProviderError } from '../providers';
 import { money } from './dashboard';
@@ -8,6 +8,7 @@ import { addDays, todayIn } from './dates';
 import { mediaPath } from './media-path';
 import { formatMoney, settingsOf } from './performance';
 import { DraftError, PLATFORMS, type AdPlatform, type Frame, type Job, type Login, type Target, type Wait } from './platforms';
+import { placeOf } from './places';
 import { readTokens } from './sync';
 
 // Longer than any upload and wait together. A job that died with the server never finishes on its own.
@@ -118,7 +119,9 @@ export async function validateDraft(d: AdDraftDoc, now = new Date()): Promise<st
   if (!d.name.trim()) out.push('Give the ad a name.');
   // Claude leaves blanks such as [course length] for facts it was not given.
   if (shared && [c.primaryText, c.headline, c.description].some((s) => /\[[^\]]+\]/.test(s))) out.push('Fill in the parts in [square brackets].');
-  if (shared && !a.cities.length) out.push('Choose at least one city.');
+  if (shared && !a.cities.length) out.push('Choose at least one city, state or country.');
+  const inside = shared && insideOf(a.cities.map(placeOf));
+  if (inside) out.push(insideText(inside));
   if (shared && a.ageMin > a.ageMax) out.push('The youngest age must not be above the oldest age.');
 
   const logins: [LiveNetwork, Target, Login][] = [];
@@ -347,7 +350,7 @@ export function toDraftDto(d: AdDraftDoc): AdDraftDto {
       publishedAt: t.publishedAt?.toISOString() ?? null,
     })),
     targeting: {
-      cities: a.cities.map((x) => ({ key: x.key ?? '', name: x.name ?? '', radius: x.radius ?? null })),
+      cities: a.cities.map(placeOf),
       ageMin: a.ageMin, ageMax: a.ageMax, genders: a.genders, languages: a.languages.map((l) => ({ key: l.key ?? 0, name: l.name ?? '' })), advantageAudience: a.advantageAudience,
     },
     creative: { format: c.format, primaryText: c.primaryText, headline: c.headline, description: c.description, cta: c.cta as IdeaCta, hasMedia: !!c.mediaFile },

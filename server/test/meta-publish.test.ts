@@ -126,7 +126,7 @@ test('lists Pages, cities and the lead forms that can still be used', async () =
     ['/55/leadgen_forms', { data: [{ id: '77', name: 'Demo', status: 'ACTIVE' }, { id: '78', name: 'Old', status: 'ARCHIVED' }] }],
   ]);
   expect(await meta.listPages('T')).toEqual([{ id: '55', name: 'CodeBegun', token: 'PAGE' }]);
-  expect(await meta.searchCities('T', 'Hyderabad')).toEqual([{ key: '1035921', name: 'Hyderabad', region: 'Telangana', country: 'India' }]);
+  expect(await meta.searchCities('T', 'Hyderabad')).toEqual([{ key: '1035921', name: 'Hyderabad', region: 'Telangana', country: 'India', kind: 'city', countryCode: 'IN', regionKey: '' }]);
   expect(await meta.listLeadForms('PAGE', '55')).toEqual([{ id: '77', name: 'Demo' }]);
   expect((calls.mock.calls.at(-1)![1]!.headers as any).Authorization).toBe('Bearer PAGE');
 });

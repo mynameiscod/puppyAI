@@ -306,5 +306,5 @@ test('an ad on both platforms needs both, and each problem says which one it is 
   expect(targets.map((t: any) => t.network)).toEqual(['meta']);
   await agent.put(`/api/drafts/${id}`).send({ name: 'Java', startDate: today, objective: 'traffic', link: 'https://codebegun.com', targets: { openai: { ...PART, link: '', title: '' }, meta: { dailyBudget: 500, pageId: '5' } } }).expect(200);
   // The shared address is enough for ChatGPT. The Meta text and city are still asked for.
-  expect(await problems(agent, id)).toEqual(['Write the main text.', 'Write a headline.', 'Add a picture.', 'ChatGPT Ads: Write a title of at least 3 letters.', 'Choose at least one city.']);
+  expect(await problems(agent, id)).toEqual(['Write the main text.', 'Write a headline.', 'Add a picture.', 'ChatGPT Ads: Write a title of at least 3 letters.', 'Choose at least one city, state or country.']);
 });

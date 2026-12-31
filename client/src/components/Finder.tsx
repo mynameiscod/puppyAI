@@ -1,7 +1,8 @@
-import { CHATGPT_LIMITS, type EditCity, type PublishCityDto, type PublishPlaceDto } from '@puppy/shared';
+import { CHATGPT_LIMITS, insideOf, insideText, type EditCity, type PublishCityDto, type PublishPlaceDto } from '@puppy/shared';
 import { Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { errorText, http } from '../lib/api';
+import { AreaMap } from './AreaMap';
 
 /** Looks things up at the ad platform while the owner types. A slow old answer never replaces a newer one. */
 export function Finder<T>({ label, placeholder, url, read, show, onPick }: { label: string; placeholder: string; url: string; read: (data: any) => T[]; show: (item: T) => string; onPick: (item: T) => void }) {
@@ -43,19 +44,28 @@ export function PlacePicker({ accountId, places, onChange }: { accountId: string
 }
 
 const RADII = [17, 25, 40, 60, 80];
-/** Cities on Meta, each with a distance around it. */
+const WORD = { city: 'City', region: 'State', country: 'Country' } as const;
+const same = (a: EditCity, b: EditCity) => a.key === b.key && a.kind === b.kind;
+const picked = (x: PublishCityDto): EditCity => ({
+  key: x.key, name: [x.name, x.kind === 'city' ? x.region : x.country].filter(Boolean).join(', '), radius: x.kind === 'city' ? 25 : null,
+  ...(x.kind !== 'city' && { kind: x.kind }), ...(x.countryCode && { country: x.countryCode }), ...(x.kind === 'city' && x.regionKey && { region: x.regionKey }),
+});
+/** Cities, states and countries on Meta. A city also has a distance around it. */
 export function CityPicker({ accountId, cities, onChange }: { accountId: string | null; cities: EditCity[]; onChange: (cities: EditCity[]) => void }) {
+  const inside = insideOf(cities);
   return <>
-    {accountId && <Finder<PublishCityDto> label="Search for a city" placeholder="Search for a city, such as Hyderabad" url={`/publish/cities?account=${accountId}`} read={(d) => d.cities}
-      show={(x) => [x.name, x.region, x.country].filter(Boolean).join(', ')}
-      onPick={(x) => { if (!cities.some((y) => y.key === x.key)) onChange([...cities, { key: x.key, name: [x.name, x.region].filter(Boolean).join(', '), radius: 25 }]); }} />}
+    {accountId && <Finder<PublishCityDto> label="Search for a city, state or country" placeholder="Search for a city, state or country" url={`/publish/cities?account=${accountId}`} read={(d) => d.cities}
+      show={(x) => `${[x.name, x.region, x.country].filter(Boolean).join(', ')} · ${WORD[x.kind]}`}
+      onPick={(x) => { const next = picked(x); if (!cities.some((y) => same(y, next))) onChange([...cities, next]); }} />}
     {cities.length > 0 && <ul className="city-list">{cities.map((x) => (
-      <li key={x.key}><b>{x.name}</b>
-        <select className="form-select w-auto" aria-label={`Distance around ${x.name}`} value={x.radius ?? ''} onChange={(e) => onChange(cities.map((y) => (y.key === x.key ? { ...y, radius: e.target.value ? Number(e.target.value) : null } : y)))}>
+      <li key={`${x.kind}:${x.key}`}><b>{x.name}</b>
+        {x.kind ? <span className="muted">Whole {x.kind === 'region' ? 'state' : 'country'}</span> : <select className="form-select w-auto" aria-label={`Distance around ${x.name}`} value={x.radius ?? ''} onChange={(e) => onChange(cities.map((y) => (same(y, x) ? { ...y, radius: e.target.value ? Number(e.target.value) : null } : y)))}>
           <option value="">The city only</option>
           {[...new Set([...RADII, ...(x.radius ? [x.radius] : [])])].sort((a, b) => a - b).map((r) => <option key={r} value={r}>+ {r} km</option>)}
-        </select>
-        <button type="button" className="icon-btn" aria-label={`Remove ${x.name}`} onClick={() => onChange(cities.filter((y) => y.key !== x.key))}><X size={16} /></button>
+        </select>}
+        <button type="button" className="icon-btn" aria-label={`Remove ${x.name}`} onClick={() => onChange(cities.filter((y) => !same(y, x)))}><X size={16} /></button>
       </li>))}</ul>}
+    {inside && <p className="text-danger small mb-0" role="alert">{insideText(inside)}</p>}
+    <AreaMap places={cities} />
   </>;
 }

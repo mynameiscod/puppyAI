@@ -1,11 +1,11 @@
-import { PUBLISH_CTAS, type AdGoal, type IdeaCta, type PublishLanguageDto } from '@puppy/shared';
+import { PUBLISH_CTAS, type AdGoal, type IdeaCta, type PublishCityDto, type PublishLanguageDto } from '@puppy/shared';
 import { fail, get, getAll, post, previewFrame } from './meta';
 import { ProviderError } from './types';
 
 export type PublishGoal = AdGoal;
 /** The token acts for the Page. It stays on the server: never send it to the browser or write it to a log. */
 export interface PublishPage { id: string; name: string; token: string }
-export interface PublishCity { key: string; name: string; region: string; country: string }
+export type PublishCity = PublishCityDto;
 export interface LeadForm { id: string; name: string }
 /** `data` can be made from bytes, or from a file on disk with fs.openAsBlob, so a video need not fit in memory. */
 export interface UploadFile { name: string; data: Blob }
@@ -18,11 +18,17 @@ export interface NewAdSet {
   /** Millionths of the ad account's own currency, as everywhere else in Puppy. */
   dailyBudgetMicros: number;
   /** `radiusKm` null means the city itself. `locales` are Meta's language numbers; empty means every language. */
-  cities: { key: string; radiusKm: number | null }[];
+  cities: { key: string; radiusKm: number | null; kind?: 'region' | 'country' }[];
   ageMin: number; ageMax: number; gender: 'all' | 'men' | 'women'; locales: number[];
   /** True lets Meta go beyond the chosen ages and gender when it expects better results. */
   advantageAudience: boolean;
   startAt: Date | null; endAt: Date | null;
+}
+/** Meta keeps cities, states and countries in lists of their own. An empty list is left out. */
+export function geoOf(places: NewAdSet['cities']): Record<string, unknown[]> {
+  const cities = places.filter((p) => !p.kind).map((c) => ({ key: c.key, ...(c.radiusKm !== null && { radius: c.radiusKm, distance_unit: 'kilometer' }) }));
+  const regions = places.filter((p) => p.kind === 'region').map((p) => ({ key: p.key })), countries = places.filter((p) => p.kind === 'country').map((p) => p.key);
+  return { ...(cities.length && { cities }), ...(regions.length && { regions }), ...(countries.length && { countries }) };
 }
 export interface NewCreative {
   name: string; pageId: string;
@@ -152,8 +158,11 @@ export const metaPublisher: AdPublisher = {
   },
 
   async searchCities(token, q) {
-    const { data } = await get('/search', { type: 'adgeolocation', location_types: '["city"]', q, limit: '25' }, token, refuse);
-    return (data ?? []).map((r: any): PublishCity => ({ key: String(r.key), name: r.name ?? '', region: r.region ?? '', country: r.country_name ?? r.country_code ?? '' }));
+    const { data } = await get('/search', { type: 'adgeolocation', location_types: '["city","region","country"]', q, limit: '25' }, token, refuse);
+    return (data ?? []).filter((r: any) => [undefined, 'city', 'region', 'country'].includes(r.type)).map((r: any): PublishCity => {
+      const kind = r.type ?? 'city';
+      return { key: String(r.key), name: r.name ?? '', region: r.region ?? '', country: kind === 'country' ? '' : r.country_name ?? r.country_code ?? '', kind, countryCode: String((kind === 'country' ? r.key : r.country_code) ?? ''), regionKey: r.region_id ? String(r.region_id) : '' };
+    });
   },
 
   async searchLanguages(token, q) {
@@ -196,7 +205,7 @@ export const metaPublisher: AdPublisher = {
   }, token),
 
   async createAdSet(token, act, s) {
-    if (!s.cities.length) throw reject('Choose at least one city.');
+    if (!s.cities.length) throw reject('Choose at least one city, state or country.');
     const from = Math.max(s.startAt?.getTime() ?? 0, Date.now());
     if (s.endAt && s.endAt.getTime() - from < DAY_MS) throw reject('With a daily budget, the ad must run for at least 24 hours.');
     const seconds = (d: Date | null) => (d ? Math.floor(d.getTime() / 1000) : undefined);
@@ -208,7 +217,7 @@ export const metaPublisher: AdPublisher = {
       // Only a lead form ad set is tied to the Page. A website one takes its Page from the creative.
       ...(s.goal === 'leads' && { destination_type: 'ON_AD', promoted_object: { page_id: num(s.pageId) } }),
       targeting: {
-        geo_locations: { cities: s.cities.map((c) => ({ key: c.key, ...(c.radiusKm !== null && { radius: c.radiusKm, distance_unit: 'kilometer' }) })) },
+        geo_locations: geoOf(s.cities),
         age_min: s.ageMin, age_max: s.ageMax,
         ...(s.gender !== 'all' && { genders: [s.gender === 'men' ? 1 : 2] }),
         ...(s.locales.length && { locales: s.locales }),
