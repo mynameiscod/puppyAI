@@ -35,10 +35,25 @@ const bidding = (conversions: boolean, amount: number) => ({
 export interface NewCampaign { name: string; dailyBudget: number; places: PublishPlaceDto[]; goalId: string; startAt: Date | null; endAt: Date | null; tags: string | null }
 export interface ChatCard { title: string; body: string; link: string; fileId: string }
 
+const placeFrom = (r: any): PublishPlaceDto => ({ id: String(r.id), name: String(r.canonical_name || r.name) });
+
 export const openaiPublisher = {
   async places(key: string, q: string): Promise<PublishPlaceDto[]> {
     const { results } = await get('/geo_lookup/search', [['q', q], ['limit', '20']], key);
-    return (Array.isArray(results) ? results : []).filter((r: any) => r?.id).map((r: any) => ({ id: String(r.id), name: String(r.canonical_name || r.name) }));
+    return (Array.isArray(results) ? results : []).filter((r: any) => r?.id).map(placeFrom);
+  },
+
+  /** OpenAI looks up one at a time. The same code can exist in several countries. */
+  async pincodes(key: string, country: string, codes: string[]): Promise<{ code: string; place: PublishPlaceDto }[]> {
+    const out: { code: string; place: PublishPlaceDto }[] = [];
+    for (let i = 0; i < codes.length; i += 5) {
+      out.push(...(await Promise.all(codes.slice(i, i + 5).map(async (code) => {
+        const { results } = await get('/geo_lookup/search', [['q', code], ['limit', '100']], key);
+        const hit = (Array.isArray(results) ? results : []).find((r: any) => r?.id && String(r.name) === code && r.country_code === country);
+        return hit ? [{ code, place: placeFrom(hit) }] : [];
+      }))).flat());
+    }
+    return out;
   },
 
   /** What a campaign can aim for besides clicks. OpenAI accepts only its standard events. */

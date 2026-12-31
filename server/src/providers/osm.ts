@@ -8,11 +8,12 @@ import { ProviderError } from './types';
  * answers kept here, no searching while someone types, and a name that says who is asking. Only the name of the place is sent.
  */
 const HOST = 'https://nominatim.openstreetmap.org';
-const DAY = 86_400_000, GAP = 1100, MOST_WAITING = 30;
+const DAY = 86_400_000, GAP = 1100, MOST_WAITING = 60;
 /** A district or county often has its city's name but is much larger, so those are not taken for the city. */
 const CITY = new Set(['city', 'town', 'village', 'municipality', 'local_authority', 'suburb', 'city_district']);
 const STATE = new Set(['state', 'province', 'region', 'territory', 'union_territory']);
-export interface Place { kind: 'city' | 'region'; name: string; country: string | null }
+const KINDS = { city: CITY, region: STATE, zip: new Set(['postcode']) };
+export interface Place { kind: 'city' | 'region' | 'zip'; name: string; country: string | null }
 
 let last: Promise<unknown> = Promise.resolve(), waiting = 0;
 function inTurn<T>(run: () => Promise<T>): Promise<T> {
@@ -24,7 +25,7 @@ function inTurn<T>(run: () => Promise<T>): Promise<T> {
 }
 
 async function ask({ kind, name, country }: Place): Promise<MapAreaDto | null> {
-  const q = new URLSearchParams({ q: name, format: 'jsonv2', limit: '8', polygon_geojson: '1', polygon_threshold: kind === 'city' ? '0.002' : '0.01', 'accept-language': 'en', ...(country && { countrycodes: country.toLowerCase() }) });
+  const q = new URLSearchParams({ ...(kind === 'zip' ? { postalcode: name } : { q: name }), format: 'jsonv2', limit: '8', polygon_geojson: '1', polygon_threshold: kind === 'region' ? '0.01' : '0.002', 'accept-language': 'en', ...(country && { countrycodes: country.toLowerCase() }) });
   let rows: any;
   try {
     const r = await fetch(`${HOST}/search?${q}`, { headers: { 'User-Agent': `PuppyAds/1.0 (+${env.appUrl})` }, signal: AbortSignal.timeout(15_000) });
@@ -35,11 +36,11 @@ async function ask({ kind, name, country }: Place): Promise<MapAreaDto | null> {
     console.warn(`[map] ${(e as Error).message}`);
     throw new ProviderError('temporary', 'The map is not available right now.');
   }
-  const right = rows.filter((x: any) => (kind === 'city' ? CITY : STATE).has(x.addresstype) && ['boundary', 'place'].includes(x.category) && Number.isFinite(Number(x.lat)) && Number.isFinite(Number(x.lon)));
+  const right = rows.filter((x: any) => KINDS[kind].has(x.addresstype) && ['boundary', 'place'].includes(x.category) && Number.isFinite(Number(x.lat)) && Number.isFinite(Number(x.lon)));
   const shaped = right.find((x: any) => /Polygon$/.test(x.geojson?.type ?? '')), at = right[0];
   if (!at) return null;
   const polygons: number[][][][] = shaped ? (shaped.geojson.type === 'Polygon' ? [shaped.geojson.coordinates] : shaped.geojson.coordinates) : [];
-  const near = (n: number) => Number(n.toFixed(kind === 'city' ? 4 : 3));
+  const near = (n: number) => Number(n.toFixed(kind === 'region' ? 3 : 4));
   // The outer lines only. A coast can have hundreds of tiny islands.
   const rings = polygons.map((p) => (p[0] ?? []).map(([lon, lat]) => [near(lat!), near(lon!)] as [number, number])).filter((r) => r.length > 3).sort((a, b) => b.length - a.length).slice(0, 40);
   return { lat: Number((shaped ?? at).lat), lon: Number((shaped ?? at).lon), rings };

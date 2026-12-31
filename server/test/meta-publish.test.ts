@@ -72,7 +72,7 @@ test('a wrong budget, period or city list is stopped before anything is created'
   const calls = stubFetch([account]);
   await expect(meta.createAdSet('T', '7', { ...adSet, dailyBudgetMicros: 93_000_000 })).rejects.toThrow(/at least ₹93\.22 a day/);
   await expect(meta.createAdSet('T', '7', { ...adSet, dailyBudgetMicros: NaN })).rejects.toThrow(/too low/);
-  await expect(meta.createAdSet('T', '7', { ...adSet, cities: [] })).rejects.toThrow(/city/);
+  await expect(meta.createAdSet('T', '7', { ...adSet, cities: [] })).rejects.toThrow(/place/);
   await expect(meta.createAdSet('T', '7', { ...adSet, endAt: new Date(Date.now() + 3_600_000) })).rejects.toThrow(/24 hours/);
   await expect(meta.createAdSet('T', '7/../8', adSet)).rejects.toThrow(/not valid/);
   expect(calls.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
@@ -126,7 +126,7 @@ test('lists Pages, cities and the lead forms that can still be used', async () =
     ['/55/leadgen_forms', { data: [{ id: '77', name: 'Demo', status: 'ACTIVE' }, { id: '78', name: 'Old', status: 'ARCHIVED' }] }],
   ]);
   expect(await meta.listPages('T')).toEqual([{ id: '55', name: 'CodeBegun', token: 'PAGE' }]);
-  expect(await meta.searchCities('T', 'Hyderabad')).toEqual([{ key: '1035921', name: 'Hyderabad', region: 'Telangana', country: 'India', kind: 'city', countryCode: 'IN', regionKey: '' }]);
+  expect(await meta.searchCities('T', 'Hyderabad')).toEqual([{ key: '1035921', name: 'Hyderabad', region: 'Telangana', country: 'India', kind: 'city', countryCode: 'IN', regionKey: '', city: '', cityKey: '' }]);
   expect(await meta.listLeadForms('PAGE', '55')).toEqual([{ id: '77', name: 'Demo' }]);
   expect((calls.mock.calls.at(-1)![1]!.headers as any).Authorization).toBe('Bearer PAGE');
 });

@@ -18,18 +18,26 @@ export interface NewAdSet {
   /** Millionths of the ad account's own currency, as everywhere else in Puppy. */
   dailyBudgetMicros: number;
   /** `radiusKm` null means the city itself. `locales` are Meta's language numbers; empty means every language. */
-  cities: { key: string; radiusKm: number | null; kind?: 'region' | 'country' }[];
+  cities: { key: string; radiusKm: number | null; kind?: 'region' | 'country' | 'zip' }[];
   ageMin: number; ageMax: number; gender: 'all' | 'men' | 'women'; locales: number[];
   /** True lets Meta go beyond the chosen ages and gender when it expects better results. */
   advantageAudience: boolean;
   startAt: Date | null; endAt: Date | null;
 }
-/** Meta keeps cities, states and countries in lists of their own. An empty list is left out. */
+/** Meta keeps cities, states, countries and pincodes in lists of their own. An empty list is left out. */
 export function geoOf(places: NewAdSet['cities']): Record<string, unknown[]> {
   const cities = places.filter((p) => !p.kind).map((c) => ({ key: c.key, ...(c.radiusKm !== null && { radius: c.radiusKm, distance_unit: 'kilometer' }) }));
   const regions = places.filter((p) => p.kind === 'region').map((p) => ({ key: p.key })), countries = places.filter((p) => p.kind === 'country').map((p) => p.key);
-  return { ...(cities.length && { cities }), ...(regions.length && { regions }), ...(countries.length && { countries }) };
+  const zips = places.filter((p) => p.kind === 'zip').map((p) => ({ key: p.key }));
+  return { ...(cities.length && { cities }), ...(regions.length && { regions }), ...(countries.length && { countries }), ...(zips.length && { zips }) };
 }
+const foundPlace = (r: any): PublishCity => {
+  const kind = r.type ?? 'city', text = (v: unknown) => (v ? String(v) : '');
+  return {
+    key: String(r.key), name: text(r.name), region: text(r.region), country: kind === 'country' ? '' : text(r.country_name ?? r.country_code), kind,
+    countryCode: text(kind === 'country' ? r.key : r.country_code), regionKey: text(r.region_id), city: kind === 'zip' ? text(r.primary_city) : '', cityKey: kind === 'zip' ? text(r.primary_city_id) : '',
+  };
+};
 export interface NewCreative {
   name: string; pageId: string;
   message: string; headline: string; description: string; cta: IdeaCta;
@@ -51,6 +59,8 @@ export interface AdPublisher {
   minimumDailyBudget(token: string, act: string): Promise<{ currency: string; amount: number }>;
   listPages(token: string): Promise<PublishPage[]>;
   searchCities(token: string, q: string): Promise<PublishCity[]>;
+  /** Only the ones Meta knows come back. */
+  pincodes(token: string, country: string, codes: string[]): Promise<PublishCity[]>;
   searchLanguages(token: string, q: string): Promise<PublishLanguageDto[]>;
   listLeadForms(pageToken: string, pageId: string): Promise<LeadForm[]>;
   uploadImage(token: string, act: string, file: UploadFile): Promise<string>;
@@ -158,11 +168,13 @@ export const metaPublisher: AdPublisher = {
   },
 
   async searchCities(token, q) {
-    const { data } = await get('/search', { type: 'adgeolocation', location_types: '["city","region","country"]', q, limit: '25' }, token, refuse);
-    return (data ?? []).filter((r: any) => [undefined, 'city', 'region', 'country'].includes(r.type)).map((r: any): PublishCity => {
-      const kind = r.type ?? 'city';
-      return { key: String(r.key), name: r.name ?? '', region: r.region ?? '', country: kind === 'country' ? '' : r.country_name ?? r.country_code ?? '', kind, countryCode: String((kind === 'country' ? r.key : r.country_code) ?? ''), regionKey: r.region_id ? String(r.region_id) : '' };
-    });
+    const { data } = await get('/search', { type: 'adgeolocation', location_types: '["city","region","country","zip"]', q, limit: '25' }, token, refuse);
+    return (data ?? []).filter((r: any) => [undefined, 'city', 'region', 'country', 'zip'].includes(r.type)).map(foundPlace);
+  },
+
+  async pincodes(token, country, codes) {
+    const { data } = await get('/search', { type: 'adgeolocationmeta', zips: JSON.stringify(codes.map((c) => `${country}:${c}`)) }, token, refuse);
+    return Object.values(data?.zips ?? {}).filter((r: any) => r?.key).map((r: any) => foundPlace({ ...r, type: 'zip' }));
   },
 
   async searchLanguages(token, q) {
@@ -205,7 +217,7 @@ export const metaPublisher: AdPublisher = {
   }, token),
 
   async createAdSet(token, act, s) {
-    if (!s.cities.length) throw reject('Choose at least one city, state or country.');
+    if (!s.cities.length) throw reject('Choose at least one place.');
     const from = Math.max(s.startAt?.getTime() ?? 0, Date.now());
     if (s.endAt && s.endAt.getTime() - from < DAY_MS) throw reject('With a daily budget, the ad must run for at least 24 hours.');
     const seconds = (d: Date | null) => (d ? Math.floor(d.getTime() / 1000) : undefined);

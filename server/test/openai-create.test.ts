@@ -41,6 +41,7 @@ function fakeOpenai(things: Record<string, any> = {}) {
       if (id && things[id] && (verb === 'pause' || verb === 'activate')) { things[id].status = verb === 'pause' ? 'paused' : 'active'; return json({ id, ...things[id] }); }
       if (id && things[id] && !verb) { Object.assign(things[id], body); return json({ id, ...things[id] }); }
     } else {
+      if (path === '/geo_lookup/search' && /^\d+$/.test(url.searchParams.get('q')!)) return json({ results: url.searchParams.get('q') === '500038' ? [{ id: '1', name: '500038', canonical_name: '500038, Elsewhere', country_code: 'XX' }, { id: '9808322', name: '500038', canonical_name: '500038, Hyderabad, TS, India', country_code: 'IN' }] : [{ id: '2', name: '5000389', country_code: 'IN' }] });
       if (path === '/geo_lookup/search') return json({ query: '', count: 1, results: [{ id: '2000254', name: 'Telangana', canonical_name: 'Telangana, India', type: 'region' }] });
       if (path === '/conversions/event_settings') return json({ data: [{ id: 'ces_1', name: 'Lead form', event_type: 'lead', custom_event_name: null, archived: false }, { id: 'ces_2', name: 'Old', event_type: 'lead', archived: true }, { id: 'ces_3', name: 'Own', event_type: 'custom', custom_event_name: 'x', archived: false }], has_more: false });
       if (kind === 'ad_groups' && !id) return json({ data: Object.entries(things).filter(([k]) => k.startsWith('adgrp')).map(([k, v]) => ({ id: k, ...v })), has_more: false });
@@ -103,6 +104,8 @@ test('it can aim for a conversion at an average cost, and leaves the owner’s o
   const { sent } = fakeOpenai();
   expect((await agent.get(`/api/publish/goals?account=${account._id}`).expect(200)).body).toEqual({ goals: [{ id: 'ces_1', name: 'Lead form' }] });
   expect((await agent.get(`/api/publish/places?account=${account._id}&q=tel`).expect(200)).body).toEqual({ places: [{ id: '2000254', name: 'Telangana, India' }] });
+  // Only the exact code in the account's own country counts.
+  expect((await agent.get(`/api/publish/pincodes?account=${account._id}&codes=500038,500039`).expect(200)).body).toEqual({ places: [{ id: '9808322', name: '500038, Hyderabad, TS, India' }], missing: ['500039'] });
   const id = await draft(agent, { goalId: 'ces_1', goalName: 'Lead form', bid: 120.5, link: 'https://codebegun.com/java?utm_source=x' });
   await approve(agent, id).expect(202);
   await run(id);
@@ -306,5 +309,5 @@ test('an ad on both platforms needs both, and each problem says which one it is 
   expect(targets.map((t: any) => t.network)).toEqual(['meta']);
   await agent.put(`/api/drafts/${id}`).send({ name: 'Java', startDate: today, objective: 'traffic', link: 'https://codebegun.com', targets: { openai: { ...PART, link: '', title: '' }, meta: { dailyBudget: 500, pageId: '5' } } }).expect(200);
   // The shared address is enough for ChatGPT. The Meta text and city are still asked for.
-  expect(await problems(agent, id)).toEqual(['Write the main text.', 'Write a headline.', 'Add a picture.', 'ChatGPT Ads: Write a title of at least 3 letters.', 'Choose at least one city, state or country.']);
+  expect(await problems(agent, id)).toEqual(['Write the main text.', 'Write a headline.', 'Add a picture.', 'ChatGPT Ads: Write a title of at least 3 letters.', 'Choose at least one place.']);
 });

@@ -90,8 +90,8 @@ test('a last day is taken away with a zero, but not from a total budget', async 
 });
 
 test('what Puppy cannot show whole is left alone and explained', async () => {
-  const { look, save, sent } = await setup({ 20: { targeting: { geo_locations: { zips: [{ key: 'IN:500001' }], cities: [HYD] }, age_min: 18, targeting_automation: { advantage_audience: 1 } } } });
-  expect(await look('adset', '20')).toMatchObject({ audience: { cities: null, ages: null, genders: null }, note: expect.stringMatching(/not only cities.*Advantage\+/) });
+  const { look, save, sent } = await setup({ 20: { targeting: { geo_locations: { custom_locations: [{ latitude: 1, longitude: 1 }], cities: [HYD] }, age_min: 18, targeting_automation: { advantage_audience: 1 } } } });
+  expect(await look('adset', '20')).toMatchObject({ audience: { cities: null, ages: null, genders: null }, note: expect.stringMatching(/does not show.*Advantage\+/) });
   expect((await save('adset', '20', { cities: [{ key: '3', name: 'X', radius: null }], genders: 'men', ages: { min: 18, max: 20 } })).status).toBe(400);
   expect(await look('campaign', '10')).toMatchObject({ dailyBudget: null, ends: false, note: expect.stringMatching(/on its ad sets/) });
   expect((await save('campaign', '10', { dailyBudget: 900 })).body.error).toMatch(/no daily budget here/);
@@ -184,4 +184,13 @@ test('states and countries can be added and taken away, and a city inside a chos
   expect(sent.at(-1)!.fields.targeting.geo_locations).toEqual({ cities: both.cities, countries: ['US'], location_types: ['home', 'recent'] });
   expect((await save('adset', '20', { cities: [now[1]] })).status).toBe(200);
   expect(sent.at(-1)!.fields.targeting.geo_locations).toEqual({ regions: [{ key: '1' }], location_types: ['home', 'recent'] });
+});
+
+test('an ad set with pincodes can be changed', async () => {
+  const zip = { key: 'IN:500038', name: '500038', primary_city_id: 4, region_id: 50, country: 'IN' };
+  const { look, save, sent } = await setup({ 20: { targeting: { geo_locations: { zips: [zip], location_types: ['home'] }, age_min: 18 } } });
+  const now = (await look('adset', '20')).audience.cities;
+  expect(now).toEqual([{ key: 'IN:500038', name: '500038', radius: null, kind: 'zip', country: 'IN', region: '50', city: '4' }]);
+  expect((await save('adset', '20', { cities: [...now, { key: 'IN:500016', name: '500016', radius: null, kind: 'zip', country: 'IN' }] })).status).toBe(200);
+  expect(sent.at(-1)!.fields.targeting.geo_locations).toEqual({ zips: [{ key: 'IN:500038' }, { key: 'IN:500016' }], location_types: ['home'] });
 });

@@ -6,7 +6,7 @@ import { Account, Connection } from '../models';
 import { ProviderError } from '../providers';
 import { changeControl, readControl } from '../services/control';
 import { readEdit, saveEdit } from '../services/edit';
-import { isPlaceList, placeOf } from '../services/places';
+import { isPlaceList, placeOf, PLACES_MOST } from '../services/places';
 import { DraftError } from '../services/platforms';
 
 /** Pausing, restarting and editing at an ad network. Only the owner, and only while ad creation is open to them. */
@@ -57,7 +57,7 @@ control.put('/edit', body('level').isString().isIn(LEVELS), body('key').isString
   text('name', 200), amount('dailyBudget', 1), amount('totalBudget', 1), amount('bid', 0.01), text('title', 1000), text('body', 10_000), text('link', 2048), text('description', 1000),
   body('changes.cta').optional().isString().matches(/^[A-Z_]{1,40}$/), body('changes.genders').optional().isIn(['all', 'men', 'women']),
   body('changes.ages').optional().custom((v) => [v?.min, v?.max].every((n) => Number.isInteger(n) && n >= 13 && n <= 65)),
-  body('changes.cities').optional().custom((v) => isPlaceList(v, 250, 1)),
+  body('changes.cities').optional().custom((v) => isPlaceList(v, PLACES_MOST, 1)),
   body('changes.endDate').optional().custom((v) => v === null || (typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v))),
   // A list made at OpenAI can be longer than one started here.
   body('changes.places').optional().custom((v) => Array.isArray(v) && v.length <= 2500 && Array.from({ length: Math.ceil(v.length / CHATGPT_LIMITS.places) }, (_, i) => v.slice(i * CHATGPT_LIMITS.places, (i + 1) * CHATGPT_LIMITS.places)).every(isPlaces)),

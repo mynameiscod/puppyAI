@@ -41,7 +41,7 @@ The same permission lets the owner pause and restart campaigns, ad sets and ads 
 
 **Edit** on the Ads page, and **Manage** on the Create ads page, change what is already at Meta:
 
-- **Campaign and ad set:** name and budget, where the budget is. An ad set also has its last day, places (cities, states and countries), ages and gender.
+- **Campaign and ad set:** name and budget, where the budget is. An ad set also has its last day, places (cities, states, countries and pincodes), ages and gender.
 - **Ad:** name, headline, main text, description, button, website address and picture. Meta cannot change these in place, so Puppy makes a new version of the ad. Meta reviews it again, and likes and comments on the old version may not carry over.
 - **Only in Ads Manager:** videos, carousels, ads that show an existing post, and audiences that Advantage+ decides.
 

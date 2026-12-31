@@ -237,8 +237,8 @@ const adDraftSchema = new Schema({
   startDate: { type: String, default: '' },
   endDate: { type: String, default: null },
   targeting: {
-    // Cities, and with a `kind` whole states or countries.
-    cities: { type: [{ key: String, name: String, radius: { type: Number, default: null }, kind: { type: String, enum: ['region', 'country'] }, country: String, region: String, _id: false }], default: [] },
+    // Cities, and with a `kind` pincodes and whole states or countries.
+    cities: { type: [{ key: String, name: String, radius: { type: Number, default: null }, kind: { type: String, enum: ['region', 'country', 'zip'] }, country: String, region: String, city: String, _id: false }], default: [] },
     ageMin: { type: Number, default: 18 }, ageMax: { type: Number, default: 65 },
     genders: { type: String, enum: ['all', 'men', 'women'], default: 'all' },
     // Meta's own number for each language, with its name to show. Empty means every language.

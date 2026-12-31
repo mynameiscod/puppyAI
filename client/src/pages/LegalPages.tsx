@@ -74,7 +74,7 @@ export function PrivacyPage() {
         <li><b>Sarvam AI:</b> it receives call recordings and turns them into text. It is not used when your CRM already provides a transcript, unless you choose the recording.</li>
         <li><b>SearchAPI.io:</b> it receives the competitors and words you search for, and returns public ads. It does not receive your name or your ad results.</li>
         <li><b>Meta:</b> if you turn on ad creation, it receives the ads you prepare, and your requests to edit, pause or restart ads.</li>
-        <li><b>OpenStreetMap:</b> to draw the map when you choose where an ad shows, it receives the names of those cities and states from our server. Your browser loads the map pictures from it, so it also receives your internet address. It does not receive your name or your ads.</li>
+        <li><b>OpenStreetMap:</b> to draw the map when you choose where an ad shows, it receives the names of those cities and states, and the pincodes, from our server. Your browser loads the map pictures from it, so it also receives your internet address. It does not receive your name or your ads.</li>
         <li><b>OpenAI, for ChatGPT Ads:</b> if you turn on ad creation, or pause and restart, it receives the ads you prepare, and your requests to edit, pause or restart ads.</li>
       </ul>
       <p>Some of these companies may handle information outside your country, and may keep it for a time under their own terms. We may also share information when the law requires it. Other businesses using Puppy cannot see yours.</p>

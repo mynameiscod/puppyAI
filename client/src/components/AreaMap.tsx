@@ -8,11 +8,12 @@ const STREETS_FROM = 6;
 /** The same goes for the outlines of these states, and of India itself. */
 const drawable = (p: EditCity) => p.kind !== 'country' && !(p.kind === 'region' && /^(jammu|ladakh)/i.test(p.name));
 const known = new Map<string, Promise<MapAreaDto | null>>();
+const short = (name: string) => name.split(',')[0]!;
 const idOf = (c: EditCity) => `${c.kind ?? 'city'}:${c.key}`;
 function load(c: EditCity): Promise<MapAreaDto | null> {
   const id = idOf(c), had = known.get(id);
   if (had) return had;
-  const asked = http.get<{ area: MapAreaDto | null }>('/publish/area', { params: { kind: c.kind ?? 'city', name: c.name, country: c.country } }).then((r) => r.data.area);
+  const asked = http.get<{ area: MapAreaDto | null }>('/publish/area', { params: { kind: c.kind ?? 'city', name: c.kind === 'zip' ? short(c.name) : c.name, country: c.country } }).then((r) => r.data.area);
   known.set(id, asked);
   asked.catch(() => known.delete(id));
   return asked;
@@ -25,9 +26,8 @@ const flat = (lat: number, lon: number): [number, number] => {
 };
 const EARTH_KM = 40_075;
 const list = (names: string[]) => new Intl.ListFormat('en').format(names);
-const short = (name: string) => name.split(',')[0]!;
 
-/** A picture of the chosen places: each city's circle or its boundary, and each state's boundary. */
+/** A picture of the chosen places: each city's circle or its boundary, each state's boundary, and a dot for a pincode. */
 export function AreaMap({ places }: { places: EditCity[] }) {
   const drawn = places.filter(drawable).slice(0, MOST), whole = places.filter((p) => !drawable(p));
   const [areas, setAreas] = useState<Record<string, MapAreaDto | null>>({});
@@ -36,7 +36,13 @@ export function AreaMap({ places }: { places: EditCity[] }) {
   useEffect(() => {
     let live = true;
     setFailed(false);
-    for (const p of drawn) load(p).then((a) => { if (live) setAreas((x) => ({ ...x, [idOf(p)]: a })); }, () => { if (live) setFailed(true); });
+    // One after another: the map service answers one a second, and the browser must stay free for other requests.
+    void (async () => {
+      for (const p of drawn) {
+        if (!live) return;
+        try { const a = await load(p); if (live) setAreas((x) => ({ ...x, [idOf(p)]: a })); } catch { if (live) setFailed(true); return; }
+      }
+    })();
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted]);
@@ -45,7 +51,7 @@ export function AreaMap({ places }: { places: EditCity[] }) {
   const found = drawn.flatMap((p) => { const a = areas[idOf(p)]; return a ? [{ p, a, id: idOf(p) }] : []; });
   const waiting = !failed && drawn.some((p) => areas[idOf(p)] === undefined);
   const points = found.flatMap(({ p, a }) => {
-    const [x, y] = flat(a.lat, a.lon), r = (p.radius ?? (a.rings.length ? 0 : 8)) / (EARTH_KM * Math.cos((a.lat * Math.PI) / 180));
+    const [x, y] = flat(a.lat, a.lon), r = (p.radius ?? (a.rings.length ? 0 : p.kind === 'zip' ? 3 : 8)) / (EARTH_KM * Math.cos((a.lat * Math.PI) / 180));
     return [[x - r, y - r], [x + r, y + r], ...a.rings.flat().map(([lat, lon]) => flat(lat, lon))];
   });
   let picture = null;
@@ -74,9 +80,10 @@ export function AreaMap({ places }: { places: EditCity[] }) {
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
     </div>;
   }
-  const bare = found.filter(({ p, a }) => !a.rings.length && !p.radius).map(({ p }) => short(p.name)), missing = drawn.filter((p) => areas[idOf(p)] === null).map((p) => short(p.name));
+  const bare = found.filter(({ p, a }) => !a.rings.length && !p.radius && !p.kind).map(({ p }) => short(p.name)), missing = drawn.filter((p) => areas[idOf(p)] === null).map((p) => short(p.name));
   const notes = [
     bare.length && `No boundary is available for ${list(bare)}, so a dot marks the centre. Choose a distance to see the circle.`,
+    found.some(({ p, a }) => p.kind === 'zip' && !a.rings.length) && 'A dot marks the centre of a pincode. The ad shows in its whole area, but no boundary is available for it.',
     missing.length && `${list(missing)} could not be found on the map. The ad can still show there.`,
     whole.length && `${list(whole.map((c) => c.name))}: the ad can show in the whole area. It is not drawn on the map.`,
     places.length - whole.length > MOST && `The map shows the first ${MOST} places.`,

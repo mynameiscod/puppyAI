@@ -270,3 +270,16 @@ test('publishing that died with the server is shown as failed; lost access asks 
   expect((await metaOf(id)).status).toBe('failed');
   expect((await Connection.findById(connection._id))!.status).toBe('needs_reconnect');
 });
+
+test('several pincodes for Meta at once: the ones it does not know are named, and they are saved with the ad', async () => {
+  const { agent, account } = await workspace();
+  const calls = stubFetch([['/search', { data: { zips: { 'IN:500038': { key: 'IN:500038', type: 'zip', name: '500038', primary_city: 'Hyderabad', primary_city_id: 4, region: 'Telangana', region_id: 50, country_code: 'IN' } } } }]]);
+  const { body } = await agent.get('/api/publish/pincodes').query({ account: String(account._id), codes: '500038,999999' }).expect(200);
+  expect(body).toEqual({ cities: [expect.objectContaining({ key: 'IN:500038', kind: 'zip', city: 'Hyderabad', cityKey: '4', regionKey: '50' })], missing: ['999999'] });
+  const asked = new URL(String(calls.mock.calls[0]![0])).searchParams;
+  expect([asked.get('type'), asked.get('zips')]).toEqual(['adgeolocationmeta', '["IN:500038","IN:999999"]']);
+  for (const codes of ['', 'Pune', Array.from({ length: 101 }, (_, i) => 500000 + i).join()]) await agent.get('/api/publish/pincodes').query({ account: String(account._id), codes }).expect(400);
+  await agent.get('/api/publish/pincodes').query({ account: '6b0000000000000000000000', codes: '500038' }).expect(400);
+  const id = (await agent.post('/api/drafts').send({}).expect(201)).body.id, pin = { key: 'IN:500038', name: '500038, Hyderabad', radius: null, kind: 'zip', country: 'IN', region: '50', city: '4' };
+  expect((await agent.put(`/api/drafts/${id}`).send({ targeting: { cities: [pin] } }).expect(200)).body.targeting.cities).toEqual([pin]);
+});

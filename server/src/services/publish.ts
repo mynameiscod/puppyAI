@@ -119,7 +119,7 @@ export async function validateDraft(d: AdDraftDoc, now = new Date()): Promise<st
   if (!d.name.trim()) out.push('Give the ad a name.');
   // Claude leaves blanks such as [course length] for facts it was not given.
   if (shared && [c.primaryText, c.headline, c.description].some((s) => /\[[^\]]+\]/.test(s))) out.push('Fill in the parts in [square brackets].');
-  if (shared && !a.cities.length) out.push('Choose at least one city, state or country.');
+  if (shared && !a.cities.length) out.push('Choose at least one place.');
   const inside = shared && insideOf(a.cities.map(placeOf));
   if (inside) out.push(insideText(inside));
   if (shared && a.ageMin > a.ageMax) out.push('The youngest age must not be above the oldest age.');

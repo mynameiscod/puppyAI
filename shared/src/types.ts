@@ -124,12 +124,12 @@ export interface ControlDto {
   /** Why it can only be restarted at the network itself. */
   blocked: string | null;
 }
-/** A place on Meta: a city, or with `kind` a whole state or country. Only a city has a radius, in kilometres. `country` (its code) and `region` (Meta's key of its state) tell what lies inside what. */
-export interface EditCity { key: string; name: string; radius: number | null; kind?: 'region' | 'country'; country?: string; region?: string }
+/** A place on Meta: a city, or with `kind` a pincode or a whole state or country. Only a city has a radius, in kilometres. `country` (its code), `region` and `city` (Meta's keys of its state and city) tell what lies inside what. */
+export interface EditCity { key: string; name: string; radius: number | null; kind?: 'region' | 'country' | 'zip'; country?: string; region?: string; city?: string }
 /** The first place that lies inside another one of the list, with that other one. */
 export function insideOf(list: EditCity[]): [inner: EditCity, outer: EditCity] | null {
   for (const x of list) {
-    const outer = list.find((y) => (y.kind === 'country' && x.kind !== 'country' && x.country === y.key) || (y.kind === 'region' && !x.kind && x.region === y.key));
+    const outer = list.find((y) => (y.kind === 'country' && x.kind !== 'country' && x.country === y.key) || (y.kind === 'region' && (!x.kind || x.kind === 'zip') && x.region === y.key) || (!y.kind && x.kind === 'zip' && x.city === y.key));
     if (outer) return [x, outer];
   }
   return null;
@@ -253,8 +253,15 @@ export interface PublishPlaceDto { id: string; name: string }
 /** A conversion that is set up in ChatGPT Ads Manager. */
 export interface PublishGoalDto { id: string; name: string }
 export interface PublishFormDto { id: string; name: string }
-/** A city, state or country at Meta. */
-export interface PublishCityDto { key: string; name: string; region: string; country: string; kind: 'city' | 'region' | 'country'; countryCode: string; regionKey: string }
+/** A city, state, country or pincode at Meta. `city` and `cityKey` are the main city of a pincode. */
+export interface PublishCityDto { key: string; name: string; region: string; country: string; kind: 'city' | 'region' | 'country' | 'zip'; countryCode: string; regionKey: string; city: string; cityKey: string }
+/** Most pincodes that can be added in one go. */
+export const MAX_PINCODES = 100;
+/** The codes in a pasted list, or none when it is anything else. */
+export function pincodesIn(text: string): string[] {
+  const parts = text.split(/[\s,;]+/).filter(Boolean);
+  return parts.every((p) => /^\d{4,10}$/.test(p)) ? [...new Set(parts)] : [];
+}
 /** `key` is Meta's own number for the language. */
 export interface PublishLanguageDto { key: number; name: string }
 export type DraftStatus = 'draft' | 'approved' | 'publishing' | 'published' | 'in_review' | 'active' | 'rejected' | 'failed';

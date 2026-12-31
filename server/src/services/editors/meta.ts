@@ -3,7 +3,7 @@ import { metaEditing } from '../../providers/meta-edit';
 import { geoOf, WHOLE_UNITS } from '../../providers/meta-publish';
 import { addDays, dayStart, todayIn } from '../dates';
 import { formatMoney } from '../performance';
-import { countryName, placeOf } from '../places';
+import { countryName, placeOf, PLACES_MOST } from '../places';
 import { DraftError } from '../platforms';
 import { differs, NOTHING, type Editor, type Now } from './types';
 
@@ -13,17 +13,19 @@ const kmOf = (c: any): number | null => (Number(c.radius) > 0 ? Math.round(Numbe
 const cityOf = (c: any): City => placeOf({ key: String(c.key), name: [c.name, c.region].filter(Boolean).join(', ') || String(c.key), radius: kmOf(c), country: c.country, region: c.region_id && String(c.region_id) });
 const regionOf = (r: any): City => placeOf({ key: String(r.key), name: [r.name ?? String(r.key), r.country && countryName(r.country)].filter(Boolean).join(', '), kind: 'region', country: r.country });
 const countryOf = (code: string): City => placeOf({ key: code, name: countryName(code), kind: 'country', country: code });
-const LISTS = ['cities', 'regions', 'countries'];
+const zipOf = (z: any): City => placeOf({ key: String(z.key), name: [z.name ?? String(z.key).split(':').pop(), z.primary_city].filter(Boolean).join(', '), kind: 'zip', country: String(z.key).slice(0, 2), region: z.region_id && String(z.region_id), city: z.primary_city_id && String(z.primary_city_id) });
+const LISTS = ['cities', 'regions', 'countries', 'zips'];
 const website = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\//.test(v) && !/^https?:\/\/(fb\.me|m\.me|wa\.me|api\.whatsapp\.com)(\/|$)/.test(v);
 const NO_LINK = /^(WHATSAPP_MESSAGE|MESSAGE_PAGE|INSTAGRAM_MESSAGE|CALL_NOW|CALL)$/;
 
 function audienceOf(t: any): { audience: Now['audience']; note: string | null } {
   const notes: string[] = [], geo = t?.geo_locations ?? {};
-  // Pins, postcodes and the like cannot be shown. Changing part of such a mix would hide what else is in it.
+  // Pins on the map and the like cannot be shown. Changing part of such a mix would hide what else is in it.
   const mixed = Object.entries(geo).some(([k, v]) => ![...LISTS, 'location_types'].includes(k) && Array.isArray(v) && v.length);
-  const all = [...(geo.cities ?? []).map(cityOf), ...(geo.regions ?? []).map(regionOf), ...(geo.countries ?? []).map(countryOf)];
-  const cities = !mixed && all.length ? all : null;
-  if (!cities) notes.push(`Its places are not only cities, states and countries, so they can be changed in ${MANAGER}.`);
+  const all = [...(geo.cities ?? []).map(cityOf), ...(geo.regions ?? []).map(regionOf), ...(geo.countries ?? []).map(countryOf), ...(geo.zips ?? []).map(zipOf)];
+  // A longer list than Puppy can save back is left alone.
+  const cities = !mixed && all.length && all.length <= PLACES_MOST ? all : null;
+  if (!cities) notes.push(`Its places are of a kind or number that Puppy does not show, so they can be changed in ${MANAGER}.`);
   const auto = t?.targeting_automation?.advantage_audience === 1;
   if (auto) notes.push(`Advantage+ audience is on, so Meta decides about ages and gender. That can be changed in ${MANAGER}.`);
   const g = Array.isArray(t?.genders) ? t.genders.map(Number) : [];
@@ -112,7 +114,7 @@ export const metaEditor: Editor = {
       // Meta replaces the whole audience, so everything else in it is sent back as it was.
       const t = structuredClone(raw.targeting ?? {}), before = said.length;
       if (a.cities && differs(ask.cities, a.cities)) {
-        if (!ask.cities!.length) throw new DraftError('Choose at least one city, state or country.');
+        if (!ask.cities!.length) throw new DraftError('Choose at least one place.');
         const inside = insideOf(ask.cities!);
         if (inside) throw new DraftError(insideText(inside));
         const same = new Map<string, any>((raw.targeting.geo_locations.cities ?? []).map((c: any) => [String(c.key), c]));

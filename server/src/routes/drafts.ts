@@ -6,7 +6,7 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express, { Router, type Request, type Response } from 'express';
 import { body, validationResult } from 'express-validator';
-import { CHATGPT_LIMITS, DRAFT_LIMITS, IDEA_CTAS, isLiveNetwork, MEDIA_LIMITS, networkName, type LiveNetwork, type PublishCityDto, type PublishFormDto, type PublishLanguageDto, type PublishPageDto } from '@puppy/shared';
+import { CHATGPT_LIMITS, DRAFT_LIMITS, IDEA_CTAS, isLiveNetwork, MAX_PINCODES, MEDIA_LIMITS, networkName, pincodesIn, type LiveNetwork, type PublishCityDto, type PublishFormDto, type PublishLanguageDto, type PublishPageDto } from '@puppy/shared';
 import { queueMedia, queuePublish } from '../jobs/queue';
 import { requireAdCreator, requireUser, type Session } from '../middleware/auth';
 import { Account, AdDraft, logActivity, type AdDraftDoc } from '../models';
@@ -15,7 +15,7 @@ import { metaPublisher } from '../providers/meta-publish';
 import { openaiPublisher } from '../providers/openai-publish';
 import { areaOf } from '../providers/osm';
 import { mediaPath } from '../services/media-path';
-import { isPlaceList, placeOf } from '../services/places';
+import { isPlaceList, placeOf, PLACES_MOST } from '../services/places';
 import { isHints, isPlaces } from './control';
 import { DraftError, PLATFORMS } from '../services/platforms';
 import { asRead, canEdit, createDraftFromIdea, createEmptyDraft, failStale, firstAccount, isId, isOpen, openTargets, overDailyLimit, platform, previewOf, publishLogin, removeDraft, toDraftDto, validateDraft } from '../services/publish';
@@ -94,7 +94,7 @@ drafts.put('/:id',
   body('objective').optional().isIn(['leads', 'traffic']), text('link', 1000),
   body('startDate').optional().isString().matches(day), body('endDate').optional().custom((v) => v === null || (typeof v === 'string' && day.test(v))),
   // Meta allows 17 to 80 km around a city.
-  body('targeting.cities').optional().custom((v) => isPlaceList(v, 50, 17)),
+  body('targeting.cities').optional().custom((v) => isPlaceList(v, PLACES_MOST, 17)),
   body(['targeting.ageMin', 'targeting.ageMax']).optional().custom((v) => Number.isInteger(v) && v >= 13 && v <= 65),
   body('targeting.genders').optional().isIn(['all', 'men', 'women']),
   body('targeting.languages').optional().custom((v) => Array.isArray(v) && v.length <= 50 && v.every((x) => x && Number.isInteger(x.key) && x.key > 0 && typeof x.name === 'string' && x.name.length <= 100)),
@@ -309,6 +309,24 @@ publish.get('/places', (req, res) => answer(res, async () => {
   res.json({ places: await openaiPublisher.places((await openaiLogin(req)).token, q) });
 }));
 
+/** Several pincodes at once, for either platform, in the country of the ad account. */
+publish.get('/pincodes', (req, res) => answer(res, async () => {
+  const codes = pincodesIn(typeof req.query.codes === 'string' ? req.query.codes : '');
+  if (!codes.length || codes.length > MAX_PINCODES) throw new DraftError(`Add up to ${MAX_PINCODES} pincodes at once.`);
+  const account = isId(req.query.account) ? await Account.findOne({ _id: req.query.account, tenantId: me(req).tenantId, isDemo: false }) : null;
+  if (!account || (account.network !== 'meta' && account.network !== 'openai')) throw new DraftError('Choose one of your connected ad accounts.');
+  // The money of an account starts with its country: INR, USD, SGD. The euro has no one country.
+  const country = account.currency.slice(0, 2);
+  if (country === 'EU') throw new DraftError('Search for each pincode on its own, so you can choose its country.');
+  const { token } = await publishLogin(me(req).tenantId, account.network, account._id);
+  if (account.network === 'meta') {
+    const cities: PublishCityDto[] = await metaPublisher.pincodes(token, country, codes), known = new Set(cities.map((c) => c.key));
+    return void res.json({ cities, missing: codes.filter((c) => !known.has(`${country}:${c}`)) });
+  }
+  const found = await openaiPublisher.pincodes(token, country, codes), known = new Set(found.map((f) => f.code));
+  res.json({ places: found.map((f) => f.place), missing: codes.filter((c) => !known.has(c)) });
+}));
+
 publish.get('/goals', (req, res) => answer(res, async () => {
   res.json({ goals: await openaiPublisher.goals((await openaiLogin(req)).token) });
 }));
@@ -333,10 +351,10 @@ publish.get('/cities', (req, res) => answer(res, async () => {
   res.json({ cities });
 }));
 
-/** For the map under the places. Null when the place is not found. */
+/** For the map under the places. Null when the place is not found. A pincode comes as the code alone. */
 publish.get('/area', (req, res) => answer(res, async () => {
   const { kind, country = '' } = req.query, name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
-  if ((kind !== 'city' && kind !== 'region') || !name || name.length > 200 || typeof country !== 'string' || !/^([A-Z]{2})?$/.test(country)) throw new DraftError('Choose a city or a state.');
+  if ((kind !== 'city' && kind !== 'region' && kind !== 'zip') || !name || name.length > 200 || typeof country !== 'string' || !/^([A-Z]{2})?$/.test(country)) throw new DraftError('Choose a city, a state or a pincode.');
   res.json({ area: await areaOf({ kind, name, country: country || null }) });
 }));
 
