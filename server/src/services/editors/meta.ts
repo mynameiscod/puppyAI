@@ -1,6 +1,7 @@
-import { DRAFT_LIMITS, insideOf, insideText, PUBLISH_CTAS } from '@puppy/shared';
+import { DRAFT_LIMITS, insideOf, insideText, placementProblem, PUBLISH_CTAS } from '@puppy/shared';
 import { metaEditing } from '../../providers/meta-edit';
 import { geoOf, WHOLE_UNITS } from '../../providers/meta-publish';
+import { putWhere, putWho, readWhere, readWho } from '../audience';
 import { addDays, dayStart, todayIn } from '../dates';
 import { formatMoney } from '../performance';
 import { countryName, placeOf, PLACES_MOST } from '../places';
@@ -28,8 +29,11 @@ function audienceOf(t: any): { audience: Now['audience']; note: string | null } 
   if (!cities) notes.push(`Its places are of a kind or number that Puppy does not show, so they can be changed in ${MANAGER}.`);
   const auto = t?.targeting_automation?.advantage_audience === 1;
   if (auto) notes.push(`Advantage+ audience is on, so Meta decides about ages and gender. That can be changed in ${MANAGER}.`);
+  const who = readWho(t);
+  if (!who) notes.push(`Its interests and other details are combined in a way Puppy does not show, so they can be changed in ${MANAGER}.`);
+  if (Object.keys(t?.exclusions ?? {}).length) notes.push('It also leaves out some people. That stays as it is.');
   const g = Array.isArray(t?.genders) ? t.genders.map(Number) : [];
-  const audience = { cities, ages: auto ? null : { min: Number(t?.age_min) || 18, max: Number(t?.age_max) || 65 }, genders: auto ? null : g.length !== 1 ? 'all' as const : g[0] === 1 ? 'men' as const : 'women' as const };
+  const audience = { cities, ages: auto ? null : { min: Number(t?.age_min) || 18, max: Number(t?.age_max) || 65 }, genders: auto ? null : g.length !== 1 ? 'all' as const : g[0] === 1 ? 'men' as const : 'women' as const, where: readWhere(t), who };
   return { audience, note: notes.join(' ') || null };
 }
 
@@ -132,6 +136,16 @@ export const metaEditor: Editor = {
       if (a.genders && differs(ask.genders, a.genders)) {
         if (ask.genders === 'all') delete t.genders; else t.genders = [ask.genders === 'men' ? 1 : 2];
         said.push(`gender to ${ask.genders === 'all' ? 'everyone' : ask.genders}`);
+      }
+      if (differs(ask.where, a.where)) {
+        const problem = placementProblem(ask.where!);
+        if (problem) throw new DraftError(problem);
+        putWhere(t, ask.where!);
+        said.push(`placements to ${ask.where!.placements.length ? `${ask.where!.placements.length} chosen` : 'automatic'}${ask.where!.devices === 'all' ? '' : `, ${ask.where!.devices} only`}`);
+      }
+      if (a.who && differs(ask.who, a.who)) {
+        putWho(t, ask.who!);
+        said.push(`detailed audience to ${[...ask.who!.details.map((x) => x.name), ...(ask.who!.education.length ? [`${ask.who!.education.length} education ${ask.who!.education.length === 1 ? 'level' : 'levels'}`] : [])].join('; ').slice(0, 200) || 'everyone'}`);
       }
       if (said.length > before) fields.targeting = t;
     }

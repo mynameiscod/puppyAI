@@ -1,9 +1,10 @@
-import { CTA_LABEL, MEDIA_LIMITS, type ControlLevel, type EditChanges, type EditCity, type EditDto, type EditGender, type IdeaCta, type LiveNetwork } from '@puppy/shared';
+import { ANYONE, ANYWHERE, CTA_LABEL, MEDIA_LIMITS, placementProblem, type AdWhere, type AdWho, type ControlLevel, type EditChanges, type EditCity, type EditDto, type EditGender, type IdeaCta, type LiveNetwork } from '@puppy/shared';
 import { CircleCheck, Pencil, TriangleAlert, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Modal } from 'react-bootstrap';
 import { errorText, http } from '../lib/api';
 import { readable } from '../lib/format';
+import { WherePicker, WhoPicker } from './AudienceMore';
 import { CityPicker, PlacePicker } from './Finder';
 
 export interface EditTarget { network: LiveNetwork; level: ControlLevel; key: string; name: string }
@@ -15,12 +16,12 @@ export function EditButton({ network, level, item, onOpen }: { network: LiveNetw
   return <Button size="sm" variant="outline-secondary" className="control-btn" onClick={() => onOpen({ network, level, key: item.key, name: item.name })} aria-label={`Edit ${item.name}`}><Pencil size={14} aria-hidden /> Edit</Button>;
 }
 
-interface Form { name: string; dailyBudget: string; totalBudget: string; endDate: string; places: NonNullable<EditDto['places']>; hints: string; bid: string; title: string; body: string; link: string; fileId: string; description: string; cta: string; cities: EditCity[]; ageMin: number; ageMax: number; genders: EditGender }
+interface Form { name: string; dailyBudget: string; totalBudget: string; endDate: string; places: NonNullable<EditDto['places']>; hints: string; bid: string; title: string; body: string; link: string; fileId: string; description: string; cta: string; cities: EditCity[]; ageMin: number; ageMax: number; genders: EditGender; where: AdWhere; who: AdWho }
 const n = (v: number | null | undefined) => (v ? String(v) : '');
 const formOf = (d: EditDto): Form => ({
   name: d.name, dailyBudget: n(d.dailyBudget), totalBudget: n(d.totalBudget), endDate: d.endDate ?? '', places: d.places ?? [], hints: (d.hints ?? []).join('\n'), bid: n(d.bid?.amount),
   title: d.card?.title ?? '', body: d.card?.body ?? '', link: d.card?.link ?? '', fileId: '', description: d.card?.description ?? '', cta: d.card?.cta ?? '',
-  cities: d.audience?.cities ?? [], ageMin: d.audience?.ages?.min ?? 18, ageMax: d.audience?.ages?.max ?? 65, genders: d.audience?.genders ?? 'all',
+  cities: d.audience?.cities ?? [], ageMin: d.audience?.ages?.min ?? 18, ageMax: d.audience?.ages?.max ?? 65, genders: d.audience?.genders ?? 'all', where: d.audience?.where ?? ANYWHERE, who: d.audience?.who ?? ANYONE,
 });
 export const linesOf = (text: string) => [...new Set(text.split('\n').map((l) => l.trim()).filter(Boolean))];
 
@@ -35,6 +36,8 @@ function changesOf(f: Form, d: EditDto): EditChanges {
   put('hints', linesOf(f.hints).join('\n') !== linesOf(was.hints).join('\n'), linesOf(f.hints));
   put('cities', JSON.stringify(f.cities) !== JSON.stringify(was.cities), f.cities);
   put('ages', f.ageMin !== was.ageMin || f.ageMax !== was.ageMax, { min: f.ageMin, max: f.ageMax });
+  put('where', JSON.stringify(f.where) !== JSON.stringify(was.where), f.where);
+  put('who', JSON.stringify(f.who) !== JSON.stringify(was.who), f.who);
   put('genders', f.genders !== was.genders, f.genders);
   return out;
 }
@@ -103,6 +106,8 @@ export function EditDialog({ target, onClose, onDone }: { target: EditTarget | n
               <label>Oldest age<select className="form-select" value={form.ageMax} onChange={(e) => { const v = Number(e.target.value); set({ ageMax: v, ageMin: Math.min(v, form.ageMin) }); }}>{AGES.map((a) => <option key={a} value={a}>{a === 65 ? '65 and over' : a}</option>)}</select></label>
             </>}
             {now.audience?.genders && <label>Gender<select className="form-select" value={form.genders} onChange={(e) => set({ genders: e.target.value as EditGender })}><option value="all">Everyone</option><option value="men">Men</option><option value="women">Women</option></select></label>}
+            {now.audience?.who && <div className="wide"><WhoPicker accountId={accountId} who={form.who} onChange={(who) => set({ who })} /></div>}
+            {now.audience && <div className="wide ad-field"><span>Placements</span><WherePicker where={form.where} onChange={(where) => set({ where })} /></div>}
           {now.card && <>
             <label className="wide">{meta ? 'Headline' : 'Title'}<input className="form-control" maxLength={now.card.limits.title} value={form.title} onChange={(e) => set({ title: e.target.value })} /><small className="muted">{form.title.length} / {now.card.limits.title} letters</small></label>
             <label className="wide">{meta ? 'Main text' : 'Text'}<textarea className="form-control" rows={meta ? 6 : 3} maxLength={now.card.limits.body} value={form.body} onChange={(e) => set({ body: e.target.value })} /><small className="muted">{form.body.length} / {now.card.limits.body} letters</small></label>
@@ -119,13 +124,13 @@ export function EditDialog({ target, onClose, onDone }: { target: EditTarget | n
         </fieldset>}
         {redo && <p className="control-warn mt-3 mb-0"><TriangleAlert size={17} aria-hidden /><span>{reviewer} reviews the ad again after this change. It may not show until the review is done.{meta && ' Meta makes a new version of the ad, so likes and comments on the old one may not carry over.'}</span></p>}
         {now?.state === 'on' && (changes.dailyBudget ?? 0) > (now.dailyBudget ?? 0) && <p className="control-warn mt-3 mb-0"><TriangleAlert size={17} aria-hidden /><span>This {what} is on, so it can spend the higher budget from today.</span></p>}
-        {meta && now?.state === 'on' && (['cities', 'ages', 'genders'] as const).some((k) => k in changes) && <p className="control-warn mt-3 mb-0"><TriangleAlert size={17} aria-hidden /><span>A new audience can make Meta start learning again. Results may go up and down for some days.</span></p>}
+        {meta && now?.state === 'on' && (['cities', 'ages', 'genders', 'where', 'who'] as const).some((k) => k in changes) && <p className="control-warn mt-3 mb-0"><TriangleAlert size={17} aria-hidden /><span>A new audience can make Meta start learning again. Results may go up and down for some days.</span></p>}
         {warning && <p className="control-warn mt-3 mb-0" role="alert"><TriangleAlert size={17} aria-hidden /><span>{warning} Choose Save anyway if that is what you want.</span></p>}
         {error && <div className="alert alert-danger mt-3 mb-0" role="alert">{error}</div>}
       </Modal.Body>
       <Modal.Footer>
         <Button variant="outline-secondary" disabled={!!busy} onClick={onClose}>{closed ? 'Close' : 'Cancel'}</Button>
-        {now && !closed && <Button disabled={!!busy || !changed} onClick={send}>{busy === 'save' ? `Saving at ${place}…` : warning ? 'Save anyway' : 'Save'}</Button>}
+        {now && !closed && <Button disabled={!!busy || !changed || (!!changes.where && !!placementProblem(changes.where))} onClick={send}>{busy === 'save' ? `Saving at ${place}…` : warning ? 'Save anyway' : 'Save'}</Button>}
       </Modal.Footer>
     </Modal>
   );

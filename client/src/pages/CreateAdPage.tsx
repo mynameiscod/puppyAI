@@ -1,5 +1,5 @@
 import {
-  CHATGPT_LIMITS, CTA_LABEL, DRAFT_LIMITS, LIVE_NETWORKS, MEDIA_LIMITS, networkName, PUBLISH_CTAS, PUBLISH_NETWORKS,
+  ADVANTAGE_AGES, advantageAgesOk, ANYONE, ANYWHERE, CHATGPT_LIMITS, CTA_LABEL, DRAFT_LIMITS, LIVE_NETWORKS, MEDIA_LIMITS, networkName, PUBLISH_CTAS, PUBLISH_NETWORKS,
   type AdDraftDto, type ConnectionDto, type DraftTargetDto, type LiveNetwork, type PublishFormDto, type PublishGoalDto, type PublishLanguageDto, type PublishPageDto,
 } from '@puppy/shared';
 import { ArrowUpRight, CircleCheck, Eye, Rocket, Save, Upload, X } from 'lucide-react';
@@ -8,6 +8,7 @@ import { Button, Modal } from 'react-bootstrap';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import { linesOf } from '../components/AdEdit';
+import { WherePicker, WhoPicker } from '../components/AudienceMore';
 import { CityPicker, Finder, PlacePicker } from '../components/Finder';
 import { errorText, http, useApi, usePolling } from '../lib/api';
 import { canEdit, isBusy, isOpen, managerLink, publishAccounts, shortName, statusOf, type PublishAccount } from '../lib/drafts';
@@ -22,7 +23,7 @@ type Frame = { url: string; width: number; height: number };
 const NO_PART: Part = { accountId: null, pageId: '', pageName: '', leadFormId: '', budget: '', title: '', body: '', link: '', places: [], goalId: '', goalName: '', hints: '', bid: '' };
 const BLANK: Form = {
   name: '', targets: { meta: NO_PART }, objective: 'leads', link: '', startDate: '', endDate: null,
-  targeting: { cities: [], ageMin: 18, ageMax: 65, genders: 'all', languages: [], advantageAudience: false },
+  targeting: { cities: [], ageMin: 18, ageMax: 65, genders: 'all', languages: [], advantageAudience: false, where: ANYWHERE, who: ANYONE },
   creative: { primaryText: '', headline: '', description: '', cta: 'LEARN_MORE' },
 };
 const PREVIEW_EVERY = 4000;
@@ -364,8 +365,8 @@ export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
             <CityPicker accountId={(metaOpen && account?.id) || null} cities={t.cities} onChange={(cities) => aim({ cities })} />
           </div>
           <div className="idea-fields three">
-            <label>Youngest age<select className="form-select" value={t.ageMin} onChange={(e) => { const v = Number(e.target.value); aim({ ageMin: v, ageMax: Math.max(v, t.ageMax) }); }}>{AGES.map((a) => <option key={a}>{a}</option>)}</select></label>
-            <label>Oldest age<select className="form-select" value={t.ageMax} onChange={(e) => { const v = Number(e.target.value); aim({ ageMax: v, ageMin: Math.min(v, t.ageMin) }); }}>{AGES.map((a) => <option key={a} value={a}>{a === 65 ? '65 and over' : a}</option>)}</select></label>
+            <label>Youngest age<select className="form-select" value={t.ageMin} onChange={(e) => { const v = Number(e.target.value); aim({ ageMin: v, ageMax: Math.max(v, t.ageMax) }); }}>{AGES.filter((a) => !t.advantageAudience || a <= ADVANTAGE_AGES.youngest || a === t.ageMin).map((a) => <option key={a}>{a}</option>)}</select></label>
+            <label>Oldest age<select className="form-select" value={t.ageMax} disabled={t.advantageAudience && t.ageMax === ADVANTAGE_AGES.oldest} onChange={(e) => { const v = Number(e.target.value); aim({ ageMax: v, ageMin: Math.min(v, t.ageMin) }); }}>{AGES.map((a) => <option key={a} value={a}>{a === 65 ? '65 and over' : a}</option>)}</select></label>
             <label>Gender<select className="form-select" value={t.genders} onChange={(e) => aim({ genders: e.target.value as Form['targeting']['genders'] })}><option value="all">Everyone</option><option value="men">Men</option><option value="women">Women</option></select></label>
           </div>
           <div className="ad-field"><span>Languages <small className="muted">(optional)</small></span>
@@ -374,8 +375,11 @@ export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
               onPick={(x) => { if (!t.languages.some((y) => y.key === x.key)) aim({ languages: [...t.languages, x] }); }} />}
             {t.languages.length > 0 && <div className="filter-row">{t.languages.map((x) => <span key={x.key} className="chip">{x.name}<button type="button" aria-label={`Remove ${x.name}`} onClick={() => aim({ languages: t.languages.filter((y) => y.key !== x.key) })}><X size={14} /></button></span>)}</div>}
           </div>
-          <label className="form-check form-switch ad-switch"><input className="form-check-input" type="checkbox" role="switch" checked={t.advantageAudience} onChange={(e) => aim({ advantageAudience: e.target.checked })} />
-            <span className="form-check-label"><b>Advantage+ audience</b><small className="muted">Lets Meta show the ad beyond the ages and gender above when it expects better results. Off keeps to your choices.</small></span></label>
+          <WhoPicker accountId={(metaOpen && account?.id) || null} who={t.who} onChange={(who) => aim({ who })} />
+          <label className="form-check form-switch ad-switch"><input className="form-check-input" type="checkbox" role="switch" checked={t.advantageAudience} onChange={(e) => aim({ advantageAudience: e.target.checked, ...(e.target.checked && !advantageAgesOk(t.ageMin, t.ageMax) && { ageMin: Math.min(t.ageMin, ADVANTAGE_AGES.youngest), ageMax: ADVANTAGE_AGES.oldest }) })} />
+            <span className="form-check-label"><b>Advantage+ audience</b><small className="muted">Lets Meta show the ad beyond the ages, gender and interests above when it expects better results. Meta then takes a youngest age of 18 to 25 and no oldest age. Off keeps to your choices.</small></span></label>
+          <h3>Placements</h3>
+          <WherePicker where={t.where} goal={form.objective} onChange={(where) => aim({ where })} />
           <h3>Text and button</h3>
           <div className="idea-fields">
             <label className="wide">Main text<textarea className="form-control" rows={6} maxLength={DRAFT_LIMITS.primaryText} value={c.primaryText} onChange={(e) => write({ primaryText: e.target.value })} /><Letters text={c.primaryText} max={DRAFT_LIMITS.primaryText} /></label>

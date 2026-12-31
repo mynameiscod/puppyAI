@@ -2,6 +2,7 @@ import { openAsBlob } from 'node:fs';
 import { PUBLISH_CTAS, type IdeaCta } from '@puppy/shared';
 import type { AdDraftDoc } from '../../models';
 import { metaPublisher, type NewCreative } from '../../providers/meta-publish';
+import { whereOf, whoOf } from '../audience';
 import { addDays, dayStart } from '../dates';
 import { mediaPath } from '../media-path';
 import { DraftError, type AdPlatform, type Job, type Target } from './types';
@@ -89,7 +90,7 @@ export const meta: AdPlatform = {
       return metaPublisher.createAdSet(token, act, {
         name: d.name, campaignId, goal, pageId: t.pageId, dailyBudgetMicros: Math.round(t.dailyBudget * 1e6),
         cities: a.cities.map((c) => ({ key: c.key!, radiusKm: c.kind ? null : c.radius ?? null, ...(c.kind && { kind: c.kind }) })), ageMin: a.ageMin, ageMax: a.ageMax,
-        gender: a.genders, locales: a.languages.map((l) => l.key!), advantageAudience: a.advantageAudience,
+        gender: a.genders, locales: a.languages.map((l) => l.key!), advantageAudience: a.advantageAudience, where: whereOf(a.where), who: whoOf(a.who),
         startAt: start.getTime() > Date.now() ? start : null, endAt: d.endDate ? dayStart(addDays(d.endDate, 1), account.timezone) : null,
       });
     });

@@ -4,6 +4,7 @@ import { CHATGPT_LIMITS, type ControlAction, type ControlLevel, type EditChanges
 import { requireAdCreator, requireUser, type Session } from '../middleware/auth';
 import { Account, Connection } from '../models';
 import { ProviderError } from '../providers';
+import { isWhere, isWho, whereOf, whoOf } from '../services/audience';
 import { changeControl, readControl } from '../services/control';
 import { readEdit, saveEdit } from '../services/edit';
 import { isPlaceList, placeOf, PLACES_MOST } from '../services/places';
@@ -51,12 +52,13 @@ const amount = (field: string, least: number) => body(`changes.${field}`).option
 export const isPlaces = (v: unknown): boolean => Array.isArray(v) && v.length <= CHATGPT_LIMITS.places
   && v.every((p) => p && typeof p.id === 'string' && /^(\d{1,20}|country:[A-Z]{2})$/.test(p.id) && typeof p.name === 'string' && p.name.length <= 200);
 export const isHints = (v: unknown, most: number = CHATGPT_LIMITS.hints): boolean => Array.isArray(v) && v.length <= most && v.every((h) => typeof h === 'string' && h.trim() && h.length <= 1000);
-const FIELDS = ['name', 'dailyBudget', 'totalBudget', 'endDate', 'places', 'hints', 'bid', 'cities', 'ages', 'genders', 'title', 'body', 'link', 'description', 'cta', 'fileId'] as const;
+const FIELDS = ['name', 'dailyBudget', 'totalBudget', 'endDate', 'places', 'hints', 'bid', 'cities', 'ages', 'genders', 'where', 'who', 'title', 'body', 'link', 'description', 'cta', 'fileId'] as const;
 
 control.put('/edit', body('level').isString().isIn(LEVELS), body('key').isString().matches(KEY), body('rev').isString().matches(/^[a-f0-9]{16}$/), body('sure').optional().isBoolean({ strict: true }),
   text('name', 200), amount('dailyBudget', 1), amount('totalBudget', 1), amount('bid', 0.01), text('title', 1000), text('body', 10_000), text('link', 2048), text('description', 1000),
   body('changes.cta').optional().isString().matches(/^[A-Z_]{1,40}$/), body('changes.genders').optional().isIn(['all', 'men', 'women']),
   body('changes.ages').optional().custom((v) => [v?.min, v?.max].every((n) => Number.isInteger(n) && n >= 13 && n <= 65)),
+  body('changes.where').optional().custom(isWhere), body('changes.who').optional().custom(isWho),
   body('changes.cities').optional().custom((v) => isPlaceList(v, PLACES_MOST, 1)),
   body('changes.endDate').optional().custom((v) => v === null || (typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v))),
   // A list made at OpenAI can be longer than one started here.
@@ -66,6 +68,8 @@ control.put('/edit', body('level').isString().isIn(LEVELS), body('key').isString
     const { level, key, rev, sure } = req.body as { level: ControlLevel; key: string; rev: string; sure?: boolean };
     const sent = req.body.changes ?? {};
     if (sent.ages) sent.ages = { min: sent.ages.min, max: sent.ages.max };
+    if (sent.where) sent.where = whereOf(sent.where);
+    if (sent.who) sent.who = whoOf(sent.who);
     if (sent.cities) sent.cities = sent.cities.map(placeOf);
     const changes = Object.fromEntries(FIELDS.filter((f) => sent[f] !== undefined).map((f) => [f, sent[f]])) as EditChanges;
     return answer(req, res, String(key), () => saveEdit(me(req).tenantId, me(req).name, level, key, rev, changes, sure === true));

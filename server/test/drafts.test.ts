@@ -283,3 +283,19 @@ test('several pincodes for Meta at once: the ones it does not know are named, an
   const id = (await agent.post('/api/drafts').send({}).expect(201)).body.id, pin = { key: 'IN:500038', name: '500038, Hyderabad', radius: null, kind: 'zip', country: 'IN', region: '50', city: '4' };
   expect((await agent.put(`/api/drafts/${id}`).send({ targeting: { cities: [pin] } }).expect(200)).body.targeting.cities).toEqual([pin]);
 });
+
+test('placements and details are searched, saved and checked before approval, with the ages Advantage+ takes', async () => {
+  const { agent, account } = await workspace();
+  const calls = stubFetch([account7, ['/targetingsearch', { data: [{ id: '600', name: 'Java', type: 'interests', audience_size_lower_bound: 1000, audience_size_upper_bound: 2000 }, { id: '3', name: 'IN', type: 'countries' }, { id: '700', name: 'Developer', type: 'work_positions' }] }]]);
+  const { body } = await agent.get('/api/publish/details').query({ account: String(account._id), q: 'java' }).expect(200);
+  expect(body.details).toEqual([{ id: '600', name: 'Java', kind: 'interests', least: 1000, most: 2000 }, { id: '700', name: 'Developer', kind: 'work_positions', least: null, most: null }]);
+  expect(String(calls.mock.calls[0]![0])).toContain('/act_7/targetingsearch');
+  const id = (await agent.post('/api/drafts').send({}).expect(201)).body.id, put = (targeting: object, code = 200) => agent.put(`/api/drafts/${id}`).send({ targeting }).expect(code);
+  const where = { placements: ['facebook.story'], devices: 'mobile' }, who = { details: [{ id: '600', name: 'Java', kind: 'interests' }], education: [3] };
+  expect((await put({ where, who, advantageAudience: true, ageMin: 20, ageMax: 30 })).body.targeting).toMatchObject({ where, who });
+  const problems = async () => (await agent.post(`/api/drafts/${id}/approve`).expect(400)).body.problems.join(' ');
+  expect(await problems()).toMatch(/With Advantage\+ audience.*18 to 25.*Stories on Facebook/);
+  await put({ where: { placements: [], devices: 'all' }, ageMax: 65 });
+  expect(await problems()).not.toMatch(/Advantage|Stories/);
+  await put({ where: { placements: ['x'], devices: 'all' } }, 400);
+});

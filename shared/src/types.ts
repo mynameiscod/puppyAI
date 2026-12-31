@@ -1,3 +1,4 @@
+import type { AdWhere, AdWho } from './audience';
 import type { LiveNetwork, Network } from './networks';
 
 export type Role = 'owner' | 'viewer';
@@ -151,7 +152,7 @@ export interface EditDto {
   places: PublishPlaceDto[] | null; hints: string[] | null;
   bid: { amount: number | null; kind: 'click' | 'conversion' | 'thousand'; fixed: boolean } | null;
   /** Meta. */
-  audience: { cities: EditCity[] | null; ages: { min: number; max: number } | null; genders: EditGender | null } | null;
+  audience: { cities: EditCity[] | null; ages: { min: number; max: number } | null; genders: EditGender | null; where: AdWhere; who: AdWho | null } | null;
   /** `fileId` is the network's id of the picture. `ctas` are the buttons to choose from. */
   card: { title: string; body: string; link: string | null; description: string | null; cta: string | null; ctas: string[]; fileId: string; canPicture: boolean; limits: { title: number; body: number } } | null;
   /** Why something is missing here, and where to change it. */
@@ -159,7 +160,7 @@ export interface EditDto {
 }
 export type EditChanges = Partial<{
   name: string; dailyBudget: number; totalBudget: number; endDate: string | null; places: PublishPlaceDto[]; hints: string[]; bid: number;
-  cities: EditCity[]; ages: { min: number; max: number }; genders: EditGender; title: string; body: string; link: string; description: string; cta: string; fileId: string;
+  cities: EditCity[]; ages: { min: number; max: number }; genders: EditGender; where: AdWhere; who: AdWho; title: string; body: string; link: string; description: string; cta: string; fileId: string;
 }>;
 export interface AdsetRow extends AdNumbers {
   key: string; network: LiveNetwork; account: string; campaignKey: string; campaign: string;
@@ -292,7 +293,7 @@ export interface AdDraftDto {
   targeting: {
     /** Cities, states and countries. */
     cities: EditCity[];
-    ageMin: number; ageMax: number; genders: 'all' | 'men' | 'women'; languages: PublishLanguageDto[]; advantageAudience: boolean;
+    ageMin: number; ageMax: number; genders: 'all' | 'men' | 'women'; languages: PublishLanguageDto[]; advantageAudience: boolean; where: AdWhere; who: AdWho;
   };
   creative: { format: 'image' | 'video'; primaryText: string; headline: string; description: string; cta: IdeaCta; hasMedia: boolean };
   createdBy: string; createdAt: string; approvedBy: string | null; approvedAt: string | null;

@@ -16,7 +16,7 @@ function sent(calls: ReturnType<typeof stubFetch>) {
 const account: [string, unknown] = ['/act_7?', { currency: 'INR', min_daily_budget: 9322 }];
 const adSet: NewAdSet = {
   name: 'Set', campaignId: '100', goal: 'leads', pageId: '55', dailyBudgetMicros: 500_000_000,
-  cities: [{ key: '1035921', radiusKm: 25 }], ageMin: 20, ageMax: 30, gender: 'all', locales: [], advantageAudience: false, startAt: null, endAt: null,
+  cities: [{ key: '1035921', radiusKm: 25 }], ageMin: 20, ageMax: 30, gender: 'all', locales: [], advantageAudience: false, where: { placements: [], devices: 'all' as const }, who: { details: [], education: [] }, startAt: null, endAt: null,
 };
 const creative: NewCreative = {
   name: 'C', pageId: '55', message: 'Text', headline: 'Head', description: 'Desc', cta: 'APPLY_NOW',

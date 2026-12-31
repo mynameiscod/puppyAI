@@ -14,6 +14,7 @@ import { ProviderError } from '../providers';
 import { metaPublisher } from '../providers/meta-publish';
 import { openaiPublisher } from '../providers/openai-publish';
 import { areaOf } from '../providers/osm';
+import { isWhere, isWho, whereOf, whoOf } from '../services/audience';
 import { mediaPath } from '../services/media-path';
 import { isPlaceList, placeOf, PLACES_MOST } from '../services/places';
 import { isHints, isPlaces } from './control';
@@ -73,7 +74,7 @@ const day = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const metaId = /^(\d{1,30})?$/;
 const FIELDS = [
   'name', 'objective', 'link', 'startDate', 'endDate',
-  'targeting.cities', 'targeting.ageMin', 'targeting.ageMax', 'targeting.genders', 'targeting.languages', 'targeting.advantageAudience',
+  'targeting.cities', 'targeting.ageMin', 'targeting.ageMax', 'targeting.genders', 'targeting.languages', 'targeting.advantageAudience', 'targeting.where', 'targeting.who',
   'creative.format', 'creative.primaryText', 'creative.headline', 'creative.description', 'creative.cta',
 ];
 /** What each platform has of its own. */
@@ -98,6 +99,7 @@ drafts.put('/:id',
   body(['targeting.ageMin', 'targeting.ageMax']).optional().custom((v) => Number.isInteger(v) && v >= 13 && v <= 65),
   body('targeting.genders').optional().isIn(['all', 'men', 'women']),
   body('targeting.languages').optional().custom((v) => Array.isArray(v) && v.length <= 50 && v.every((x) => x && Number.isInteger(x.key) && x.key > 0 && typeof x.name === 'string' && x.name.length <= 100)),
+  body('targeting.where').optional().custom(isWhere), body('targeting.who').optional().custom(isWho),
   body('targeting.advantageAudience').optional().custom((v) => typeof v === 'boolean'),
   body('creative.format').optional().isIn(['image', 'video']), body('creative.cta').optional().isIn([...IDEA_CTAS]),
   text('creative.primaryText', DRAFT_LIMITS.primaryText), text('creative.headline', DRAFT_LIMITS.headline), text('creative.description', DRAFT_LIMITS.description),
@@ -115,6 +117,8 @@ drafts.put('/:id',
       let value = at(req.body, field) as any;
       if (value === undefined) continue;
       if (field === 'targeting.cities') value = value.map(placeOf);
+      if (field === 'targeting.where') value = whereOf(value);
+      if (field === 'targeting.who') value = whoOf(value);
       if (field === 'targeting.languages') value = value.map((l: any) => ({ key: l.key, name: l.name }));
       if (JSON.stringify(value) !== JSON.stringify(at(before, field))) set[field] = value;
     }
@@ -356,6 +360,14 @@ publish.get('/area', (req, res) => answer(res, async () => {
   const { kind, country = '' } = req.query, name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
   if ((kind !== 'city' && kind !== 'region' && kind !== 'zip') || !name || name.length > 200 || typeof country !== 'string' || !/^([A-Z]{2})?$/.test(country)) throw new DraftError('Choose a city, a state or a pincode.');
   res.json({ area: await areaOf({ kind, name, country: country || null }) });
+}));
+
+publish.get('/details', (req, res) => answer(res, async () => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (q.length < 2 || q.length > 100) return void res.json({ details: [] });
+  const account = isId(req.query.account) ? await Account.findOne({ _id: req.query.account, tenantId: me(req).tenantId, network: 'meta', isDemo: false }) : null;
+  if (!account) throw new DraftError('Choose one of your connected Meta ad accounts.');
+  res.json({ details: await metaPublisher.searchDetails((await login(req)).token, account.externalId, q) });
 }));
 
 publish.get('/languages', (req, res) => answer(res, async () => {

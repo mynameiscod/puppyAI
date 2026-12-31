@@ -1,4 +1,5 @@
-import { PUBLISH_CTAS, type AdGoal, type IdeaCta, type PublishCityDto, type PublishLanguageDto } from '@puppy/shared';
+import { DETAIL_KINDS, PUBLISH_CTAS, type AdDetailDto, type AdGoal, type AdWhere, type AdWho, type IdeaCta, type PublishCityDto, type PublishLanguageDto } from '@puppy/shared';
+import { putWhere, putWho } from '../services/audience';
 import { fail, get, getAll, post, previewFrame } from './meta';
 import { ProviderError } from './types';
 
@@ -22,6 +23,7 @@ export interface NewAdSet {
   ageMin: number; ageMax: number; gender: 'all' | 'men' | 'women'; locales: number[];
   /** True lets Meta go beyond the chosen ages and gender when it expects better results. */
   advantageAudience: boolean;
+  where: AdWhere; who: AdWho;
   startAt: Date | null; endAt: Date | null;
 }
 /** Meta keeps cities, states, countries and pincodes in lists of their own. An empty list is left out. */
@@ -62,6 +64,8 @@ export interface AdPublisher {
   /** Only the ones Meta knows come back. */
   pincodes(token: string, country: string, codes: string[]): Promise<PublishCity[]>;
   searchLanguages(token: string, q: string): Promise<PublishLanguageDto[]>;
+  /** Interests, work, studies and the like that this ad account can aim at. */
+  searchDetails(token: string, act: string, q: string): Promise<AdDetailDto[]>;
   listLeadForms(pageToken: string, pageId: string): Promise<LeadForm[]>;
   uploadImage(token: string, act: string, file: UploadFile): Promise<string>;
   uploadVideo(token: string, act: string, file: UploadFile): Promise<string>;
@@ -177,6 +181,13 @@ export const metaPublisher: AdPublisher = {
     return Object.values(data?.zips ?? {}).filter((r: any) => r?.key).map((r: any) => foundPlace({ ...r, type: 'zip' }));
   },
 
+  async searchDetails(token, act, q) {
+    const { data } = await get(`/act_${num(act)}/targetingsearch`, { q, limit: '40' }, token, refuse);
+    const count = (v: unknown) => (Number(v) > 0 ? Number(v) : null);
+    return (data ?? []).filter((r: any) => r?.id && Object.hasOwn(DETAIL_KINDS, r.type))
+      .map((r: any): AdDetailDto => ({ id: String(r.id), name: String(r.name ?? r.id), kind: r.type, least: count(r.audience_size_lower_bound), most: count(r.audience_size_upper_bound) }));
+  },
+
   async searchLanguages(token, q) {
     const { data } = await get('/search', { type: 'adlocale', q, limit: '25' }, token, refuse);
     return (data ?? []).map((r: any) => ({ key: Number(r.key), name: String(r.name ?? '') })).filter((r: PublishLanguageDto) => r.key > 0);
@@ -221,6 +232,8 @@ export const metaPublisher: AdPublisher = {
     const from = Math.max(s.startAt?.getTime() ?? 0, Date.now());
     if (s.endAt && s.endAt.getTime() - from < DAY_MS) throw reject('With a daily budget, the ad must run for at least 24 hours.');
     const seconds = (d: Date | null) => (d ? Math.floor(d.getTime() / 1000) : undefined);
+    const more = {};
+    putWhere(more, s.where); putWho(more, s.who);
     const daily_budget = await dailyBudget(token, num(act), s.dailyBudgetMicros);
     return create(`/act_${act}/adsets`, {
       name: s.name, campaign_id: num(s.campaignId), daily_budget, status: 'PAUSED',
@@ -230,6 +243,7 @@ export const metaPublisher: AdPublisher = {
       ...(s.goal === 'leads' && { destination_type: 'ON_AD', promoted_object: { page_id: num(s.pageId) } }),
       targeting: {
         geo_locations: geoOf(s.cities),
+        ...more,
         age_min: s.ageMin, age_max: s.ageMax,
         ...(s.gender !== 'all' && { genders: [s.gender === 'men' ? 1 : 2] }),
         ...(s.locales.length && { locales: s.locales }),

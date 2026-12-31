@@ -1,8 +1,9 @@
 import { rm } from 'node:fs/promises';
 import { Types } from 'mongoose';
-import { CHATGPT_LIMITS, connectsWithKey, dailyLimitOf, DRAFT_LIMITS, insideOf, insideText, LIVE_NETWORKS, type AdDraftDto, type IdeaCta, type LiveNetwork } from '@puppy/shared';
+import { ADVANTAGE_AGES, advantageAgesOk, CHATGPT_LIMITS, connectsWithKey, dailyLimitOf, DRAFT_LIMITS, insideOf, insideText, LIVE_NETWORKS, placementProblem, type AdDraftDto, type IdeaCta, type LiveNetwork } from '@puppy/shared';
 import { Account, AdDraft, Connection, IdeaSet, logActivity, Metric, Tenant, type AccountDoc, type AdDraftDoc, type ConnectionDoc, type Id } from '../models';
 import { ProviderError } from '../providers';
+import { whereOf, whoOf } from './audience';
 import { money } from './dashboard';
 import { addDays, todayIn } from './dates';
 import { mediaPath } from './media-path';
@@ -122,6 +123,9 @@ export async function validateDraft(d: AdDraftDoc, now = new Date()): Promise<st
   if (shared && !a.cities.length) out.push('Choose at least one place.');
   const inside = shared && insideOf(a.cities.map(placeOf));
   if (inside) out.push(insideText(inside));
+  if (shared && a.advantageAudience && !advantageAgesOk(a.ageMin, a.ageMax)) out.push(`With Advantage+ audience, Meta takes a youngest age of ${ADVANTAGE_AGES.least} to ${ADVANTAGE_AGES.youngest} and no oldest age. Change the ages, or turn it off.`);
+  const misplaced = shared && placementProblem(whereOf(a.where), d.objective);
+  if (misplaced) out.push(misplaced);
   if (shared && a.ageMin > a.ageMax) out.push('The youngest age must not be above the oldest age.');
 
   const logins: [LiveNetwork, Target, Login][] = [];
@@ -351,7 +355,7 @@ export function toDraftDto(d: AdDraftDoc): AdDraftDto {
     })),
     targeting: {
       cities: a.cities.map(placeOf),
-      ageMin: a.ageMin, ageMax: a.ageMax, genders: a.genders, languages: a.languages.map((l) => ({ key: l.key ?? 0, name: l.name ?? '' })), advantageAudience: a.advantageAudience,
+      ageMin: a.ageMin, ageMax: a.ageMax, genders: a.genders, languages: a.languages.map((l) => ({ key: l.key ?? 0, name: l.name ?? '' })), advantageAudience: a.advantageAudience, where: whereOf(a.where), who: whoOf(a.who),
     },
     creative: { format: c.format, primaryText: c.primaryText, headline: c.headline, description: c.description, cta: c.cta as IdeaCta, hasMedia: !!c.mediaFile },
     createdBy: d.createdBy, createdAt: d.createdAt.toISOString(), approvedBy: d.approvedBy ?? null, approvedAt: d.approvedAt?.toISOString() ?? null,

@@ -244,6 +244,9 @@ const adDraftSchema = new Schema({
     // Meta's own number for each language, with its name to show. Empty means every language.
     languages: { type: [{ key: Number, name: String, _id: false }], default: [] },
     advantageAudience: { type: Boolean, default: false },
+    // No placements means Meta chooses.
+    where: { placements: { type: [String], default: [] }, devices: { type: String, enum: ['all', 'mobile', 'desktop'], default: 'all' } },
+    who: { details: { type: [{ id: String, name: String, kind: String, _id: false }], default: [] }, education: { type: [Number], default: [] } },
   },
   creative: {
     format: { type: String, enum: ['image', 'video'], default: 'image' },

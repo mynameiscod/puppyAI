@@ -194,3 +194,15 @@ test('an ad set with pincodes can be changed', async () => {
   expect((await save('adset', '20', { cities: [...now, { key: 'IN:500016', name: '500016', radius: null, kind: 'zip', country: 'IN' }] })).status).toBe(200);
   expect(sent.at(-1)!.fields.targeting.geo_locations).toEqual({ zips: [{ key: 'IN:500038' }, { key: 'IN:500016' }], location_types: ['home'] });
 });
+
+test('placements and details of an ad set can be changed, and the rest of the audience is kept', async () => {
+  const targeting = { geo_locations: { countries: ['IN'] }, age_min: 18, publisher_platforms: ['facebook'], facebook_positions: ['feed'], locales: [46], flexible_spec: [{ interests: [{ id: '600', name: 'Java' }] }], exclusions: { interests: [{ id: '1', name: 'X' }] } };
+  const { look, save, sent } = await setup({ 20: { targeting } });
+  const now = await look('adset', '20');
+  expect(now.audience).toMatchObject({ where: { placements: ['facebook.feed'], devices: 'all' }, who: { details: [{ id: '600', name: 'Java', kind: 'interests' }], education: [] } });
+  expect(now.note).toMatch(/leaves out some people/);
+  expect((await save('adset', '20', { where: { placements: ['facebook.marketplace'], devices: 'all' } })).body.error).toMatch(/Facebook Feed/);
+  expect((await save('adset', '20', { where: { placements: ['facebook.feed', 'instagram.stream'], devices: 'mobile' }, who: { ...now.audience.who, education: [3] } })).status).toBe(200);
+  expect(sent.at(-1)!.fields.targeting).toEqual({ ...targeting, publisher_platforms: ['facebook', 'instagram'], instagram_positions: ['stream'], device_platforms: ['mobile'], flexible_spec: [...targeting.flexible_spec, { education_statuses: [3] }] });
+  expect((await Activity.findOne().sort({ createdAt: -1 }))!.text).toMatch(/placements to 2 chosen, mobile only.*detailed audience to Java; 1 education level\b/);
+});
