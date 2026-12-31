@@ -1,5 +1,5 @@
 import {
-  ALERT_KINDS, CALL_FIELDS, CALL_SOURCES, EMPTY_CALL_MAPPING, REVIEW_RATE, type CallField, type CallMapping, type CallSource, type CallsSetupDto, CRM_CHOICES, CRM_FIELDS, dailyLimitOf, FUNNEL_STEPS, REASON_GROUPS,
+  LIVE_NETWORKS, networkName, ALERT_KINDS, CALL_FIELDS, CALL_SOURCES, EMPTY_CALL_MAPPING, REVIEW_RATE, type CallField, type CallMapping, type CallSource, type CallsSetupDto, CRM_CHOICES, CRM_FIELDS, dailyLimitOf, FUNNEL_STEPS, REASON_GROUPS,
   type CrmDto, type CrmField, type CrmMapping, type CrmProvider, type CrmRow, type CrmTestDto, type FunnelStep, type PerformanceDto, type ReasonGroup, type PerformanceSettings, type PlanningDto,
 } from '@puppy/shared';
 import { ArrowLeft, Check, FileUp, Headphones, Lock, RefreshCw, Trash2, Webhook } from 'lucide-react';
@@ -207,6 +207,47 @@ function CsvUpload({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
   );
 }
 
+/** CRMs often keep a short name from the website link instead of the campaign's own. */
+function CampaignNames({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<[string, boolean] | null>(null);
+  if (!crm.names.length || !crm.campaigns.length) return null;
+  const changed = crm.names.filter((n) => picked[n.name] !== undefined && picked[n.name] !== n.campaignId);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await http.put('/crm/names', { names: changed.map((n) => ({ name: n.name, campaignId: picked[n.name] })) });
+      setPicked({});
+      setMsg(['Saved. Your numbers now follow these links.', true]);
+      onSaved();
+    } catch (e) { setMsg([errorText(e), false]); } finally { setBusy(false); }
+  };
+  return (
+    <div className="mt-4">
+      <h3>Link campaign names</h3>
+      <p className="muted small">These names in your CRM are not the name of any campaign in your ad accounts. If one is really an ad campaign, choose which. Leave walk-ins, referrals and the like as they are. This also covers leads you already have, and does not change your CRM or your ads.</p>
+      <div className="scroll">
+        <table className="data stage-table">
+          <thead><tr><th scope="col">Name in your CRM</th><th scope="col" className="num">Leads</th><th scope="col">Campaign</th></tr></thead>
+          <tbody>{(all ? crm.names : crm.names.slice(0, 15)).map((n) => (
+            <tr key={n.name}><th scope="row">{n.name}</th><td className="num">{count(n.leads)}</td>
+              <td><select className="form-select form-select-sm" aria-label={`Campaign for ${n.name}`} value={picked[n.name] ?? n.campaignId} onChange={(e) => { setMsg(null); setPicked({ ...picked, [n.name]: e.target.value }); }}>
+                <option value="">Not linked</option>
+                {LIVE_NETWORKS.filter((id) => crm.campaigns.some((c) => c.network === id)).map((id) => (
+                  <optgroup key={id} label={networkName(id)}>{crm.campaigns.filter((c) => c.network === id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>
+                ))}
+              </select></td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      {crm.names.length > 15 && <button type="button" className="text-btn mt-2" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${crm.names.length} names`}</button>}
+      <div className="set-save"><Button disabled={busy || !changed.length} onClick={save}>Save links</Button>{msg && <span className={msg[1] ? 'text-success' : 'text-danger'} role="status">{msg[0]}</span>}</div>
+    </div>
+  );
+}
+
 function Reasons({ crm, onSaved }: { crm: CrmDto; onSaved: () => void }) {
   const [groups, setGroups] = useState<Record<string, ReasonGroup>>(Object.fromEntries(crm.reasons.map((r) => [r.name, r.group])));
   const [msg, setMsg] = useState('');
@@ -394,7 +435,7 @@ function CrmSetup() {
         </div>
       )}
       {crm.lastError && <p className="alert alert-warning">{crm.lastError}</p>}
-      {crm.provider && crm.leads > 0 && crm.matched === 0 && <p className="alert alert-warning">None of the leads match a campaign in your ad accounts. Check that the campaign field holds the campaign's name or ID exactly as in the ad network.</p>}
+      {crm.provider && crm.leads > 0 && crm.matched === 0 && <p className="alert alert-warning">None of the leads match a campaign in your ad accounts. Check that the campaign field holds the campaign's name or ID exactly as in the ad network{crm.names.length > 0 && crm.campaigns.length > 0 ? ', or link the names below' : ''}.</p>}
       <div className="crm-choices" role="radiogroup" aria-label="Which CRM">
         {CRM_CHOICES.map((c) => (
           <button key={c.id} type="button" role="radio" aria-checked={picked === c.id} disabled={!c.ready} onClick={() => setPicked(c.id)} className="crm-choice">
@@ -405,6 +446,7 @@ function CrmSetup() {
       {picked && picked !== crm.provider && crm.provider && <p className="alert alert-info mt-3">Saving a different CRM replaces the {count(crm.leads)} leads Puppy keeps from {current?.name}.</p>}
       {picked === 'custom_api' && <CustomApi crm={crm} onSaved={reload} />}
       {picked === 'csv' && <CsvUpload crm={crm} onSaved={reload} />}
+      {crm.provider && <CampaignNames crm={crm} onSaved={reload} />}
       {crm.provider && <Stages crm={crm} onSaved={reload} />}
       {crm.provider && <Reasons crm={crm} onSaved={reload} />}
     </section>

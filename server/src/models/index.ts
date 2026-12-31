@@ -275,6 +275,8 @@ const crmSchema = new Schema({
   mapping: { type: Schema.Types.Mixed, default: {} },
   // Stage name as the client writes it -> funnel step.
   stageMap: { type: Schema.Types.Mixed, default: {} },
+  // Names in the CRM the owner linked to a campaign: [{ key, campaignId }].
+  nameLinks: { type: Schema.Types.Mixed, default: [] },
   // The owner's choice of group for lost reasons, where it differs from Puppy's guess.
   reasonMap: { type: Schema.Types.Mixed, default: [] },
   syncing: { type: Boolean, default: false },
@@ -345,6 +347,8 @@ const crmLeadSchema = new Schema({
   campaign: { type: String, default: '' },
   campaignKey: { type: String, default: '' },
   campaignId: { type: String, default: '' },
+  // Set when campaignId comes from a name the owner linked: what the CRM itself had there, so the link can be undone.
+  linkedFrom: { type: String, default: null },
   adId: { type: String, default: '' },
   stage: { type: String, default: '' },
   // Amount paid so far, when the client's CRM shares it. Null when unknown.

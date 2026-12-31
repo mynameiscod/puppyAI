@@ -128,7 +128,7 @@ function Campaigns({ b }: { b: BriefDto }) {
           </table>
         </div>
       )}
-      {b.crm && b.crm.unmatched > 0 && <p className="note">{count(b.crm.unmatched)} more CRM lead{b.crm.unmatched === 1 ? '' : 's'} in these 30 days came from other sources, such as the website or walk-ins, or from campaigns with other names.</p>}
+      {b.crm && b.crm.unmatched > 0 && <p className="note">{count(b.crm.unmatched)} more CRM lead{b.crm.unmatched === 1 ? '' : 's'} in these 30 days came from other sources, such as the website or walk-ins, or from campaigns with other names. The owner can link those names under Settings and CRM.</p>}
     </section>
   );
 }

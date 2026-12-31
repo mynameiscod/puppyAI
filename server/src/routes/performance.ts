@@ -4,7 +4,7 @@ import { CALL_FIELDS, computePlan, CRM_CHOICES, CRM_FIELDS, type PlanInput, FUNN
 import { queueCalls, queueCrm } from '../jobs/queue';
 import { requireOwner, requireUser, type Session } from '../middleware/auth';
 import { Alert, Call, CallBatch, Crm, CrmLead, IssueNote, logActivity, Plan, Product, Tenant } from '../models';
-import { CrmError, saveRows, sealToken, testCrm, toCrmDto, tokenContext } from '../services/crm';
+import { CrmError, saveNameLinks, saveRows, sealToken, testCrm, toCrmDto, tokenContext } from '../services/crm';
 import { open } from '../services/crypto';
 import { pickAccounts } from '../services/dashboard';
 import { mailReady } from '../services/mail';
@@ -325,6 +325,16 @@ performance.put('/crm/stages', requireOwner, body('stages').isArray({ max: 300 }
     .map((s) => ({ name: String(s.name).slice(0, 80), step: s.step }));
   const done = await Crm.updateOne({ tenantId }, { stageMap: stages });
   if (!done.matchedCount) return void res.status(404).json({ error: 'Set up a CRM first.' });
+  res.json(await toCrmDto(tenantId));
+});
+
+performance.put('/crm/names', requireOwner, body('names').isArray({ min: 1, max: 300 }), body('names.*.name').isString().isLength({ min: 1, max: 500 }), body('names.*.campaignId').isString().isLength({ max: 100 }), async (req: Request, res: Response) => {
+  if (bad(req, res, 'Check the campaign names and try again.')) return;
+  const { tenantId } = me(req);
+  try { await saveNameLinks(tenantId, req.body.names); } catch (e) {
+    if (!(e instanceof CrmError)) throw e;
+    return void res.status(400).json({ error: e.message });
+  }
   res.json(await toCrmDto(tenantId));
 });
 

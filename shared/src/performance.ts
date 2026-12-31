@@ -97,6 +97,10 @@ export interface CrmDto {
   stages: { name: string; leads: number; step: FunnelStep }[];
   /** Why lost leads were lost, with the group each counts in. A specific lost stage, like "Not eligible", counts as a reason. */
   reasons: { name: string; leads: number; group: ReasonGroup }[];
+  /** Campaign names in the CRM that are no campaign's own name, with the campaign the owner linked each to ('' when none). */
+  names: { name: string; leads: number; campaignId: string }[];
+  /** What a name can be linked to. */
+  campaigns: { id: string; name: string; network: LiveNetwork }[];
   leads: number;
   /** Leads whose campaign matches a campaign in the connected ad accounts. */
   matched: number;

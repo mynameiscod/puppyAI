@@ -2,7 +2,7 @@ import dns from 'node:dns';
 import https from 'node:https';
 import net from 'node:net';
 import { guessReason, guessStep, type CrmDto, type CrmMapping, type CrmRow, type CrmTestDto, type FunnelStep, type ReasonGroup } from '@puppy/shared';
-import { AdMetric, Crm, CrmLead, Metric, type Id } from '../models';
+import { Account, AdMetric, Crm, CrmLead, Metric, type Id } from '../models';
 import { open, seal } from './crypto';
 import { addDays, todayIn } from './dates';
 
@@ -179,7 +179,7 @@ export async function saveRows(tenantId: Id, rows: CrmRow[], now = new Date()): 
         updateOne: {
           filter: { tenantId, externalId: r.id },
           update: [{ $set: {
-            created: lit(r.created), campaign: lit(r.campaign), campaignKey: lit(campaignKey(r.campaign)), campaignId: lit(r.campaignId), adId: lit(r.adId), stage: lit(stage), fee: lit(toAmount(r.fee ?? '')),
+            created: lit(r.created), campaign: lit(r.campaign), campaignKey: lit(campaignKey(r.campaign)), campaignId: lit(r.campaignId), linkedFrom: lit(null), adId: lit(r.adId), stage: lit(stage), fee: lit(toAmount(r.fee ?? '')),
             createdAt: lit(r.createdTime), firstCallAt: lit(toTime(r.firstCall ?? '')), source: lit((r.source ?? '').trim().slice(0, 80)), counselor: lit((r.counselor ?? '').trim().slice(0, 60)), lostReason: lit((r.lostReason ?? '').trim().slice(0, 80)),
             stageAt: crmTime ? lit(crmTime) : { $cond: [moved, lit(now), '$stageAt'] },
             stagesSeen: stage ? { $slice: [{ $setUnion: [{ $ifNull: ['$stagesSeen', []] }, lit([stage])] }, 30] } : { $ifNull: ['$stagesSeen', []] },
@@ -192,6 +192,7 @@ export async function saveRows(tenantId: Id, rows: CrmRow[], now = new Date()): 
   }
   await learnStages(tenantId);
   await linkAdCampaigns(tenantId);
+  await linkNames(tenantId);
   return { saved: good.length, skipped: rows.length - good.length };
 }
 
@@ -201,15 +202,67 @@ export async function saveRows(tenantId: Id, rows: CrmRow[], now = new Date()): 
  * because an ad's numbers can arrive after its leads.
  */
 export async function linkAdCampaigns(tenantId: Id): Promise<number> {
-  const adIds = (await CrmLead.distinct('adId', { tenantId, campaignId: '', adId: { $nin: ['', null] } })) as string[];
+  // An ad ID is exact, so it also replaces a campaign that came only from a linked name.
+  const waiting = { tenantId, $or: [{ campaignId: '' }, { linkedFrom: '' }] };
+  const adIds = (await CrmLead.distinct('adId', { ...waiting, adId: { $nin: ['', null] } })) as string[];
   if (!adIds.length) return 0;
   const pairs = await AdMetric.aggregate<{ _id: string; c: string }>([
     { $match: { tenantId, adId: { $in: adIds } } },
     { $group: { _id: '$adId', c: { $first: '$campaignId' } } },
   ]);
   if (!pairs.length) return 0;
-  const done = await CrmLead.bulkWrite(pairs.map((p) => ({ updateMany: { filter: { tenantId, adId: p._id, campaignId: '' }, update: { $set: { campaignId: p.c } } } })), { ordered: false });
+  const done = await CrmLead.bulkWrite(pairs.map((p) => ({ updateMany: { filter: { ...waiting, adId: p._id }, update: { $set: { campaignId: p.c, linkedFrom: null } } } })), { ordered: false });
   return done.modifiedCount;
+}
+
+type NameLink = { key: string; campaignId: string };
+/** The campaigns Puppy knows, under their latest name. */
+async function knownCampaigns(tenantId: Id): Promise<CrmDto['campaigns']> {
+  const [rows, accounts] = await Promise.all([
+    Metric.aggregate<{ _id: string; name: string; a: Id }>([{ $match: { tenantId } }, { $sort: { date: 1 } }, { $group: { _id: '$campaignId', name: { $last: '$campaignName' }, a: { $last: '$accountId' } } }]),
+    Account.find({ tenantId }).select('network'),
+  ]);
+  const network = new Map(accounts.map((a) => [String(a._id), a.network]));
+  return rows.flatMap((r) => { const n = network.get(String(r.a)); return r._id && n ? [{ id: r._id, name: r.name || 'Unnamed campaign', network: n }] : []; })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+const nameKeys = async (tenantId: Id) => ((await Metric.distinct('campaignName', { tenantId })) as string[]).map(campaignKey).filter(Boolean);
+
+/**
+ * Many websites save their own short name, like "chatgpt_ads", in place of the campaign's. Leads with a name the owner
+ * linked get that campaign's ID, which every page looks at first. A lead that already has a real campaign keeps it.
+ */
+export async function linkNames(tenantId: Id): Promise<void> {
+  const links = ((await Crm.findOne({ tenantId }).select('nameLinks'))?.nameLinks ?? []) as NameLink[];
+  // Straight to the driver: both updates copy one field into another.
+  const leads = CrmLead.collection;
+  await leads.updateMany({ tenantId, linkedFrom: { $type: 'string' }, ...(links.length && { $nor: links.map((l) => ({ campaignKey: l.key, campaignId: l.campaignId })) }) },
+    [{ $set: { campaignId: '$linkedFrom', linkedFrom: null } }]);
+  if (!links.length) return;
+  const [ids, names] = await Promise.all([Metric.distinct('campaignId', { tenantId }) as Promise<string[]>, nameKeys(tenantId)]);
+  for (const l of links) {
+    if (names.includes(l.key)) continue;
+    await leads.updateMany({ tenantId, campaignKey: l.key, linkedFrom: null, campaignId: { $nin: ids.filter(Boolean) } },
+      [{ $set: { linkedFrom: { $ifNull: ['$campaignId', ''] }, campaignId: { $literal: l.campaignId } } }]);
+  }
+}
+
+/** Changes only the names sent. An empty campaign takes a link away. */
+export async function saveNameLinks(tenantId: Id, sent: { name: string; campaignId: string }[]): Promise<void> {
+  const crm = await Crm.findOne({ tenantId });
+  if (!crm) throw new CrmError('Set up a CRM first.');
+  const ids = new Set(await Metric.distinct('campaignId', { tenantId }) as string[]);
+  const links = new Map(((crm.nameLinks ?? []) as NameLink[]).map((l) => [l.key, l.campaignId]));
+  for (const { name, campaignId } of sent) {
+    const key = campaignKey(name);
+    if (!key) continue;
+    if (!campaignId) links.delete(key);
+    else if (ids.has(campaignId)) links.set(key, campaignId);
+    else throw new CrmError('One of those campaigns is no longer in Puppy. Reload the page and try again.');
+  }
+  if (links.size > 500) throw new CrmError('That is more linked names than Puppy can keep.');
+  await Crm.updateOne({ _id: crm._id }, { nameLinks: [...links].map(([key, campaignId]) => ({ key, campaignId })) });
+  await linkNames(tenantId);
 }
 
 type StageMap = { name: string; step: FunnelStep }[];
@@ -266,6 +319,14 @@ export async function toCrmDto(tenantId: Id): Promise<CrmDto> {
   const keys = new Set((campaigns as string[]).map(campaignKey));
   const ids = new Set((await Metric.distinct('campaignId', { tenantId })) as string[]);
   const matched = await CrmLead.countDocuments({ tenantId, $or: [{ campaignKey: { $in: [...keys] } }, { campaignId: { $in: [...ids].filter(Boolean) } }] });
+  const [known, named] = await Promise.all([
+    knownCampaigns(tenantId),
+    CrmLead.aggregate<{ _id: string; name: string; n: number }>([
+      { $match: { tenantId, campaignKey: { $nin: ['', null, ...keys] }, $or: [{ linkedFrom: { $type: 'string' } }, { campaignId: { $nin: [...ids].filter(Boolean) } }] } },
+      { $group: { _id: '$campaignKey', name: { $last: '$campaign' }, n: { $sum: 1 } } }, { $sort: { n: -1, _id: 1 } }, { $limit: 200 },
+    ]),
+  ]);
+  const links = new Map(((crm?.nameLinks ?? []) as NameLink[]).filter((l) => known.some((c) => c.id === l.campaignId)).map((l) => [l.key, l.campaignId]));
   const map = (crm?.stageMap ?? []) as StageMap;
   const stepOf = (stage: string) => map.find((m) => m.name === stage)?.step ?? guessStep(stage);
   const reasons = new Map<string, number>();
@@ -279,6 +340,7 @@ export async function toCrmDto(tenantId: Id): Promise<CrmDto> {
     mapping: { ...EMPTY_MAPPING, ...((crm?.mapping ?? {}) as CrmMapping) },
     stages: counts.filter((c) => c._id).sort((a, b) => b.n - a.n).map((c) => ({ name: c._id, leads: c.n, step: map.find((m) => m.name === c._id)?.step ?? guessStep(c._id) })),
     reasons: [...reasons].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([name, leads]) => ({ name, leads, group: groupOf(name) })),
+    names: named.map((x) => ({ name: x.name, leads: x.n, campaignId: links.get(x._id) ?? '' })), campaigns: known,
     leads: counts.reduce((s, c) => s + c.n, 0), matched,
     lastSyncAt: crm?.lastSyncAt?.toISOString() ?? null, lastError: crm?.lastError ?? null, syncing: !!crm?.syncing,
   };
