@@ -93,7 +93,7 @@ test('everything inside a paused campaign or ad group shows as stopped, and come
   await change(owner, 'campaign', key('cmpn_1'), 'pause').expect(200);
   now = await adsNow(owner);
   expect([...now.ads, ...now.adsets].some((x: any) => x.running)).toBe(false);
-  expect(now.campaigns).toEqual([{ key: key('cmpn_1'), name: 'Java', status: 'PAUSED', canControl: true }]);
+  expect(now.campaigns).toEqual([{ key: key('cmpn_1'), name: 'Java', status: 'PAUSED', canControl: true, canEdit: false }]);
   // Each thing keeps its own switch, so the restart shows the truth at once.
   await change(owner, 'campaign', key('cmpn_1'), 'restart').expect(200);
   expect((await adsNow(owner)).ads.filter((a: any) => a.running).map((a: any) => a.key)).toEqual([key('ad_3')]);

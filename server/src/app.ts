@@ -35,7 +35,7 @@ export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   if (env.production) app.set('trust proxy', 1);
-  app.use(helmet({ contentSecurityPolicy: { directives: { 'style-src': ["'self'", "'unsafe-inline'"], 'frame-src': ["'self'", ...PREVIEW_HOSTS.map((h) => `https://${h}`)], 'upgrade-insecure-requests': env.appUrl.startsWith('https:') ? [] : null } } }));
+  app.use(helmet({ contentSecurityPolicy: { directives: { 'style-src': ["'self'", "'unsafe-inline'"], 'frame-src': ["'self'", 'https://ads.openai.com', ...PREVIEW_HOSTS.map((h) => `https://${h}`)], 'upgrade-insecure-requests': env.appUrl.startsWith('https:') ? [] : null } } }));
   // A CSV of CRM leads is the one large body: up to 50,000 rows of short fields.
   const small = express.json({ limit: '100kb' }), large = express.json({ limit: '10mb' });
   app.use(compression(), (req, res, next) => (req.path === '/api/crm/import' ? large : small)(req, res, next), cookieParser());

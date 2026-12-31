@@ -45,7 +45,7 @@ const ISSUES: Record<string, string> = {
 const issuesOf = (r: any): string[] => [...new Set((Array.isArray(r?.serving_issues) ? r.serving_issues : []).map((i: any) => ISSUES[String(i?.code)]).filter(Boolean))] as string[];
 
 /** The reasons are extra. If OpenAI refuses to add them, the switch itself must still be readable, or nothing could be paused. */
-async function one(token: string, level: ControlLevel, id: string): Promise<any> {
+export async function one(token: string, level: ControlLevel, id: string): Promise<any> {
   try {
     return await get(at(level, id), [['include[]', 'serving_issues']], token);
   } catch (e) {

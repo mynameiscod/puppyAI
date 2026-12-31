@@ -1,11 +1,12 @@
-import type { AdDraftDto, ConnectionDto } from '@puppy/shared';
-import { ArrowUpRight, Pencil, Trash2 } from 'lucide-react';
+import type { AdDraftDto, ConnectionDto, DraftTargetDto } from '@puppy/shared';
+import { ArrowUpRight, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from 'react-bootstrap';
 import { Link } from 'react-router-dom';
 import { errorText, http, useApi, usePolling } from '../lib/api';
 import { canDelete, canEdit, isBusy, managerLink, shortName, statusOf } from '../lib/drafts';
 import { ago, money } from '../lib/format';
+import { ManageAd } from './ManageAd';
 
 const FIRST = 10;
 
@@ -15,6 +16,7 @@ export function CreatedAds() {
   const connections = useApi<ConnectionDto[]>('/connections');
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [managing, setManaging] = useState<{ name: string; target: DraftTargetDto } | null>(null);
   const drafts = data?.drafts ?? [];
   usePolling(drafts.some(isBusy), reload, 4000);
   const accounts = new Map((connections.data ?? []).flatMap((c) => c.accounts).map((a) => [a.id, a]));
@@ -52,6 +54,7 @@ export function CreatedAds() {
                 );
               })}{!d.targets.length && <li className="muted">No platform chosen</li>}</ul>
               <div className="made-actions">
+                {d.targets.filter((t) => t.network === 'openai' && t.adId && t.accountId && accounts.has(t.accountId) && !t.removed).map((t) => <Button key={t.network} size="sm" variant="outline-secondary" onClick={() => setManaging({ name: d.name, target: t })} aria-label={`Manage ${d.name} on ChatGPT`}><SlidersHorizontal size={14} aria-hidden /> Manage</Button>)}
                 {canEdit(d) && <Link className="btn btn-sm btn-outline-secondary" to={`/create/new/${d.id}`}><Pencil size={14} aria-hidden /> {d.targets.some((t) => t.status === 'failed') ? 'Fix' : 'Continue'}</Link>}
                 {canDelete(d) && <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => remove(d)} aria-label={`Delete ${d.name}`}><Trash2 size={14} aria-hidden /></Button>}
               </div>
@@ -59,6 +62,7 @@ export function CreatedAds() {
           );
         })}
       </ul>
+      {managing && <ManageAd {...managing} onClose={() => { setManaging(null); void reload(); }} />}
       {drafts.length > FIRST && <button className="btn btn-link p-0 mt-2" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${drafts.length}`}</button>}
     </section>
   );

@@ -24,9 +24,13 @@ export async function get(path: string, params: Params, key: string): Promise<an
   return body;
 }
 
-/** Only for openai-control.ts. OpenAI's own words are shown, without links, because they say what to fix. */
-export async function post(path: string, key: string): Promise<any> {
-  const { status, body } = await request(NAME, `${BASE}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${key}` } });
+/** Only for openai-control.ts and openai-publish.ts. OpenAI's own words are shown, without links, because they say what to fix. */
+export async function post(path: string, key: string, send?: object | FormData, headers: Record<string, string> = {}): Promise<any> {
+  const file = send instanceof FormData;
+  const { status, body } = await request(NAME, `${BASE}${path}`, {
+    method: 'POST', headers: { Authorization: `Bearer ${key}`, ...(send && !file && { 'Content-Type': 'application/json' }), ...headers },
+    ...(send && { body: file ? send : JSON.stringify(send) }),
+  }, file ? 180_000 : undefined);
   if (status < 400) return body;
   if (status === 403) throw new ProviderError('permission', 'ChatGPT Ads did not allow this change. The key in Puppy may be read-only. Create one that can manage ads, then use Replace key on the Ad networks page.');
   const said = status !== 401 && status !== 429 && status < 500 && typeof body?.error?.message === 'string'

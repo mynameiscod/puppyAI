@@ -60,12 +60,21 @@ Google has a single ads permission that covers reading and editing, so its conse
 
 ChatGPT Ads has no sign-in for other tools. The owner makes an API key at [ads.openai.com/settings](https://ads.openai.com/settings) and pastes it on **Ad networks**. One key covers one ad account.
 
-A read-only key is enough to see numbers. To pause and restart from the **Ads** page:
+A read-only key is enough to see numbers. To create, edit, pause and restart ads:
 
 1. Make a key that can manage ads. If Puppy already has a read-only one, choose **Replace key**.
-2. Choose **Turn on pause and restart** on the connection. The same people see this as see ad creation for Meta.
+2. Choose **Turn on creating and editing** on the connection. This also turns on pause and restart. For pausing only, choose **Turn on pause and restart** instead. The same people see these as see ad creation for Meta.
+3. Open **Create ads**, choose **New ad**, and tick ChatGPT Ads. Fill in the website address, places, title (50 letters), text (100 letters) and a picture of at least 640 × 640.
+4. After you approve it, Puppy creates a campaign, an ad group and an ad, all paused. **Manage** on the Create ads page turns each one on or off, and edits it.
 
-OpenAI does not tell Puppy what a key may do. If the key is read-only, the first pause fails with a message saying so, and nothing changes. A campaign that OpenAI paused itself can only be restarted in ChatGPT Ads Manager.
+Good to know:
+
+- **Budget:** OpenAI has a lowest daily budget for each currency. When yours is too low, Puppy shows the amount OpenAI asks for, and creates nothing.
+- **Leads:** ChatGPT ads have no lead form, so the ad needs a web page with your form. Puppy adds `utm_campaign` with the campaign's name to the address, unless the address already has `utm_` tags. If your website saves that name in the CRM, leads match by themselves. OpenAI must be able to open the page.
+- **Editing:** changing the title, text, address or picture starts a new review at OpenAI. A change someone else made at the same time is never overwritten.
+- **Numbers:** a new ad appears on the **Ads** page the day after it first shows. Until then use **Manage**.
+
+OpenAI does not tell Puppy what a key may do. If the key is read-only, the first change fails with a message saying so, and nothing changes. A campaign that OpenAI paused itself can only be restarted in ChatGPT Ads Manager.
 
 ## If something fails
 

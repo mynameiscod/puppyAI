@@ -28,6 +28,8 @@ export interface AdPlatform {
   name: string;
   /** Where the owner turns the ad on. */
   manager: string;
+  /** It has its own text and places on the draft, so the shared text and audience do not matter to it. The picture is always shared. */
+  ownText?: boolean;
   /** What the ad still needs for this platform only. Asks nobody. */
   check(d: AdDraftDoc, t: Target): string[];
   /** In whole currency (rupees, not paise). */

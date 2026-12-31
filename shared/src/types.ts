@@ -29,7 +29,7 @@ export interface NetworkDto extends Network {
 export type ConnectionStatus = 'choose_accounts' | 'connected' | 'needs_reconnect';
 export interface ConnectionDto {
   id: string; network: LiveNetwork; status: ConnectionStatus; login: string; isDemo: boolean;
-  /** Meta only: the owner allowed Puppy to create ads with this login. */
+  /** Meta and ChatGPT Ads: the owner allowed Puppy to create ads with this login or key. For ChatGPT Ads also to edit them. */
   canPublish: boolean;
   /** ChatGPT Ads only: the owner lets Puppy pause and restart ads with this key. */
   canControl: boolean;
@@ -105,6 +105,8 @@ export interface AdRow extends AdNumbers {
   canPreview: boolean;
   /** Its login or key allows changes. Whether this person may make them is a separate check. */
   canControl: boolean;
+  /** The owner lets Puppy change its text, budget and so on. Only ChatGPT Ads for now. */
+  canEdit: boolean;
 }
 export type ControlLevel = 'campaign' | 'adset' | 'ad';
 export type ControlAction = 'pause' | 'restart';
@@ -122,12 +124,26 @@ export interface ControlDto {
   /** Why it can only be restarted at the network itself. */
   blocked: string | null;
 }
+/** One campaign, ad group or ad at ChatGPT Ads, as it is at this moment. Only the fields of its level are filled in. */
+export interface EditDto {
+  level: ControlLevel; key: string; account: string; currency: string; state: 'on' | 'paused' | 'closed';
+  /** Sent back when saving, so a change someone else made in between is noticed. */
+  rev: string;
+  name: string;
+  /** A campaign has one of the two. */
+  dailyBudget: number | null; totalBudget: number | null; endDate: string | null; places: PublishPlaceDto[];
+  hints: string[];
+  /** Null when OpenAI sets the bids itself. */
+  bid: { amount: number | null; kind: 'click' | 'conversion' | 'thousand'; fixed: boolean } | null;
+  card: { title: string; body: string; link: string; pictures: number; fileId: string } | null;
+}
+export type EditChanges = Partial<{ name: string; dailyBudget: number; totalBudget: number; endDate: string | null; places: PublishPlaceDto[]; hints: string[]; bid: number; title: string; body: string; link: string; fileId: string }>;
 export interface AdsetRow extends AdNumbers {
   key: string; network: LiveNetwork; account: string; campaignKey: string; campaign: string;
   name: string; status: string; running: boolean; ads: number;
   /** Up to three pictures from its ads, most spend first. */
   images: string[];
-  canControl: boolean;
+  canControl: boolean; canEdit: boolean;
 }
 export interface AdsDto {
   mode: 'empty' | 'demo' | 'live';
@@ -137,7 +153,7 @@ export interface AdsDto {
   /** Meta says ad sets and leads, Google says ad groups and conversions. */
   networks: { network: LiveNetwork; groupLabel: string; resultsLabel: string; spend: number; results: number; costPerResult: number | null }[];
   adsets: AdsetRow[]; ads: AdRow[];
-  campaigns: { key: string; name: string; status: string; canControl: boolean }[];
+  campaigns: { key: string; name: string; status: string; canControl: boolean; canEdit: boolean }[];
   /** Networks where a real account could be paused from Puppy, but the owner has not turned that on. */
   readOnly: LiveNetwork[];
   /** Accounts whose ad details could not be read, with the reason. */
@@ -203,17 +219,23 @@ export const PUBLISH_CTAS: Record<AdGoal, IdeaCta[]> = {
   traffic: ['APPLY_NOW', 'LEARN_MORE', 'SIGN_UP', 'CONTACT_US'],
 };
 export const DRAFT_LIMITS = { name: 100, primaryText: 2000, headline: 80, description: 80 } as const;
+/** A ChatGPT ad is a small card, so its text is much shorter. `hint` is one topic. */
+export const CHATGPT_LIMITS = { title: 50, body: 100, hints: 50, hint: 200, places: 100 } as const;
 /** In megabytes. */
 export const MEDIA_LIMITS = { image: 30, video: 200 } as const;
 /** A Facebook Page ads can come from. Its token never leaves the server. */
 export interface PublishPageDto { id: string; name: string }
+/** A place ChatGPT ads can show in, with OpenAI's id for it. */
+export interface PublishPlaceDto { id: string; name: string }
+/** A conversion that is set up in ChatGPT Ads Manager. */
+export interface PublishGoalDto { id: string; name: string }
 export interface PublishFormDto { id: string; name: string }
 export interface PublishCityDto { key: string; name: string; region: string; country: string }
 /** `key` is Meta's own number for the language. */
 export interface PublishLanguageDto { key: number; name: string }
 export type DraftStatus = 'draft' | 'approved' | 'publishing' | 'published' | 'in_review' | 'active' | 'rejected' | 'failed';
 /** Platforms Puppy can create ads on today. The others are shown as coming soon. */
-export const PUBLISH_NETWORKS: readonly LiveNetwork[] = ['meta'];
+export const PUBLISH_NETWORKS: readonly LiveNetwork[] = ['meta', 'openai'];
 /** One platform's part of an ad: its account and budget, and what happened there. */
 export interface DraftTargetDto {
   network: LiveNetwork; status: DraftStatus; accountId: string | null;
@@ -221,10 +243,13 @@ export interface DraftTargetDto {
   dailyBudget: number;
   /** Meta only. */
   pageId: string; pageName: string; leadFormId: string;
+  /** ChatGPT Ads only: its own short text, address and places. `goalId` is a conversion to aim for, or empty for clicks. `bid` 0 leaves it to OpenAI. */
+  title: string; body: string; link: string; places: PublishPlaceDto[]; hints: string[]; goalId: string; goalName: string; bid: number;
   /** Something for this ad already exists there, so the platform cannot be taken off the ad. */
   started: boolean;
   /** The platform's id of the ad, once it exists. */
   adId: string | null;
+  campaignId: string | null; adsetId: string | null;
   /** The ad was deleted or archived there. */
   removed: boolean;
   error: string | null; reviewNote: string | null; publishedAt: string | null;

@@ -1,5 +1,5 @@
 import type { ControlAction, ControlDto, ControlLevel } from '@puppy/shared';
-import { Account, AdMetric, Connection, logActivity, Metric, Tenant, type AccountDoc, type ConnectionDoc, type Id } from '../models';
+import { Account, AdDraft, AdMetric, Connection, logActivity, Metric, Tenant, type AccountDoc, type ConnectionDoc, type Id } from '../models';
 import type { AdControl, ChildStatus, ControlObject, Parents } from '../providers/ad-control';
 import { metaControl } from '../providers/meta-control';
 import { openaiControl } from '../providers/openai-control';
@@ -16,33 +16,43 @@ const FIELD = { campaign: 'campaignId', adset: 'adsetId', ad: 'adId' } as const;
 const word = (c: AdControl, level: ControlLevel) => (level === 'adset' ? c.group : level);
 const over = (end: Date | null, now: Date) => !!end && end <= now;
 
-interface Found { control: AdControl; token: string; account: AccountDoc; id: string; object: ControlObject; parents: Parents; adsets: ChildStatus[] }
+export interface Located { control: AdControl; token: string; account: AccountDoc; id: string; parents: Parents }
+interface Found extends Located { object: ControlObject; adsets: ChildStatus[] }
+type Allowed = 'canControl' | 'canPublish';
 
 /** Changing ads needs the owner's own yes on the Ad networks page: at Meta a second sign-in, for ChatGPT Ads a switch. */
-async function controlLogin(tenantId: Id, accountId: string): Promise<{ control: AdControl; token: string; account: AccountDoc }> {
+async function controlLogin(tenantId: Id, accountId: string, need: Allowed): Promise<{ control: AdControl; token: string; account: AccountDoc }> {
   const account = await Account.findOne({ _id: accountId, tenantId, isDemo: false });
   if (!account) throw new DraftError('That ad account is no longer connected.');
   const control = CONTROLS[account.network];
   if (!control) throw new DraftError('Puppy cannot pause or restart ads on this network yet.');
   if (account.network === 'meta') return { control, account, token: (await publishLogin(tenantId, 'meta', accountId)).token };
   const connection = (await Connection.findOne({ _id: account.connectionId, tenantId, isDemo: false }).select('+sealedToken')) as ConnectionDoc | null;
-  if (!connection?.canControl) throw new DraftError(`Turn on pause and restart for ${control.name} on the Ad networks page first.`);
+  if (!connection?.[need]) throw new DraftError(`Turn on ${need === 'canPublish' ? 'ad creation and editing' : 'pause and restart'} for ${control.name} on the Ad networks page first.`);
   if (connection.status === 'needs_reconnect') throw new DraftError(`Add a new ${control.name} key on the Ad networks page first.`);
   return { control, account, token: readTokens(connection).accessToken };
 }
 
 /** Only something Puppy has read for this workspace, in an ad account whose login allows changes. */
-async function find(tenantId: Id, level: ControlLevel, key: string): Promise<Found> {
+export async function locate(tenantId: Id, level: ControlLevel, key: string, need: Allowed): Promise<Located> {
   const [accountId, id] = key.split(':') as [string, string];
-  const { control, token, account } = await controlLogin(tenantId, accountId);
+  const { control, token, account } = await controlLogin(tenantId, accountId, need);
   const filter = { tenantId, accountId: account._id, [FIELD[level]]: id };
   const known = await AdMetric.findOne(filter).sort({ date: -1 }).select('adsetId campaignId');
-  if (!known && !(level === 'campaign' && await Metric.exists(filter))) throw new DraftError(`Puppy does not know this ${word(control, level)}. Update your numbers and try again.`);
-  const parents = { adsetId: known?.adsetId ?? '', campaignId: known?.campaignId ?? '' };
+  // An ad made in Puppy is known before it has any numbers.
+  const at = `targets.${account.network}`;
+  const made = known ? null : (await AdDraft.findOne({ tenantId, [`${at}.accountId`]: account._id, [`${at}.ids.${FIELD[level]}`]: id }))?.targets?.[account.network]?.ids;
+  if (!known && !made && !(level === 'campaign' && await Metric.exists(filter))) throw new DraftError(`Puppy does not know this ${word(control, level)}. Update your numbers and try again.`);
+  return { control, token, account, id, parents: { adsetId: known?.adsetId ?? made?.adsetId ?? '', campaignId: known?.campaignId ?? made?.campaignId ?? '' } };
+}
+
+async function find(tenantId: Id, level: ControlLevel, key: string): Promise<Found> {
+  const at = await locate(tenantId, level, key, 'canControl');
+  const { control, token, account, id, parents } = at;
   const object = await control.read(token, level, id, parents);
   if (object.account !== null && object.account !== account.externalId) throw new DraftError(`This ${word(control, level)} is not in that ad account.`);
   const adsets = level === 'campaign' ? await control.children(token, id, 'adsets') : [];
-  return { control, token, account, id, object, parents, adsets };
+  return { ...at, object, adsets };
 }
 
 /** The most it can spend: a budget sits on the campaign or on its ad sets, never on an ad. */
@@ -55,7 +65,7 @@ function budgetOf(level: ControlLevel, { object, adsets }: Found, now: Date): Pi
 }
 
 /** A warning, not a stop: these are the owner's own ads, wherever they were made. */
-async function ceilingWarning(tenantId: Id, account: AccountDoc, daily: number | null, now: Date): Promise<string | null> {
+export async function ceilingWarning(tenantId: Id, account: AccountDoc, daily: number | null, now: Date): Promise<string | null> {
   const { monthlyBudget: ceiling } = settingsOf(await Tenant.findById(tenantId));
   const accounts = await Account.find({ tenantId }).select('currency');
   if (!ceiling || mainCurrency(accounts) !== account.currency) return null;

@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { Types } from 'mongoose';
-import { dailyLimitOf, DRAFT_LIMITS, LIVE_NETWORKS, type AdDraftDto, type IdeaCta, type LiveNetwork } from '@puppy/shared';
+import { CHATGPT_LIMITS, connectsWithKey, dailyLimitOf, DRAFT_LIMITS, LIVE_NETWORKS, type AdDraftDto, type IdeaCta, type LiveNetwork } from '@puppy/shared';
 import { Account, AdDraft, Connection, IdeaSet, logActivity, Metric, Tenant, type AccountDoc, type AdDraftDoc, type ConnectionDoc, type Id } from '../models';
 import { ProviderError } from '../providers';
 import { money } from './dashboard';
@@ -40,7 +40,7 @@ export async function publishLogin(tenantId: Id, network: LiveNetwork, accountId
   const connection = (await Connection.findOne({ tenantId, network, isDemo: false, ...(account ? { _id: account.connectionId } : { canPublish: true, status: { $ne: 'needs_reconnect' } }) })
     .select('+sealedToken')) as ConnectionDoc | null;
   if (!connection?.canPublish) throw new DraftError(`Turn on ad creation for this ${name} login on the Ad networks page first.`);
-  if (connection.status === 'needs_reconnect') throw new DraftError(`Reconnect this ${name} login on the Ad networks page first.`);
+  if (connection.status === 'needs_reconnect') throw new DraftError(connectsWithKey(network) ? `Add a new ${name} key on the Ad networks page first.` : `Reconnect this ${name} login on the Ad networks page first.`);
   return { connection, account, token: readTokens(connection).accessToken };
 }
 
@@ -57,18 +57,27 @@ export async function firstAccount(tenantId: Id, network: LiveNetwork) {
   const account = await Account.findOne({ tenantId, connectionId: { $in: logins.map((c) => c._id) } }).sort({ name: 1 });
   return { accountId: account?._id ?? null, connectionId: account?.connectionId ?? null };
 }
-const startWithMeta = async (tenantId: Id) => ({ meta: await firstAccount(tenantId, 'meta') });
+/** Meta, unless only ChatGPT Ads can create ads here. */
+async function startWith(tenantId: Id): Promise<{ meta?: object; openai?: object }> {
+  const meta = await firstAccount(tenantId, 'meta');
+  const openai = meta.accountId ? null : await firstAccount(tenantId, 'openai');
+  return openai?.accountId ? { openai } : { meta };
+}
 
 export const createEmptyDraft = async (tenantId: Id, createdBy: string): Promise<AdDraftDoc> =>
-  AdDraft.create({ tenantId, createdBy, targets: await startWithMeta(tenantId) });
+  AdDraft.create({ tenantId, createdBy, targets: await startWith(tenantId) });
 
 export async function createDraftFromIdea(tenantId: Id, ideaSetId: string, n: number, createdBy: string): Promise<AdDraftDoc> {
   const set = await IdeaSet.findOne({ _id: ideaSetId, tenantId, state: 'done' });
   const idea = set?.ideas[n];
   if (!set || !idea) throw new DraftError('That idea no longer exists.');
   if (idea.status !== 'approved') throw new DraftError('Approve the idea first.');
+  const targets = await startWith(tenantId);
+  // An idea is written for Meta. Only text that already fits is used for ChatGPT.
+  const fits = (s: string | null | undefined, max: number) => (s && s.length <= max ? s : '');
+  if (targets.openai) Object.assign(targets.openai, { title: fits(idea.headline, CHATGPT_LIMITS.title), body: fits(idea.description, CHATGPT_LIMITS.body) });
   return AdDraft.create({
-    tenantId, createdBy, targets: await startWithMeta(tenantId), ideaSetId: set._id, ideaIndex: n, name: idea.name || 'Ad idea',
+    tenantId, createdBy, targets, ideaSetId: set._id, ideaIndex: n, name: idea.name || 'Ad idea',
     creative: {
       // A carousel cannot be published yet, so it starts as a single picture.
       format: idea.format === 'video' ? 'video' : 'image',
@@ -79,18 +88,22 @@ export async function createDraftFromIdea(tenantId: Id, ideaSetId: string, n: nu
 
 const isWebsite = (link: string) => { try { return new URL(link).protocol === 'https:'; } catch { return false; } };
 
-/** What the text, picture and link still need, on any platform. Enough for a preview. */
-function creativeProblems(d: AdDraftDoc): string[] {
-  const c = d.creative!, out: string[] = [];
+const sharesText = (networks: LiveNetwork[]) => networks.some((n) => !platform(n).ownText);
+
+/** What the text, picture and link still need, on any of these platforms. Enough for a preview. */
+function creativeProblems(d: AdDraftDoc, networks: LiveNetwork[]): string[] {
+  const c = d.creative!;
+  const picture = !c.mediaFile ? [c.format === 'video' ? 'Add a video.' : 'Add a picture.']
+    : /\.(mp4|mov)$/.test(c.mediaFile) !== (c.format === 'video') ? [c.format === 'video' ? 'This ad needs a video, not a picture.' : 'This ad needs a picture, not a video.'] : [];
+  if (networks.length && !sharesText(networks)) return picture;
+  const out: string[] = [];
   if (d.objective === 'traffic' && !isWebsite(d.link)) out.push('Add the website address, starting with https://.');
   if (!c.primaryText.trim()) out.push('Write the main text.');
   if (!c.headline.trim()) out.push('Write a headline.');
   for (const [field, label] of [['primaryText', 'main text'], ['headline', 'headline'], ['description', 'description']] as const) {
     if (c[field].length > DRAFT_LIMITS[field]) out.push(`Shorten the ${label} to ${DRAFT_LIMITS[field]} letters.`);
   }
-  if (!c.mediaFile) out.push(c.format === 'video' ? 'Add a video.' : 'Add a picture.');
-  else if (/\.(mp4|mov)$/.test(c.mediaFile) !== (c.format === 'video')) out.push(c.format === 'video' ? 'This ad needs a video, not a picture.' : 'This ad needs a picture, not a video.');
-  return out;
+  return [...out, ...picture];
 }
 
 /** With several platforms, each problem says which one it is about. */
@@ -98,15 +111,15 @@ const labelled = (d: AdDraftDoc, network: LiveNetwork, problems: string[]) => (t
 
 /** Every reason the ad cannot be created yet, in plain words. Only platforms that do not have it yet are checked. */
 export async function validateDraft(d: AdDraftDoc, now = new Date()): Promise<string[]> {
-  const open = openTargets(d);
-  const out = [...creativeProblems(d), ...open.flatMap(([n, t]) => labelled(d, n, platform(n).check(d, t)))];
+  const open = openTargets(d), networks = open.map(([n]) => n), shared = !open.length || sharesText(networks);
+  const out = [...creativeProblems(d, networks), ...open.flatMap(([n, t]) => labelled(d, n, platform(n).check(d, t)))];
   const c = d.creative!, a = d.targeting!;
   if (!open.length) out.push('Choose at least one platform.');
   if (!d.name.trim()) out.push('Give the ad a name.');
   // Claude leaves blanks such as [course length] for facts it was not given.
-  if ([c.primaryText, c.headline, c.description].some((s) => /\[[^\]]+\]/.test(s))) out.push('Fill in the parts in [square brackets].');
-  if (!a.cities.length) out.push('Choose at least one city.');
-  if (a.ageMin > a.ageMax) out.push('The youngest age must not be above the oldest age.');
+  if (shared && [c.primaryText, c.headline, c.description].some((s) => /\[[^\]]+\]/.test(s))) out.push('Fill in the parts in [square brackets].');
+  if (shared && !a.cities.length) out.push('Choose at least one city.');
+  if (shared && a.ageMin > a.ageMax) out.push('The youngest age must not be above the oldest age.');
 
   const logins: [LiveNetwork, Target, Login][] = [];
   for (const [n, t] of open) {
@@ -130,7 +143,6 @@ export async function validateDraft(d: AdDraftDoc, now = new Date()): Promise<st
     const min = Math.ceil(least[i]!);
     if (!(t.dailyBudget >= min)) out.push(...labelled(d, n, [`The daily budget is too low. This ad account needs at least ${formatMoney(min, account.currency)} a day.`]));
   });
-  const networks = open.map(([n]) => n);
   for (const tooMuch of [await overDailyLimit(d, networks, now), await overCeiling(d, networks, start, timezone, now)]) if (tooMuch) out.push(tooMuch);
   return out;
 }
@@ -222,8 +234,10 @@ export async function previewOf(d: AdDraftDoc, network: LiveNetwork): Promise<Fr
   const t = d.targets?.[network];
   if (!t) throw new DraftError('Choose this platform for the ad first.');
   const p = platform(network);
+  // Its own preview starts once the ad exists. Until then the form shows an example.
+  if (p.ownText && !t.ids?.adId) return null;
   if (isOpen(t)) {
-    const problem = [...p.check(d, t), ...creativeProblems(d)][0];
+    const problem = [...p.check(d, t), ...creativeProblems(d, [network])][0];
     if (problem) throw new DraftError(problem);
   }
   const preview = await p.preview(d, t, await loginFor(d, network));
@@ -328,7 +342,8 @@ export function toDraftDto(d: AdDraftDoc): AdDraftDto {
     targets: targetsOf(d).map(([network, t]) => ({
       network, status: t.status, accountId: t.accountId ? String(t.accountId) : null, dailyBudget: t.dailyBudget,
       pageId: t.pageId, pageName: t.pageName, leadFormId: t.leadFormId,
-      started: !!t.ids?.campaignId, adId: t.ids?.adId ?? null, removed: !!t.removedAt, error: t.error ?? null, reviewNote: t.reviewNote ?? null,
+      title: t.title, body: t.body, link: t.link, places: t.places.map((p) => ({ id: p.id ?? '', name: p.name ?? '' })), hints: [...t.hints], goalId: t.goalId, goalName: t.goalName, bid: t.bid,
+      started: !!t.ids?.campaignId, adId: t.ids?.adId ?? null, campaignId: t.ids?.campaignId ?? null, adsetId: t.ids?.adsetId ?? null, removed: !!t.removedAt, error: t.error ?? null, reviewNote: t.reviewNote ?? null,
       publishedAt: t.publishedAt?.toISOString() ?? null,
     })),
     targeting: {

@@ -26,7 +26,7 @@ export function NetworksPage({ owner, admin, canCreate }: { owner: boolean; admi
   const [category, setCategory] = useState<Category | 'all'>('all');
   const [indiaOnly, setIndiaOnly] = useState(true);
   const [picked, setPicked] = useState<NetworkDto | null>(null);
-  const [allowing, setAllowing] = useState<ConnectionDto | null>(null);
+  const [allowing, setAllowing] = useState<{ c: ConnectionDto; what: 'publish' | 'control' } | null>(null);
   const [removing, setRemoving] = useState<ConnectionDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState('');
@@ -92,7 +92,7 @@ export function NetworksPage({ owner, admin, canCreate }: { owner: boolean; admi
   return (
     <div className="page">
       <header className="page-head">
-        <div><h1>Ad networks</h1><p className="muted">Connect the accounts you already advertise with. Puppy only reads, unless you turn on ad creation for a Meta login, or pause and restart for ChatGPT Ads.</p></div>
+        <div><h1>Ad networks</h1><p className="muted">Connect the accounts you already advertise with. Puppy only reads, unless you turn on ad creation, or pause and restart for ChatGPT Ads.</p></div>
       </header>
       {problem && <div className="alert alert-warning alert-dismissible" role="alert">{problem}<button className="btn-close" aria-label="Dismiss" onClick={() => setParams({}, { replace: true })} /></div>}
       {error && !picked && !removing && !allowing && <div className="alert alert-danger" role="alert">{error}</div>}
@@ -117,14 +117,16 @@ export function NetworksPage({ owner, admin, canCreate }: { owner: boolean; admi
                 </div>
                 <div className="conn-side">
                   <span className={`pill ${c.isDemo ? 'quiet' : c.status === 'connected' ? 'good' : 'warn'}`}>{c.isDemo ? 'Sample' : c.status === 'connected' ? 'Connected' : c.status === 'needs_reconnect' ? 'Reconnect needed' : 'Choose accounts'}</span>
-                  {c.canPublish && c.status !== 'needs_reconnect' && <span className="pill good">Ad creation on</span>}
+                  {c.canPublish && c.status !== 'needs_reconnect' && <span className="pill good">{c.network === 'openai' ? 'Creating and editing on' : 'Ad creation on'}</span>}
                   {c.canControl && c.status !== 'needs_reconnect' && <span className="pill good">Pause and restart on</span>}
                   {owner && <div className="d-flex gap-2 flex-wrap justify-content-end">
                     {!c.isDemo && c.status === 'needs_reconnect' && <Button size="sm" disabled={busy} onClick={() => (connectsWithKey(c.network) ? openKey(c.network) : void connect(c.network))}><RefreshCw size={15} /> {connectsWithKey(c.network) ? 'Add a new key' : 'Reconnect'}</Button>}
                     {!c.isDemo && c.status !== 'needs_reconnect' && <Link className="btn btn-sm btn-outline-secondary" to={`/connections/${c.id}/accounts`}>Choose accounts</Link>}
                     {canCreate && c.network === 'meta' && !c.isDemo && !c.canPublish && c.status !== 'needs_reconnect' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => turnOnAdCreation(c.id)}>Turn on ad creation</Button>}
                     {connectsWithKey(c.network) && !c.isDemo && c.status !== 'needs_reconnect' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => openKey(c.network)}>Replace key</Button>}
-                    {canCreate && c.network === 'openai' && !c.isDemo && !c.canControl && c.status !== 'needs_reconnect' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => { setError(''); setAllowing(c); }}>Turn on pause and restart</Button>}
+                    {canCreate && c.network === 'openai' && !c.isDemo && !c.canPublish && c.status !== 'needs_reconnect' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => { setError(''); setAllowing({ c, what: 'publish' }); }}>Turn on creating and editing</Button>}
+                    {c.network === 'openai' && c.canPublish && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => act(() => http.post('/connections/openai/publish', { connectionId: c.id, on: false }))}>Turn off creating and editing</Button>}
+                    {canCreate && c.network === 'openai' && !c.isDemo && !c.canControl && c.status !== 'needs_reconnect' && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => { setError(''); setAllowing({ c, what: 'control' }); }}>Turn on pause and restart</Button>}
                     {c.canControl && <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => act(() => http.post('/connections/openai/control', { connectionId: c.id, on: false }))}>Turn off pause and restart</Button>}
                     {c.isDemo
                       ? <Button size="sm" variant="outline-secondary" disabled={busy} onClick={() => act(() => http.delete('/demo'))}>Clear sample data</Button>
@@ -167,7 +169,7 @@ export function NetworksPage({ owner, admin, canCreate }: { owner: boolean; admi
             );
           })}
         </div>}
-        {live.length > 0 && <p className="safe"><ShieldCheck size={19} aria-hidden /><span>For Meta and Google you sign in on their own page, so Puppy never sees your password. For ChatGPT Ads you paste a key. Puppy changes nothing with these. Ad creation on Meta, and pause and restart for ChatGPT Ads, are extra steps that you turn on yourself. Google’s page says “manage” because it has only one ads permission.</span></p>}
+        {live.length > 0 && <p className="safe"><ShieldCheck size={19} aria-hidden /><span>For Meta and Google you sign in on their own page, so Puppy never sees your password. For ChatGPT Ads you paste a key. Puppy changes nothing with these. Creating ads on Meta and ChatGPT, and changing ones that run, are extra steps that you turn on yourself. Google’s page says “manage” because it has only one ads permission.</span></p>}
 
         {later.length > 0 && <>
           <h3 className="sub-title">Not connectable yet</h3>
@@ -201,7 +203,7 @@ export function NetworksPage({ owner, admin, canCreate }: { owner: boolean; admi
               <p>{picked.name} connects with a key instead of a sign-in. It takes two minutes:</p>
               <ol>
                 <li>Open <a href="https://ads.openai.com/settings" target="_blank" rel="noreferrer">ChatGPT Ads Manager settings <ArrowUpRight size={14} /></a>.</li>
-                <li>Create a new API key. If asked what it may do, <b>read-only</b> is enough to see your numbers.{canCreate && ' To pause and restart ads from Puppy, choose one that can manage ads.'}</li>
+                <li>Create a new API key. If asked what it may do, <b>read-only</b> is enough to see your numbers.{canCreate && ' To create, edit, pause and restart ads from Puppy, choose one that can manage ads.'}</li>
                 <li>Copy the key and paste it below.</li>
               </ol>
               <label className="form-label" htmlFor="ads-key">API key</label>
@@ -220,15 +222,18 @@ export function NetworksPage({ owner, admin, canCreate }: { owner: boolean; admi
 
       <Modal show={!!allowing} onHide={() => !busy && setAllowing(null)} centered aria-labelledby="allow-title">
         {allowing && <>
-          <Modal.Header closeButton><Modal.Title id="allow-title">Turn on pause and restart?</Modal.Title></Modal.Header>
+          <Modal.Header closeButton><Modal.Title id="allow-title">Turn on {allowing.what === 'publish' ? 'creating and editing' : 'pause and restart'}?</Modal.Title></Modal.Header>
           <Modal.Body>
-            <p>You can then pause and restart the campaigns, ad groups and ads in <b>{allowing.login}</b> from Puppy’s Ads page. Puppy changes one only when you ask it to.</p>
+            {allowing.what === 'publish' ? <>
+              <p>Puppy can then create ads in <b>{allowing.c.login}</b>, and change its campaigns, ad groups and ads, including ones made outside Puppy: their names, budgets, places, topics, bids, text and pictures. It can also pause and restart them.</p>
+              <p>Every new ad is created paused, after you approve it. Puppy changes something only when you ask it to. OpenAI charges you directly for what runs.</p>
+            </> : <p>You can then pause and restart the campaigns, ad groups and ads in <b>{allowing.c.login}</b> from Puppy’s Ads page. Puppy changes one only when you ask it to.</p>}
             <p className="mb-0 muted">This needs a key that can manage ads. If the one you gave Puppy is read-only, use Replace key first.</p>
             {error && <div className="alert alert-danger mt-3 mb-0" role="alert">{error}</div>}
           </Modal.Body>
           <Modal.Footer>
             <Button variant="outline-secondary" disabled={busy} onClick={() => setAllowing(null)}>Not now</Button>
-            <Button disabled={busy} onClick={() => act(() => http.post('/connections/openai/control', { connectionId: allowing.id, on: true }))}>Turn on</Button>
+            <Button disabled={busy} onClick={() => act(() => http.post(`/connections/openai/${allowing.what}`, { connectionId: allowing.c.id, on: true }))}>Turn on</Button>
           </Modal.Footer>
         </>}
       </Modal>

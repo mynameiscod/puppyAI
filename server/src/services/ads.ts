@@ -34,8 +34,11 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
   ]);
 
   const changeable = accounts.filter((a) => (a.network === 'meta' || a.network === 'openai') && !a.isDemo);
-  const logins = new Set((await Connection.find({ tenantId, _id: { $in: changeable.map((a) => a.connectionId) }, $or: [{ network: 'meta', canPublish: true }, { network: 'openai', canControl: true }], status: { $ne: 'needs_reconnect' } }).select('_id')).map((c) => String(c._id)));
+  const connections = await Connection.find({ tenantId, _id: { $in: changeable.map((a) => a.connectionId) }, $or: [{ canPublish: true }, { network: 'openai', canControl: true }], status: { $ne: 'needs_reconnect' } }).select('network canPublish canControl');
+  const logins = new Set(connections.filter((c) => c.network === 'meta' || c.canControl).map((c) => String(c._id)));
+  const editors = new Set(connections.filter((c) => c.network === 'openai' && c.canPublish).map((c) => String(c._id)));
   const canControl = (a: { isDemo: boolean; connectionId: Id }) => !a.isDemo && logins.has(String(a.connectionId));
+  const canEdit = (a: { isDemo: boolean; connectionId: Id }) => !a.isDemo && editors.has(String(a.connectionId));
   const campaignRows = await Metric.aggregate<{ _id: { a: Id; c: string }; name: string; status: string }>([
     { $match: { tenantId, accountId: { $in: accounts.map((a) => a._id) }, date: { $gte: from } } },
     { $sort: { date: 1 } },
@@ -67,7 +70,7 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
       running: isRunning(adStatus) && (account.network === 'meta' || isRunning(r.adsetStatus)),
       kind: (c?.kind as AdKind | undefined) ?? null, image: c?.imageType ? `/api/ad-images/${c._id}` : null,
       title: c?.title ?? '', body: c?.body ?? '', cta: c?.cta ?? '',
-      canPreview: account.network === 'meta' && !account.isDemo, canControl: canControl(account),
+      canPreview: account.network === 'meta' && !account.isDemo, canControl: canControl(account), canEdit: canEdit(account),
       ...numbers(r),
     };
     return { r, ad };
@@ -84,7 +87,7 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
   }
   const adsets: AdsetRow[] = [...sets.values()].map(({ first: { r, ad }, sum, ads: count, images }) => ({ ad, sum, count, images, status: withAbove(ad.network, r.adsetStatus, ad.campaignKey) })).map(({ ad, sum, count, images, status }) => ({
     key: ad.adsetKey, network: ad.network, account: ad.account, campaignKey: ad.campaignKey, campaign: ad.campaign,
-    name: ad.adset, status, running: isRunning(status), ads: count, images, canControl: ad.canControl, ...numbers(sum),
+    name: ad.adset, status, running: isRunning(status), ads: count, images, canControl: ad.canControl, canEdit: ad.canEdit, ...numbers(sum),
   })).sort((a, b) => b.spend - a.spend);
 
   const networks = LIVE_NETWORKS.filter((n) => accounts.some((a) => a.network === n)).map((network) => {
@@ -99,7 +102,7 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
     range: { days, from, to }, currency, currencies,
     choices: inCurrency.map((a) => ({ id: String(a._id), name: a.name, network: a.network })), selected: picked.map((a) => String(a._id)),
     networks, adsets, ads,
-    campaigns: campaignRows.map((c) => ({ key: `${c._id.a}:${c._id.c}`, name: c.name || 'Unnamed campaign', status: c.status, canControl: canControl(byId.get(String(c._id.a))!) })),
+    campaigns: campaignRows.map((c) => ({ key: `${c._id.a}:${c._id.c}`, name: c.name || 'Unnamed campaign', status: c.status, canControl: canControl(byId.get(String(c._id.a))!), canEdit: canEdit(byId.get(String(c._id.a))!) })),
     readOnly: LIVE_NETWORKS.filter((n) => changeable.some((a) => a.network === n && !logins.has(String(a.connectionId)))),
     problems: accounts.filter((a) => a.adsError).map((a) => ({ account: a.name, message: a.adsError! })),
     syncing: allAccounts.some((a) => a.syncState === 'queued' || a.syncState === 'syncing'),

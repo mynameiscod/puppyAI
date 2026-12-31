@@ -4,15 +4,17 @@ import { mkdir, open, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Router, type Request, type Response } from 'express';
+import express, { Router, type Request, type Response } from 'express';
 import { body, validationResult } from 'express-validator';
-import { DRAFT_LIMITS, IDEA_CTAS, isLiveNetwork, MEDIA_LIMITS, networkName, type LiveNetwork, type PublishCityDto, type PublishFormDto, type PublishLanguageDto, type PublishPageDto } from '@puppy/shared';
+import { CHATGPT_LIMITS, DRAFT_LIMITS, IDEA_CTAS, isLiveNetwork, MEDIA_LIMITS, networkName, type LiveNetwork, type PublishCityDto, type PublishFormDto, type PublishLanguageDto, type PublishPageDto } from '@puppy/shared';
 import { queueMedia, queuePublish } from '../jobs/queue';
 import { requireAdCreator, requireUser, type Session } from '../middleware/auth';
 import { Account, AdDraft, logActivity, type AdDraftDoc } from '../models';
 import { ProviderError } from '../providers';
 import { metaPublisher } from '../providers/meta-publish';
+import { openaiPublisher } from '../providers/openai-publish';
 import { mediaPath } from '../services/media-path';
+import { isHints, isPlaces } from './control';
 import { DraftError, PLATFORMS } from '../services/platforms';
 import { asRead, canEdit, createDraftFromIdea, createEmptyDraft, failStale, firstAccount, isId, isOpen, openTargets, overDailyLimit, platform, previewOf, publishLogin, removeDraft, toDraftDto, validateDraft } from '../services/publish';
 
@@ -73,7 +75,8 @@ const FIELDS = [
   'creative.format', 'creative.primaryText', 'creative.headline', 'creative.description', 'creative.cta',
 ];
 /** What each platform has of its own. */
-const TARGET_FIELDS = ['accountId', 'dailyBudget', 'pageId', 'pageName', 'leadFormId'] as const;
+const TARGET_FIELDS = ['accountId', 'dailyBudget', 'pageId', 'pageName', 'leadFormId', 'title', 'body', 'link', 'places', 'hints', 'goalId', 'goalName', 'bid'] as const;
+const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b ?? '');
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Saves the fields that were sent. Half-finished is fine here: everything is checked together at approval. */
@@ -83,6 +86,9 @@ drafts.put('/:id',
   body('targets').optional().custom((v) => isObject(v) && Object.entries(v).every(([n, t]) => isLiveNetwork(n) && (t === null || isObject(t)))),
   body('targets.*.accountId').optional().custom(isId), body('targets.*.pageId').optional().isString().matches(metaId), text('targets.*.pageName', 200),
   body('targets.*.leadFormId').optional().isString().matches(metaId), body('targets.*.dailyBudget').optional().custom((v) => Number.isInteger(v) && v >= 0 && v <= 10_000_000),
+  text('targets.*.title', CHATGPT_LIMITS.title), text('targets.*.body', CHATGPT_LIMITS.body), text('targets.*.link', 1000), text('targets.*.goalName', 200),
+  body('targets.*.places').optional().custom(isPlaces), body('targets.*.hints').optional().custom((v) => isHints(v) && v.every((h: string) => h.length <= CHATGPT_LIMITS.hint)),
+  body('targets.*.goalId').optional().isString().matches(/^[A-Za-z0-9_-]{0,80}$/), body('targets.*.bid').optional().custom((v) => typeof v === 'number' && v >= 0 && v <= 1_000_000),
   body('objective').optional().isIn(['leads', 'traffic']), text('link', 1000),
   body('startDate').optional().isString().matches(day), body('endDate').optional().custom((v) => v === null || (typeof v === 'string' && day.test(v))),
   // Meta allows 17 to 80 km around a city.
@@ -125,7 +131,10 @@ drafts.put('/:id',
       }
       if (!PLATFORMS[n]) return void res.status(400).json({ error: `Creating ads on ${networkName(n)} is coming soon.` });
       const next: Record<string, unknown> = {};
-      for (const f of TARGET_FIELDS) if (sent[f] !== undefined && String(sent[f]) !== String(old?.[f] ?? '')) next[f] = sent[f];
+      for (const f of TARGET_FIELDS) {
+        const value = f === 'places' && sent.places ? (sent.places as { id: string; name: string }[]).map(({ id, name }) => ({ id, name })) : sent[f];
+        if (value !== undefined && differs(value, old?.[f])) next[f] = value;
+      }
       if (old && !Object.keys(next).length) continue;
       if (old && !isOpen(old)) return void res.status(409).json({ error: `This ad already exists on ${networkName(n)}. Change it there.` });
       if (next.accountId) {
@@ -220,6 +229,22 @@ drafts.post('/:id/media', async (req, res) => {
   } finally { await rm(temp, { force: true }); }
 });
 
+/** The picture of a draft, for the example on the form. */
+drafts.get('/:id/media', async (req, res) => {
+  const file = (await find(req))?.creative?.mediaFile;
+  if (!file || !/\.(jpg|png)$/.test(file)) return void res.status(404).json({ error: 'This draft has no picture.' });
+  res.sendFile(mediaPath({ tenantId: me(req).tenantId }, file), (e) => { if (e && !res.headersSent) res.status(404).json({ error: 'The saved picture is missing. Upload it again.' }); });
+});
+
+/** A new picture for an ad that is already on ChatGPT. It changes nothing until the edit is saved. Here, because the web server lets large files through only for drafts. */
+drafts.post('/picture', express.raw({ type: 'application/octet-stream', limit: MAX_IMAGE }), (req, res) => answer(res, async () => {
+  const { token } = await openaiLogin(req);
+  const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  const type = data.length < 12 ? null : data.readUIntBE(0, 3) === 0xffd8ff ? 'jpg' : data.readUInt32BE(0) === 0x89504e47 ? 'png' : null;
+  if (!type) throw new DraftError('Use a JPG or PNG picture.');
+  res.json({ fileId: await openaiPublisher.upload(token, { name: `picture.${type}`, data: new Blob([new Uint8Array(data)], { type: type === 'png' ? 'image/png' : 'image/jpeg' }) }) });
+}));
+
 drafts.get('/:id/preview', (req, res) => answer(res, async () => {
   const draft = await find(req);
   if (!draft) return void res.status(404).json(notFound);
@@ -267,6 +292,22 @@ drafts.delete('/:id', async (req, res) => {
   await logActivity(tenantId, name, `Deleted the ad draft "${draft.name}"`);
   res.json({ ok: true });
 });
+
+/** Lookups for the ChatGPT part of the form. One key opens one ad account, so `account` decides which key is used. */
+const openaiLogin = (req: Request) => {
+  if (!isId(req.query.account)) throw new DraftError('Choose one of your connected ChatGPT Ads accounts.');
+  return publishLogin(me(req).tenantId, 'openai', req.query.account);
+};
+
+publish.get('/places', (req, res) => answer(res, async () => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (q.length < 2 || q.length > 100) return void res.json({ places: [] });
+  res.json({ places: await openaiPublisher.places((await openaiLogin(req)).token, q) });
+}));
+
+publish.get('/goals', (req, res) => answer(res, async () => {
+  res.json({ goals: await openaiPublisher.goals((await openaiLogin(req)).token) });
+}));
 
 /** Lookups for the Meta part of the form. `account` picks the login when a workspace has several. Without it, the first one with ad creation on is used. */
 const login = (req: Request) => {

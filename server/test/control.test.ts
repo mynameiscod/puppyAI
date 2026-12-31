@@ -81,7 +81,7 @@ test('pausing an ad set or a campaign also updates everything inside it', async 
   await change(owner, 'campaign', key('10'), 'pause').expect(200);
   expect((await Metric.findOne())!.campaignStatus).toBe('PAUSED');
   expect((await AdMetric.find()).flatMap((m) => [m.adsetStatus, m.adStatus])).toEqual(Array(6).fill('CAMPAIGN_PAUSED'));
-  expect((await owner.get('/api/ads?days=7')).body.campaigns).toEqual([{ key: key('10'), name: 'C', status: 'PAUSED', canControl: true }]);
+  expect((await owner.get('/api/ads?days=7')).body.campaigns).toEqual([{ key: key('10'), name: 'C', status: 'PAUSED', canControl: true, canEdit: false }]);
 });
 
 test('restarting sends ACTIVE to that one thing, never to what is above it', async () => {

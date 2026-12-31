@@ -42,7 +42,7 @@ const connectionSchema = new Schema({
   available: { type: [availableSchema], default: [] },
   warnings: { type: [String], default: [] },
   grantedScopes: { type: [String], default: [] },
-  // Turned on only by the ad creation sign-in, never by a normal one.
+  // Meta: turned on only by the ad creation sign-in, never by a normal one. ChatGPT Ads: the owner's own switch.
   canPublish: { type: Boolean, default: false },
   // ChatGPT Ads only: the owner lets Puppy pause and restart with this key. At Meta, canPublish covers it.
   canControl: { type: Boolean, default: false },
@@ -202,6 +202,12 @@ const adTargetSchema = new Schema({
   pageId: { type: String, default: '' },
   pageName: { type: String, default: '' },
   leadFormId: { type: String, default: '' },
+  // ChatGPT Ads only.
+  title: { type: String, default: '' }, body: { type: String, default: '' }, link: { type: String, default: '' },
+  places: { type: [{ id: String, name: String, _id: false }], default: [] },
+  hints: { type: [String], default: [] },
+  goalId: { type: String, default: '' }, goalName: { type: String, default: '' },
+  bid: { type: Number, default: 0 },
   status: { type: String, enum: ['draft', 'approved', 'publishing', 'published', 'in_review', 'active', 'rejected', 'failed'], default: 'draft' },
   // Each is saved the moment the platform returns it, so a retry never makes the same thing twice.
   ids: { type: Schema.Types.Mixed, default: undefined },

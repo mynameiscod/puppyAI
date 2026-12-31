@@ -210,6 +210,18 @@ api.post('/connections/openai/control', requireOwner, body('connectionId').isStr
   res.json({ ok: true });
 });
 
+/** The owner's yes to creating and editing with a ChatGPT Ads key. Pausing comes with it: whoever can start an ad must be able to stop it. */
+api.post('/connections/openai/publish', requireOwner, body('connectionId').isString().isMongoId(), body('on').isBoolean({ strict: true }), async (req, res) => {
+  const { tenantId, name } = me(req);
+  const on = req.body.on as boolean;
+  if (on === true && !canCreateAds(me(req))) return void res.status(403).json({ error: 'Ad creation is not open for your workspace yet.' });
+  const connection = validationResult(req).isEmpty()
+    ? await Connection.findOneAndUpdate({ _id: req.body.connectionId, tenantId, network: 'openai', isDemo: false }, on ? { canPublish: true, canControl: true } : { canPublish: false }) : null;
+  if (!connection) return void res.status(404).json(notFound);
+  if (connection.canPublish !== on) await logActivity(tenantId, name, `Turned ${on ? 'on' : 'off'} ad creation and editing for ${networkName('openai')} (${connection.login})`);
+  res.json({ ok: true });
+});
+
 async function findConnection(req: Request): Promise<ConnectionDoc | null> {
   if (!validationResult(req).isEmpty()) return null;
   return (await Connection.findOne({ _id: req.params.id, tenantId: me(req).tenantId, isDemo: false }).select('+sealedToken')) as ConnectionDoc | null;

@@ -5,6 +5,7 @@ import { Button } from 'react-bootstrap';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AccountFilter } from '../components/AccountFilter';
 import { ControlButton, ControlDialog, type ControlTarget } from '../components/AdControl';
+import { EditButton, EditDialog, type EditTarget } from '../components/AdEdit';
 import { AdPreview } from '../components/AdPreview';
 import { CostChart, PROVEN } from '../components/CostChart';
 import { Logo } from '../components/Logo';
@@ -48,7 +49,7 @@ function Picture({ ad, small }: { ad: AdRow; small?: boolean }) {
   );
 }
 
-function AdCard({ ad, label, currency, badge, onPreview, onControl }: { ad: AdRow; label: string; currency: string; badge?: Badge; onPreview: (ad: AdRow) => void; onControl?: (t: ControlTarget) => void }) {
+function AdCard({ ad, label, currency, badge, onPreview, onControl, onEdit }: { ad: AdRow; label: string; currency: string; badge?: Badge; onPreview: (ad: AdRow) => void; onControl?: (t: ControlTarget) => void; onEdit?: (t: EditTarget) => void }) {
   const Icon = badge?.tone === 'good' ? CircleCheck : AlertTriangle;
   return (
     <article className="ad-card">
@@ -70,7 +71,7 @@ function AdCard({ ad, label, currency, badge, onPreview, onControl }: { ad: AdRo
           <div><dt>Click rate</dt><dd>{percent(ad.ctr)}</dd></div>
         </dl>
         {ad.results > 0 && ad.results < PROVEN && <small className="muted">Fewer than {PROVEN} {label}s, too early to judge</small>}
-        {onControl && <ControlButton network={ad.network} level="ad" item={ad} onOpen={onControl} />}
+        {onControl && <span className="ad-tools"><ControlButton network={ad.network} level="ad" item={ad} onOpen={onControl} />{onEdit && <EditButton level="ad" item={ad} onOpen={onEdit} />}</span>}
       </div>
     </article>
   );
@@ -94,6 +95,7 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
   const [all, setAll] = useState(false);
   const [previewing, setPreviewing] = useState<AdRow | null>(null);
   const [target, setTarget] = useState<ControlTarget | null>(null);
+  const [editing, setEditing] = useState<EditTarget | null>(null);
   const [done, setDone] = useState('');
   const onControl = canCreate ? (t: ControlTarget) => { setDone(''); setTarget(t); } : undefined;
   const { data: d, error, loading, reload } = useApi<AdsDto>(`/ads?days=${days}${currency ? `&currency=${currency}` : ''}${accounts.length ? `&accounts=${accounts.join(',')}` : ''}`);
@@ -185,6 +187,7 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
             {campaigns.map(([k, c]) => <option key={k} value={k}>{c.name}</option>)}
           </select>
           {onControl && net && campaignNow && <ControlButton network={net.network} level="campaign" item={campaignNow} onOpen={onControl} />}
+          {onControl && campaignNow && <EditButton level="campaign" item={campaignNow} onOpen={setEditing} />}
           {adsetName && <span className="chip">{group.slice(0, -1)}: {adsetName}<button onClick={() => pick({ adset: '' })} aria-label={`Show all ${group.toLowerCase()}`}><X size={14} /></button></span>}
           {campaign && !campaignName && <span className="chip">That campaign had no ads in this period<button onClick={() => pick({ campaign: '' })} aria-label="Show all campaigns"><X size={14} /></button></span>}
         </div>
@@ -228,14 +231,14 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
             </div>
 
             {view === 'ads' ? (!ads.length ? <p className="muted mb-0">No ad matches. Clear the search or choose All.</p> : layout === 'grid' ? (
-              <div className="ad-grid">{(all ? ads : ads.slice(0, SHOW)).map((a) => <AdCard key={a.key} ad={a} label={label} currency={d.currency} badge={badges.get(a.key)} onPreview={setPreviewing} onControl={onControl} />)}</div>
+              <div className="ad-grid">{(all ? ads : ads.slice(0, SHOW)).map((a) => <AdCard key={a.key} ad={a} label={label} currency={d.currency} badge={badges.get(a.key)} onPreview={setPreviewing} onControl={onControl} onEdit={setEditing} />)}</div>
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table className="data camp-table">
                   <Head cols={AD_COLS(net?.resultsLabel ?? 'Results')} sort={adSort} onSort={setAdSort} />
                   <tbody>{(all ? ads : ads.slice(0, SHOW)).map((a) => (
                     <tr key={a.key}>
-                      <td><span className="cell-name">{a.canPreview ? <button className="thumb thumb-btn" onClick={() => setPreviewing(a)} aria-label={`${a.kind === 'video' ? 'Play' : 'Preview'} ${a.name}`}><Picture ad={a} small />{a.kind === 'video' && <Play size={16} aria-hidden />}</button> : <span className="thumb"><Picture ad={a} small /></span>}<span><strong>{a.name}</strong><small><i className={`dot ${a.running ? 'on' : ''}`} />{readable(a.status)}, {a.adset}</small>{onControl && <ControlButton network={a.network} level="ad" item={a} onOpen={onControl} />}</span></span></td>
+                      <td><span className="cell-name">{a.canPreview ? <button className="thumb thumb-btn" onClick={() => setPreviewing(a)} aria-label={`${a.kind === 'video' ? 'Play' : 'Preview'} ${a.name}`}><Picture ad={a} small />{a.kind === 'video' && <Play size={16} aria-hidden />}</button> : <span className="thumb"><Picture ad={a} small /></span>}<span><strong>{a.name}</strong><small><i className={`dot ${a.running ? 'on' : ''}`} />{readable(a.status)}, {a.adset}</small>{onControl && <span className="ad-tools"><ControlButton network={a.network} level="ad" item={a} onOpen={onControl} /><EditButton level="ad" item={a} onOpen={setEditing} /></span>}</span></span></td>
                       <td className="num">{money(a.spend, d.currency)}</td><td className="num">{count(a.impressions)}</td><td className="num">{count(a.clicks)}</td>
                       <td className="num">{percent(a.ctr)}</td><td className="num">{count(a.results)}</td><td className="num">{money(a.costPerResult, d.currency)}</td>
                     </tr>
@@ -249,7 +252,7 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
                   <tbody>{(all ? setRows : setRows.slice(0, SHOW)).map((s: AdsetRow) => (
                     <tr key={s.key}>
                       <td><span className="cell-name"><span className="thumbs" aria-hidden>{s.images.length ? s.images.map((src) => <img key={src} src={src} alt="" loading="lazy" />) : <Logo id={s.network} name={networkName(s.network)} size={30} />}</span>
-                        <span><button className="name-link" onClick={() => { pick({ adset: s.key, campaign: s.campaignKey }); setView('ads'); }}>{s.name}</button><small><i className={`dot ${s.running ? 'on' : ''}`} />{readable(s.status)}, {s.campaign}</small>{onControl && <ControlButton network={s.network} level="adset" item={s} onOpen={onControl} />}</span></span></td>
+                        <span><button className="name-link" onClick={() => { pick({ adset: s.key, campaign: s.campaignKey }); setView('ads'); }}>{s.name}</button><small><i className={`dot ${s.running ? 'on' : ''}`} />{readable(s.status)}, {s.campaign}</small>{onControl && <span className="ad-tools"><ControlButton network={s.network} level="adset" item={s} onOpen={onControl} /><EditButton level="adset" item={s} onOpen={setEditing} /></span>}</span></span></td>
                       <td className="num"><span className="spend-bar">{money(s.spend, d.currency)}<i style={{ width: `${(s.spend / most) * 100}%`, background: `var(--net-${s.network})` }} /></span></td>
                       <td className="num">{count(s.impressions)}</td><td className="num">{count(s.clicks)}</td><td className="num">{percent(s.ctr)}</td>
                       <td className="num">{count(s.results)}</td><td className="num">{money(s.costPerResult, d.currency)}</td><td className="num">{s.ads}</td>
@@ -265,6 +268,7 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
         </>}
       </div>
       <ControlDialog target={target} onClose={() => setTarget(null)} onDone={(message) => { setTarget(null); setDone(message); void reload(); }} />
+      <EditDialog target={editing} onClose={() => setEditing(null)} onDone={(message) => { setEditing(null); setDone(message); void reload(); }} />
       <AdPreview ad={previewing} onClose={() => setPreviewing(null)} />
     </div>
   );

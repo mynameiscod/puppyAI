@@ -23,4 +23,5 @@ export const publishAccounts = (connections: ConnectionDto[], network: LiveNetwo
 
 /** Where the owner turns the ad on. Null for a platform without a link of its own yet. */
 export const managerLink = (network: LiveNetwork, account: { externalId: string }, adId: string): { url: string; name: string } | null => (network === 'meta'
-  ? { name: 'Ads Manager', url: `https://adsmanager.facebook.com/adsmanager/manage/ads?${new URLSearchParams({ act: account.externalId, selected_ad_ids: adId })}` } : null);
+  ? { name: 'Ads Manager', url: `https://adsmanager.facebook.com/adsmanager/manage/ads?${new URLSearchParams({ act: account.externalId, selected_ad_ids: adId })}` }
+  : network === 'openai' ? { name: 'ChatGPT Ads Manager', url: 'https://ads.openai.com' } : null);
