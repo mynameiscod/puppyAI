@@ -2,13 +2,14 @@ import type { ControlDto, ControlLevel, DraftTargetDto } from '@puppy/shared';
 import { useEffect, useState } from 'react';
 import { Button, Modal } from 'react-bootstrap';
 import { errorText, http } from '../lib/api';
+import { shortName } from '../lib/drafts';
 import { ControlButton, ControlDialog, type ControlTarget } from './AdControl';
 import { EditButton, EditDialog, type EditTarget } from './AdEdit';
 
 const PARTS: [ControlLevel, 'campaignId' | 'adsetId' | 'adId', string][] = [['campaign', 'campaignId', 'Campaign'], ['adset', 'adsetId', 'Ad group'], ['ad', 'adId', 'Ad']];
 const STATE = { on: 'On', paused: 'Paused', closed: 'Archived' } as const;
 
-/** A ChatGPT ad made in Puppy. It has no numbers until it runs, so it is not on the Ads page yet. */
+/** An ad made in Puppy. It has no numbers until it runs, so it is not on the Ads page yet. */
 export function ManageAd({ name, target: t, onClose }: { name: string; target: DraftTargetDto; onClose: () => void }) {
   const [now, setNow] = useState<Partial<Record<ControlLevel, ControlDto | string>>>({});
   const [again, setAgain] = useState(0);
@@ -30,7 +31,7 @@ export function ManageAd({ name, target: t, onClose }: { name: string; target: D
   const finish = (message: string) => { setControl(null); setEdit(null); setDone(message); setAgain((n) => n + 1); };
   return <>
     <Modal show={!control && !edit} onHide={onClose} centered aria-labelledby="manage-title">
-      <Modal.Header closeButton><Modal.Title id="manage-title" as="h2">Manage on ChatGPT</Modal.Title></Modal.Header>
+      <Modal.Header closeButton><Modal.Title id="manage-title" as="h2">Manage on {shortName(network)}</Modal.Title></Modal.Header>
       <Modal.Body>
         <p>“{name}” has three switches. It runs only when all three are on.</p>
         {done && <div className="alert alert-success" role="status">{done}</div>}
@@ -39,8 +40,8 @@ export function ManageAd({ name, target: t, onClose }: { name: string; target: D
           const item = { key, name: typeof is === 'object' ? is.name : name, canEdit: true, canControl: true, status: typeof is === 'object' ? { on: 'ACTIVE', paused: 'PAUSED', closed: '' }[is.state] : '' };
           return (
             <li key={level}>
-              <span><b>{label}</b><small className={typeof is === 'string' ? 'bad' : 'muted'}>{!is ? 'Checking…' : typeof is === 'string' ? is : STATE[is.state]}</small></span>
-              <span className="made-actions"><ControlButton network={network} level={level} item={item} onOpen={setControl} />{!(typeof is === 'object' && is.state === 'closed') && <EditButton level={level} item={item} onOpen={setEdit} />}</span>
+              <span><b>{level === 'adset' && network === 'meta' ? 'Ad set' : label}</b><small className={typeof is === 'string' ? 'bad' : 'muted'}>{!is ? 'Checking…' : typeof is === 'string' ? is : STATE[is.state]}</small></span>
+              <span className="made-actions"><ControlButton network={network} level={level} item={item} onOpen={setControl} />{!(typeof is === 'object' && is.state === 'closed') && <EditButton network={network} level={level} item={item} onOpen={setEdit} />}</span>
             </li>
           );
         })}</ul>

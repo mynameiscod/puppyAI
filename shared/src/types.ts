@@ -105,7 +105,7 @@ export interface AdRow extends AdNumbers {
   canPreview: boolean;
   /** Its login or key allows changes. Whether this person may make them is a separate check. */
   canControl: boolean;
-  /** The owner lets Puppy change its text, budget and so on. Only ChatGPT Ads for now. */
+  /** The owner lets Puppy change its text, budget and so on. */
   canEdit: boolean;
 }
 export type ControlLevel = 'campaign' | 'adset' | 'ad';
@@ -124,20 +124,31 @@ export interface ControlDto {
   /** Why it can only be restarted at the network itself. */
   blocked: string | null;
 }
-/** One campaign, ad group or ad at ChatGPT Ads, as it is at this moment. Only the fields of its level are filled in. */
+export interface EditCity { key: string; name: string; radius: number | null }
+export type EditGender = 'all' | 'men' | 'women';
+/** One campaign, ad set (ad group) or ad at its network, as it is at this moment. What it does not have, or Puppy cannot change, is null. */
 export interface EditDto {
-  level: ControlLevel; key: string; account: string; currency: string; state: 'on' | 'paused' | 'closed';
+  level: ControlLevel; key: string; network: LiveNetwork; account: string; currency: string; state: 'on' | 'paused' | 'closed';
   /** Sent back when saving, so a change someone else made in between is noticed. */
   rev: string;
   name: string;
-  /** A campaign has one of the two. */
-  dailyBudget: number | null; totalBudget: number | null; endDate: string | null; places: PublishPlaceDto[];
-  hints: string[];
-  /** Null when OpenAI sets the bids itself. */
+  dailyBudget: number | null; totalBudget: number | null;
+  /** Its last day can be changed. `endDate` null then means it has none. */
+  ends: boolean; endDate: string | null;
+  /** ChatGPT Ads. */
+  places: PublishPlaceDto[] | null; hints: string[] | null;
   bid: { amount: number | null; kind: 'click' | 'conversion' | 'thousand'; fixed: boolean } | null;
-  card: { title: string; body: string; link: string; pictures: number; fileId: string } | null;
+  /** Meta. */
+  audience: { cities: EditCity[] | null; ages: { min: number; max: number } | null; genders: EditGender | null } | null;
+  /** `fileId` is the network's id of the picture. `ctas` are the buttons to choose from. */
+  card: { title: string; body: string; link: string | null; description: string | null; cta: string | null; ctas: string[]; fileId: string; canPicture: boolean; limits: { title: number; body: number } } | null;
+  /** Why something is missing here, and where to change it. */
+  note: string | null;
 }
-export type EditChanges = Partial<{ name: string; dailyBudget: number; totalBudget: number; endDate: string | null; places: PublishPlaceDto[]; hints: string[]; bid: number; title: string; body: string; link: string; fileId: string }>;
+export type EditChanges = Partial<{
+  name: string; dailyBudget: number; totalBudget: number; endDate: string | null; places: PublishPlaceDto[]; hints: string[]; bid: number;
+  cities: EditCity[]; ages: { min: number; max: number }; genders: EditGender; title: string; body: string; link: string; description: string; cta: string; fileId: string;
+}>;
 export interface AdsetRow extends AdNumbers {
   key: string; network: LiveNetwork; account: string; campaignKey: string; campaign: string;
   name: string; status: string; running: boolean; ads: number;

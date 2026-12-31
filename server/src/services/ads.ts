@@ -36,7 +36,7 @@ export async function buildAds(tenantId: Id, days: number, wantedCurrency?: stri
   const changeable = accounts.filter((a) => (a.network === 'meta' || a.network === 'openai') && !a.isDemo);
   const connections = await Connection.find({ tenantId, _id: { $in: changeable.map((a) => a.connectionId) }, $or: [{ canPublish: true }, { network: 'openai', canControl: true }], status: { $ne: 'needs_reconnect' } }).select('network canPublish canControl');
   const logins = new Set(connections.filter((c) => c.network === 'meta' || c.canControl).map((c) => String(c._id)));
-  const editors = new Set(connections.filter((c) => c.network === 'openai' && c.canPublish).map((c) => String(c._id)));
+  const editors = new Set(connections.filter((c) => c.canPublish).map((c) => String(c._id)));
   const canControl = (a: { isDemo: boolean; connectionId: Id }) => !a.isDemo && logins.has(String(a.connectionId));
   const canEdit = (a: { isDemo: boolean; connectionId: Id }) => !a.isDemo && editors.has(String(a.connectionId));
   const campaignRows = await Metric.aggregate<{ _id: { a: Id; c: string }; name: string; status: string }>([

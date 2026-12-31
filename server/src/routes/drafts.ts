@@ -236,13 +236,16 @@ drafts.get('/:id/media', async (req, res) => {
   res.sendFile(mediaPath({ tenantId: me(req).tenantId }, file), (e) => { if (e && !res.headersSent) res.status(404).json({ error: 'The saved picture is missing. Upload it again.' }); });
 });
 
-/** A new picture for an ad that is already on ChatGPT. It changes nothing until the edit is saved. Here, because the web server lets large files through only for drafts. */
+/** A new picture for an ad that already exists at Meta or ChatGPT. It changes nothing until the edit is saved. Here, because the web server lets large files through only for drafts. */
 drafts.post('/picture', express.raw({ type: 'application/octet-stream', limit: MAX_IMAGE }), (req, res) => answer(res, async () => {
-  const { token } = await openaiLogin(req);
+  const account = isId(req.query.account) ? await Account.findOne({ _id: req.query.account, tenantId: me(req).tenantId, isDemo: false }) : null;
+  if (!account || !PLATFORMS[account.network]) throw new DraftError('That ad account is no longer connected.');
+  const { token } = await publishLogin(me(req).tenantId, account.network, account._id);
   const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
   const type = data.length < 12 ? null : data.readUIntBE(0, 3) === 0xffd8ff ? 'jpg' : data.readUInt32BE(0) === 0x89504e47 ? 'png' : null;
   if (!type) throw new DraftError('Use a JPG or PNG picture.');
-  res.json({ fileId: await openaiPublisher.upload(token, { name: `picture.${type}`, data: new Blob([new Uint8Array(data)], { type: type === 'png' ? 'image/png' : 'image/jpeg' }) }) });
+  const file = { name: `picture.${type}`, data: new Blob([new Uint8Array(data)], { type: type === 'png' ? 'image/png' : 'image/jpeg' }) };
+  res.json({ fileId: account.network === 'meta' ? await metaPublisher.uploadImage(token, account.externalId, file) : await openaiPublisher.upload(token, file) });
 }));
 
 drafts.get('/:id/preview', (req, res) => answer(res, async () => {

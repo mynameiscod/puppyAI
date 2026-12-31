@@ -1,6 +1,6 @@
 import {
   CHATGPT_LIMITS, CTA_LABEL, DRAFT_LIMITS, LIVE_NETWORKS, MEDIA_LIMITS, networkName, PUBLISH_CTAS, PUBLISH_NETWORKS,
-  type AdDraftDto, type ConnectionDto, type DraftTargetDto, type LiveNetwork, type PublishCityDto, type PublishFormDto, type PublishGoalDto, type PublishLanguageDto, type PublishPageDto,
+  type AdDraftDto, type ConnectionDto, type DraftTargetDto, type LiveNetwork, type PublishFormDto, type PublishGoalDto, type PublishLanguageDto, type PublishPageDto,
 } from '@puppy/shared';
 import { ArrowUpRight, CircleCheck, Eye, Rocket, Save, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -8,7 +8,7 @@ import { Button, Modal } from 'react-bootstrap';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import { linesOf } from '../components/AdEdit';
-import { Finder, PlacePicker } from '../components/Finder';
+import { CityPicker, Finder, PlacePicker } from '../components/Finder';
 import { errorText, http, useApi, usePolling } from '../lib/api';
 import { canEdit, isBusy, isOpen, managerLink, publishAccounts, shortName, statusOf, type PublishAccount } from '../lib/drafts';
 import { money, shortDate } from '../lib/format';
@@ -25,7 +25,6 @@ const BLANK: Form = {
   targeting: { cities: [], ageMin: 18, ageMax: 65, genders: 'all', languages: [], advantageAudience: false },
   creative: { primaryText: '', headline: '', description: '', cta: 'LEARN_MORE' },
 };
-const RADII = [17, 25, 40, 60, 80];
 const PREVIEW_EVERY = 4000;
 const AGES = Array.from({ length: 48 }, (_, i) => i + 18);
 
@@ -100,7 +99,7 @@ function StatusNote({ t, account }: { t: DraftTargetDto; account?: PublishAccoun
     case 'rejected': return <div className="alert alert-danger" role="alert"><b>{name} rejected this ad.</b> {t.reviewNote ?? 'No reason was given.'} {open}</div>;
     case 'in_review': return <div className="alert alert-info" role="status"><b>{name} is reviewing this ad.</b> Puppy checks every hour. {open}</div>;
     case 'active': return <div className="alert alert-success" role="status"><b>This ad is running on {name}.</b> {open}</div>;
-    case 'published': return <div className="alert alert-success" role="status"><CircleCheck size={17} aria-hidden /> <b>{name}: created, and paused.</b> It spends nothing yet. To start it, turn on the campaign, the {t.network === 'meta' ? 'ad set' : 'ad group'} and the ad in {link?.name ?? name}{t.network === 'openai' && <>, or with Manage on the <Link to="/create">Create ads</Link> page</>}. {open}</div>;
+    case 'published': return <div className="alert alert-success" role="status"><CircleCheck size={17} aria-hidden /> <b>{name}: created, and paused.</b> It spends nothing yet. To start it, turn on the campaign, the {t.network === 'meta' ? 'ad set' : 'ad group'} and the ad in {link?.name ?? name}, or with Manage on the <Link to="/create">Create ads</Link> page. {open}</div>;
     default: return null;
   }
 }
@@ -371,17 +370,7 @@ export function CreateAdPage({ canCreate }: { canCreate: boolean }) {
 
         {m && <Section n={++step} title={o ? 'Audience on Meta' : 'Audience'}>
           <div className="ad-field"><span>Cities</span>
-            {editable && account && <Finder<PublishCityDto> label="Search for a city" placeholder="Search for a city, such as Hyderabad" url={`/publish/cities?account=${account.id}`} read={(d) => d.cities}
-              show={(x) => [x.name, x.region, x.country].filter(Boolean).join(', ')}
-              onPick={(x) => { if (!t.cities.some((y) => y.key === x.key)) aim({ cities: [...t.cities, { key: x.key, name: [x.name, x.region].filter(Boolean).join(', '), radius: 25 }] }); }} />}
-            {t.cities.length > 0 && <ul className="city-list">{t.cities.map((x) => (
-              <li key={x.key}><b>{x.name}</b>
-                <select className="form-select w-auto" aria-label={`Distance around ${x.name}`} value={x.radius ?? ''} onChange={(e) => aim({ cities: t.cities.map((y) => (y.key === x.key ? { ...y, radius: e.target.value ? Number(e.target.value) : null } : y)) })}>
-                  <option value="">The city only</option>
-                  {[...new Set([...RADII, ...(x.radius ? [x.radius] : [])])].sort((a, b) => a - b).map((r) => <option key={r} value={r}>+ {r} km</option>)}
-                </select>
-                <button type="button" className="icon-btn" aria-label={`Remove ${x.name}`} onClick={() => aim({ cities: t.cities.filter((y) => y.key !== x.key) })}><X size={16} /></button>
-              </li>))}</ul>}
+            <CityPicker accountId={(editable && account?.id) || null} cities={t.cities} onChange={(cities) => aim({ cities })} />
           </div>
           <div className="idea-fields three">
             <label>Youngest age<select className="form-select" value={t.ageMin} onChange={(e) => { const v = Number(e.target.value); aim({ ageMin: v, ageMax: Math.max(v, t.ageMax) }); }}>{AGES.map((a) => <option key={a}>{a}</option>)}</select></label>

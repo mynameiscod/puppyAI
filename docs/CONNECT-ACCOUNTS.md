@@ -35,9 +35,15 @@ Connecting an account only lets Puppy read. Creating ads needs a second Meta sig
 3. Connect Meta as above. Then open **Ad networks** and choose **Turn on ad creation** on that connection. Sign in as the same Facebook person, and leave every permission ticked.
 4. The connection now says **Ad creation on**. Open **Create ads** in the menu and choose **New ad**.
 
-Every ad is created paused, after the owner approves it. To start one, turn on its campaign, ad set and ad in Ads Manager. Performance settings hold two limits that are checked at approval: the monthly ceiling, and a daily limit for all ads created in Puppy (₹5,000 until the owner changes it).
+Every ad is created paused, after the owner approves it. To start one, turn on its campaign, ad set and ad in Ads Manager, or with **Manage** on the Create ads page. Performance settings hold two limits that are checked at approval: the monthly ceiling, and a daily limit for all ads created in Puppy (₹5,000 until the owner changes it).
 
 The same permission lets the owner pause and restart campaigns, ad sets and ads on the **Ads** page. Puppy reads the current state from Meta first, and shows the budget before a restart. A restart that could pass the monthly ceiling shows a warning, but is not blocked.
+
+**Edit** on the Ads page, and **Manage** on the Create ads page, change what is already at Meta:
+
+- **Campaign and ad set:** name and budget, where the budget is. An ad set also has its last day, cities, ages and gender.
+- **Ad:** name, headline, main text, description, button, website address and picture. Meta cannot change these in place, so Puppy makes a new version of the ad. Meta reviews it again, and likes and comments on the old version may not carry over.
+- **Only in Ads Manager:** videos, carousels, ads that show an existing post, and audiences that Advantage+ decides.
 
 If you made a **Facebook Login for Business** configuration, put its ID in `META_PUBLISH_CONFIG_ID` and restart. The permissions then come from the configuration, so it must include all six. Choose the **User access token** type: a system user token belongs to a different login, and Puppy will refuse it.
 

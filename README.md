@@ -1,6 +1,6 @@
 # Puppy Ads AI
 
-One dashboard for every ad account a business runs. Version 0.1 connects Meta Ads and Google Ads, read-only. An owner can also turn on ad creation for Meta, which creates approved ads paused, and lets the owner pause and restart Meta campaigns, ad sets and ads. ChatGPT Ads connects with an API key, and the owner can turn on creating, editing, pausing and restarting for it too.
+One dashboard for every ad account a business runs. Version 0.1 connects Meta Ads and Google Ads, read-only. An owner can also turn on ad creation for Meta, which creates approved ads paused, and lets the owner edit, pause and restart Meta campaigns, ad sets and ads. ChatGPT Ads connects with an API key, and the owner can turn on creating, editing, pausing and restarting for it too.
 
 ## Run it
 

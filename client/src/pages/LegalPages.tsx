@@ -47,7 +47,7 @@ export function PrivacyPage() {
       <h2>How we use it</h2>
       <p>We use this information to show you your ads and results, point out problems, write the ad ideas and call reviews you ask for, keep Puppy secure, and send you emails about your account and your ads.</p>
       <p>Puppy only reads from your ad accounts, unless ad creation is open to you and you turn it on for a Meta login or a ChatGPT Ads key, or you turn on pause and restart for ChatGPT Ads. Ad creation is a separate sign-in at Meta. It lets Puppy create and change ads in that login’s ad accounts, and see its Facebook Pages and lead forms. For ChatGPT Ads it is a switch, and it lets Puppy create and change ads in that ad account with the API key you gave us. Puppy then creates an ad only when the workspace owner approves it. When you add a picture or video, Puppy sends it to your ad account at Meta or OpenAI before you approve the ad, for the preview and to check that it can be used. Every ad is created paused, and spends nothing until someone turns it on.</p>
-      <p>With the same permission, the workspace owner can pause and restart campaigns, ad sets and ads in that Meta login’s ad accounts, including ones made outside Puppy. If the owner turns it on for ChatGPT Ads, the same is possible in that ad account, with the API key they gave us. If the owner turns on creating and editing for ChatGPT Ads, they can also edit its campaigns, ad groups and ads there. Puppy does this only when the owner asks for it, and notes it in the activity list.</p>
+      <p>With the same permission, the workspace owner can edit, pause and restart campaigns, ad sets and ads in that Meta login’s ad accounts, including ones made outside Puppy. If the owner turns it on for ChatGPT Ads, they can pause and restart in that ad account too, with the API key they gave us. If the owner turns on creating and editing for ChatGPT Ads, they can also edit its campaigns, ad groups and ads there. Puppy does this only when the owner asks for it, and notes it in the activity list.</p>
       <p>We do not sell your information or use it to advertise to you.</p>
 
       <h2 id="leads">Leads and sales calls</h2>
@@ -73,7 +73,7 @@ export function PrivacyPage() {
         <li><b>Anthropic, which makes the Claude AI:</b> for ad ideas, it receives what you ask for, competitor ads, and your best Facebook and Instagram ads with their results. For call analysis, it receives the text of the call.</li>
         <li><b>Sarvam AI:</b> it receives call recordings and turns them into text. It is not used when your CRM already provides a transcript, unless you choose the recording.</li>
         <li><b>SearchAPI.io:</b> it receives the competitors and words you search for, and returns public ads. It does not receive your name or your ad results.</li>
-        <li><b>Meta:</b> if you turn on ad creation, it receives the ads you prepare, and your requests to pause or restart ads.</li>
+        <li><b>Meta:</b> if you turn on ad creation, it receives the ads you prepare, and your requests to edit, pause or restart ads.</li>
         <li><b>OpenAI, for ChatGPT Ads:</b> if you turn on ad creation, or pause and restart, it receives the ads you prepare, and your requests to edit, pause or restart ads.</li>
       </ul>
       <p>Some of these companies may handle information outside your country, and may keep it for a time under their own terms. We may also share information when the law requires it. Other businesses using Puppy cannot see yours.</p>

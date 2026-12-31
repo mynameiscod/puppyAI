@@ -162,7 +162,7 @@ export function HomePage() {
             <p>Add your text, picture or video, budget and audience, and see how the ad will look. Click once to approve, and Puppy builds the whole ad in your ad account. It starts paused, so nothing is spent until you turn it on.</p>
             <ul className="home-stages">
               <li><b>Create and publish on Facebook and Instagram</b><Soon /></li>
-              <li><b>Pause and restart on Facebook and Instagram</b><Soon /></li>
+              <li><b>Edit, pause and restart on Facebook and Instagram</b><Soon /></li>
               <li><b>Create, edit, pause and restart on ChatGPT Ads</b><Soon /></li>
               <li><b>Creating ads on Google</b><span className="home-planned">Planned</span></li>
             </ul>
@@ -189,7 +189,7 @@ export function HomePage() {
             <p>Read the <Link to="/privacy">privacy policy</Link> for the full details.</p>
           </div>
           <dl>
-            <div><dt><Logo id="meta" name="Meta" size={28} />Meta</dt><dd>Puppy reads your ad accounts, campaigns, ads and daily results. Creating, pausing and restarting ads needs a separate permission, which you give only if you want it.</dd></div>
+            <div><dt><Logo id="meta" name="Meta" size={28} />Meta</dt><dd>Puppy reads your ad accounts, campaigns, ads and daily results. Creating, editing, pausing and restarting ads needs a separate permission, which you give only if you want it.</dd></div>
             <div><dt><Logo id="google" name="Google" size={28} />Google</dt><dd>Puppy reads the email of the login you connect, your Google Ads account names, campaigns, ads and daily results. Google has one permission for viewing and managing ads. Today Puppy uses it only to read, and changes nothing in Google Ads.</dd></div>
             <div><dt><Logo id="openai" name="ChatGPT" size={28} />ChatGPT</dt><dd>You connect with an API key from your ads account. Puppy reads your campaigns, ads and daily results. Creating, editing, pausing and restarting them is something you turn on yourself.</dd></div>
           </dl>

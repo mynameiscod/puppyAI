@@ -71,7 +71,7 @@ function AdCard({ ad, label, currency, badge, onPreview, onControl, onEdit }: { 
           <div><dt>Click rate</dt><dd>{percent(ad.ctr)}</dd></div>
         </dl>
         {ad.results > 0 && ad.results < PROVEN && <small className="muted">Fewer than {PROVEN} {label}s, too early to judge</small>}
-        {onControl && <span className="ad-tools"><ControlButton network={ad.network} level="ad" item={ad} onOpen={onControl} />{onEdit && <EditButton level="ad" item={ad} onOpen={onEdit} />}</span>}
+        {onControl && <span className="ad-tools"><ControlButton network={ad.network} level="ad" item={ad} onOpen={onControl} />{onEdit && <EditButton network={ad.network} level="ad" item={ad} onOpen={onEdit} />}</span>}
       </div>
     </article>
   );
@@ -187,7 +187,7 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
             {campaigns.map(([k, c]) => <option key={k} value={k}>{c.name}</option>)}
           </select>
           {onControl && net && campaignNow && <ControlButton network={net.network} level="campaign" item={campaignNow} onOpen={onControl} />}
-          {onControl && campaignNow && <EditButton level="campaign" item={campaignNow} onOpen={setEditing} />}
+          {onControl && net && campaignNow && <EditButton network={net.network} level="campaign" item={campaignNow} onOpen={setEditing} />}
           {adsetName && <span className="chip">{group.slice(0, -1)}: {adsetName}<button onClick={() => pick({ adset: '' })} aria-label={`Show all ${group.toLowerCase()}`}><X size={14} /></button></span>}
           {campaign && !campaignName && <span className="chip">That campaign had no ads in this period<button onClick={() => pick({ campaign: '' })} aria-label="Show all campaigns"><X size={14} /></button></span>}
         </div>
@@ -238,7 +238,7 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
                   <Head cols={AD_COLS(net?.resultsLabel ?? 'Results')} sort={adSort} onSort={setAdSort} />
                   <tbody>{(all ? ads : ads.slice(0, SHOW)).map((a) => (
                     <tr key={a.key}>
-                      <td><span className="cell-name">{a.canPreview ? <button className="thumb thumb-btn" onClick={() => setPreviewing(a)} aria-label={`${a.kind === 'video' ? 'Play' : 'Preview'} ${a.name}`}><Picture ad={a} small />{a.kind === 'video' && <Play size={16} aria-hidden />}</button> : <span className="thumb"><Picture ad={a} small /></span>}<span><strong>{a.name}</strong><small><i className={`dot ${a.running ? 'on' : ''}`} />{readable(a.status)}, {a.adset}</small>{onControl && <span className="ad-tools"><ControlButton network={a.network} level="ad" item={a} onOpen={onControl} /><EditButton level="ad" item={a} onOpen={setEditing} /></span>}</span></span></td>
+                      <td><span className="cell-name">{a.canPreview ? <button className="thumb thumb-btn" onClick={() => setPreviewing(a)} aria-label={`${a.kind === 'video' ? 'Play' : 'Preview'} ${a.name}`}><Picture ad={a} small />{a.kind === 'video' && <Play size={16} aria-hidden />}</button> : <span className="thumb"><Picture ad={a} small /></span>}<span><strong>{a.name}</strong><small><i className={`dot ${a.running ? 'on' : ''}`} />{readable(a.status)}, {a.adset}</small>{onControl && <span className="ad-tools"><ControlButton network={a.network} level="ad" item={a} onOpen={onControl} /><EditButton network={a.network} level="ad" item={a} onOpen={setEditing} /></span>}</span></span></td>
                       <td className="num">{money(a.spend, d.currency)}</td><td className="num">{count(a.impressions)}</td><td className="num">{count(a.clicks)}</td>
                       <td className="num">{percent(a.ctr)}</td><td className="num">{count(a.results)}</td><td className="num">{money(a.costPerResult, d.currency)}</td>
                     </tr>
@@ -252,7 +252,7 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
                   <tbody>{(all ? setRows : setRows.slice(0, SHOW)).map((s: AdsetRow) => (
                     <tr key={s.key}>
                       <td><span className="cell-name"><span className="thumbs" aria-hidden>{s.images.length ? s.images.map((src) => <img key={src} src={src} alt="" loading="lazy" />) : <Logo id={s.network} name={networkName(s.network)} size={30} />}</span>
-                        <span><button className="name-link" onClick={() => { pick({ adset: s.key, campaign: s.campaignKey }); setView('ads'); }}>{s.name}</button><small><i className={`dot ${s.running ? 'on' : ''}`} />{readable(s.status)}, {s.campaign}</small>{onControl && <span className="ad-tools"><ControlButton network={s.network} level="adset" item={s} onOpen={onControl} /><EditButton level="adset" item={s} onOpen={setEditing} /></span>}</span></span></td>
+                        <span><button className="name-link" onClick={() => { pick({ adset: s.key, campaign: s.campaignKey }); setView('ads'); }}>{s.name}</button><small><i className={`dot ${s.running ? 'on' : ''}`} />{readable(s.status)}, {s.campaign}</small>{onControl && <span className="ad-tools"><ControlButton network={s.network} level="adset" item={s} onOpen={onControl} /><EditButton network={s.network} level="adset" item={s} onOpen={setEditing} /></span>}</span></span></td>
                       <td className="num"><span className="spend-bar">{money(s.spend, d.currency)}<i style={{ width: `${(s.spend / most) * 100}%`, background: `var(--net-${s.network})` }} /></span></td>
                       <td className="num">{count(s.impressions)}</td><td className="num">{count(s.clicks)}</td><td className="num">{percent(s.ctr)}</td>
                       <td className="num">{count(s.results)}</td><td className="num">{money(s.costPerResult, d.currency)}</td><td className="num">{s.ads}</td>
@@ -262,7 +262,7 @@ export function AdsPage({ canCreate }: { canCreate: boolean }) {
               </div>
             ))}
             {(view === 'ads' ? ads.length : setRows.length) > SHOW && <button className="text-btn mt-3" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${view === 'ads' ? ads.length : setRows.length}`}</button>}
-            {canCreate && net && d.readOnly.includes(net.network) && <p className="note">To pause and restart ads here, turn on {net.network === 'meta' ? 'ad creation for your Meta login' : `pause and restart for ${networkName(net.network)}`} on the <Link to="/networks">Ad networks</Link> page.</p>}
+            {canCreate && net && d.readOnly.includes(net.network) && <p className="note">To {net.network === 'meta' ? 'pause, restart and edit ads here, turn on ad creation for your Meta login' : `pause and restart ads here, turn on pause and restart for ${networkName(net.network)}`} on the <Link to="/networks">Ad networks</Link> page.</p>}
             <p className="note">{view === 'sets' ? `Open ${one === 'ad set' ? 'an ad set' : 'an ad group'} to see its ads. ` : ''}{net?.network === 'meta' ? 'Leads are counted by Meta. Ads with another goal, such as messages, can show 0.' : net?.network === 'openai' ? 'Conversions are counted by ChatGPT Ads, and only once conversion tracking is set up in ChatGPT Ads Manager.' : 'Conversions are counted by Google, as set up in your Google Ads account.'}</p>
           </section>
         </>}

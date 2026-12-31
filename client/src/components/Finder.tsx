@@ -1,4 +1,4 @@
-import { CHATGPT_LIMITS, type PublishPlaceDto } from '@puppy/shared';
+import { CHATGPT_LIMITS, type EditCity, type PublishCityDto, type PublishPlaceDto } from '@puppy/shared';
 import { Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { errorText, http } from '../lib/api';
@@ -39,5 +39,23 @@ export function PlacePicker({ accountId, places, onChange }: { accountId: string
       onPick={(x) => { if (!places.some((y) => y.id === x.id)) onChange([...places, x]); }} />}
     {places.length > 0 && <ul className="city-list">{places.map((x) => (
       <li key={x.id}><b>{x.name}</b><button type="button" className="icon-btn" aria-label={`Remove ${x.name}`} onClick={() => onChange(places.filter((y) => y.id !== x.id))}><X size={16} /></button></li>))}</ul>}
+  </>;
+}
+
+const RADII = [17, 25, 40, 60, 80];
+/** Cities on Meta, each with a distance around it. */
+export function CityPicker({ accountId, cities, onChange }: { accountId: string | null; cities: EditCity[]; onChange: (cities: EditCity[]) => void }) {
+  return <>
+    {accountId && <Finder<PublishCityDto> label="Search for a city" placeholder="Search for a city, such as Hyderabad" url={`/publish/cities?account=${accountId}`} read={(d) => d.cities}
+      show={(x) => [x.name, x.region, x.country].filter(Boolean).join(', ')}
+      onPick={(x) => { if (!cities.some((y) => y.key === x.key)) onChange([...cities, { key: x.key, name: [x.name, x.region].filter(Boolean).join(', '), radius: 25 }]); }} />}
+    {cities.length > 0 && <ul className="city-list">{cities.map((x) => (
+      <li key={x.key}><b>{x.name}</b>
+        <select className="form-select w-auto" aria-label={`Distance around ${x.name}`} value={x.radius ?? ''} onChange={(e) => onChange(cities.map((y) => (y.key === x.key ? { ...y, radius: e.target.value ? Number(e.target.value) : null } : y)))}>
+          <option value="">The city only</option>
+          {[...new Set([...RADII, ...(x.radius ? [x.radius] : [])])].sort((a, b) => a - b).map((r) => <option key={r} value={r}>+ {r} km</option>)}
+        </select>
+        <button type="button" className="icon-btn" aria-label={`Remove ${x.name}`} onClick={() => onChange(cities.filter((y) => y.key !== x.key))}><X size={16} /></button>
+      </li>))}</ul>}
   </>;
 }

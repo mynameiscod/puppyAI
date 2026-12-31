@@ -54,7 +54,7 @@ export function CreatedAds() {
                 );
               })}{!d.targets.length && <li className="muted">No platform chosen</li>}</ul>
               <div className="made-actions">
-                {d.targets.filter((t) => t.network === 'openai' && t.adId && t.accountId && accounts.has(t.accountId) && !t.removed).map((t) => <Button key={t.network} size="sm" variant="outline-secondary" onClick={() => setManaging({ name: d.name, target: t })} aria-label={`Manage ${d.name} on ChatGPT`}><SlidersHorizontal size={14} aria-hidden /> Manage</Button>)}
+                {d.targets.filter((t) => t.adId && t.accountId && accounts.has(t.accountId) && !t.removed).map((t) => <Button key={t.network} size="sm" variant="outline-secondary" onClick={() => setManaging({ name: d.name, target: t })} aria-label={`Manage ${d.name} on ${shortName(t.network)}`}><SlidersHorizontal size={14} aria-hidden /> Manage{d.targets.length > 1 && ` on ${shortName(t.network)}`}</Button>)}
                 {canEdit(d) && <Link className="btn btn-sm btn-outline-secondary" to={`/create/new/${d.id}`}><Pencil size={14} aria-hidden /> {d.targets.some((t) => t.status === 'failed') ? 'Fix' : 'Continue'}</Link>}
                 {canDelete(d) && <Button size="sm" variant="outline-danger" disabled={busy} onClick={() => remove(d)} aria-label={`Delete ${d.name}`}><Trash2 size={14} aria-hidden /></Button>}
               </div>

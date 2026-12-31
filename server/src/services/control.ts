@@ -26,6 +26,7 @@ async function controlLogin(tenantId: Id, accountId: string, need: Allowed): Pro
   if (!account) throw new DraftError('That ad account is no longer connected.');
   const control = CONTROLS[account.network];
   if (!control) throw new DraftError('Puppy cannot pause or restart ads on this network yet.');
+  // At Meta one permission covers all of it.
   if (account.network === 'meta') return { control, account, token: (await publishLogin(tenantId, 'meta', accountId)).token };
   const connection = (await Connection.findOne({ _id: account.connectionId, tenantId, isDemo: false }).select('+sealedToken')) as ConnectionDoc | null;
   if (!connection?.[need]) throw new DraftError(`Turn on ${need === 'canPublish' ? 'ad creation and editing' : 'pause and restart'} for ${control.name} on the Ad networks page first.`);
